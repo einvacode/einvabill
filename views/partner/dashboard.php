@@ -333,8 +333,8 @@ if ($partner_cid) {
             COUNT(*) as total,
             SUM(CASE WHEN i.status='Lunas' THEN 1 ELSE 0 END) as lunas,
             SUM(CASE WHEN i.status='Belum Lunas' THEN 1 ELSE 0 END) as belum,
-            COALESCE(SUM(CASE WHEN i.status='Lunas' THEN i.amount ELSE 0 END),0) as total_lunas,
-            COALESCE(SUM(CASE WHEN i.status='Belum Lunas' THEN i.amount ELSE 0 END),0) as total_belum
+            COALESCE(SUM(CASE WHEN i.status='Lunas' THEN (i.amount - COALESCE(i.discount,0)) ELSE COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) END),0) as total_lunas,
+            COALESCE(SUM(CASE WHEN i.status='Belum Lunas' THEN MAX(0, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) ELSE 0 END),0) as total_belum
         FROM invoices i WHERE i.customer_id = ? $date_where $status_where
     ");
     $stmt_stats->execute($params);
@@ -343,7 +343,9 @@ if ($partner_cid) {
     $order_sql = ($sort_date === 'asc') ? 'ASC' : 'DESC';
     
     $stmt_inv = $db->prepare("
-        SELECT i.*, c.name FROM invoices i 
+        SELECT i.*, c.name,
+               COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) as paid_amount
+        FROM invoices i 
         JOIN customers c ON i.customer_id = c.id 
         WHERE c.id = ? $date_where $status_where
         ORDER BY i.due_date $order_sql, i.id DESC
@@ -369,7 +371,7 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
 // NEW: My Own Business Stats (Scoping) - Only count PAST DUE as Tunggakan
 $today = date('Y-m-d');
 $my_cust_count = $db->query("SELECT COUNT(*) FROM customers WHERE created_by = $user_id")->fetchColumn();
-$my_inv_unpaid = $db->query("SELECT COALESCE(SUM(amount), 0) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas' AND i.due_date < '$today'")->fetchColumn();
+$my_inv_unpaid = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas' AND i.due_date < '$today'")->fetchColumn();
 $count_unpaid = $db->query("SELECT COUNT(DISTINCT i.customer_id) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas' AND i.due_date < '$today'")->fetchColumn();
 $my_income_month = $db->query("SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN invoices i ON p.invoice_id = i.id JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND p.payment_date LIKE '" . date('Y-m') . "%'")->fetchColumn();
 
@@ -393,14 +395,14 @@ $recent_revenue = $db->query("
 
 // --- LOGIC CALCULATIONS FOR SUMMARY BAR ---
 $current_month_str = date('Y-m');
-$total_unpaid_val = $db->query("SELECT COALESCE(SUM(amount - discount), 0) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas'")->fetchColumn();
+$total_unpaid_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas'")->fetchColumn();
 $total_paid_val = $db->query("SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN invoices i ON p.invoice_id = i.id JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND p.payment_date LIKE '$current_month_str%'")->fetchColumn();
 
 // NEW: Fetch all customers managed by this partner
 $my_customers = $db->query("
     SELECT c.*, 
     (SELECT COUNT(*) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas') as unpaid_count,
-    (SELECT SUM(amount - discount) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas') as total_unpaid
+    (SELECT COALESCE(SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0))), 0) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas') as total_unpaid
     FROM customers c 
     WHERE c.created_by = $user_id 
     ORDER BY c.name ASC
@@ -435,9 +437,9 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
         $total_paid = floatval($_GET['total'] ?? 0);
         $total_display = 'Rp ' . number_format($total_paid, 0, ',', '.');
         
-        $tunggakan_val = $db->query("SELECT COALESCE(SUM(amount - discount), 0) FROM invoices WHERE customer_id = $sid AND status = 'Belum Lunas'")->fetchColumn() ?: 0;
+        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas'")->fetchColumn() ?: 0;
         $tunggakan_display = 'Rp ' . number_format($tunggakan_val, 0, ',', '.');
-        $status_wa = ($tunggakan_val > 0) ? "LUNAS SEBAGIAN (Masih ada sisa tunggakan)" : "LUNAS SEPENUHNYA";
+        $status_wa = ($tunggakan_val > 0) ? "CICILAN / LUNAS SEBAGIAN (Sisa tunggakan: $tunggakan_display)" : "LUNAS SEPENUHNYA";
         
         $receipt_msg = parse_wa_template($wa_tpl_paid, [
             'name' => $success_data['name'],
@@ -797,12 +799,22 @@ function switchImportTab(t){
                         </tr>
                     </thead>
                     <tbody>
-                        <?php foreach($partner_invoices as $inv): ?>
+                        <?php foreach($partner_invoices as $inv):
+                            $net_p_inv = max(0, floatval($inv['amount']) - floatval($inv['discount'] ?? 0));
+                            $paid_p_inv = floatval($inv['paid_amount'] ?? 0);
+                            $sisa_p_inv = ($inv['status'] === 'Lunas') ? 0 : max(0, $net_p_inv - $paid_p_inv);
+                            $is_cicil_p = ($inv['status'] !== 'Lunas' && $paid_p_inv > 0);
+                        ?>
                             <tr class="border-t border-solid border-border">
-                                <td class="px-4 py-3 font-bold tabular-nums whitespace-nowrap sm:px-5">Rp <?= number_format($inv['amount'],0,',','.') ?></td>
+                                <td class="px-4 py-3 tabular-nums whitespace-nowrap sm:px-5">
+                                    <div class="font-bold">Rp <?= number_format($is_cicil_p ? $sisa_p_inv : $net_p_inv, 0, ',', '.') ?></div>
+                                    <?php if ($is_cicil_p): ?>
+                                        <div class="text-xs text-signal font-semibold">Dicicil: Rp <?= number_format($paid_p_inv, 0, ',', '.') ?> (dari Rp <?= number_format($net_p_inv, 0, ',', '.') ?>)</div>
+                                    <?php endif; ?>
+                                </td>
                                 <td class="px-3 py-3 tabular-nums whitespace-nowrap"><?= date('d/m/Y', strtotime($inv['due_date'])) ?></td>
                                 <td class="px-3 py-3">
-                                    <span class="ui-badge <?= ($inv['status'] === 'Lunas' ? 'ui-badge-signal' : 'ui-badge-danger') ?>"><?= htmlspecialchars($inv['status']) ?></span>
+                                    <span class="ui-badge <?= ($inv['status'] === 'Lunas' ? 'ui-badge-signal' : ($is_cicil_p ? 'ui-badge-accent' : 'ui-badge-danger')) ?>"><?= $inv['status'] === 'Lunas' ? 'Lunas' : ($is_cicil_p ? 'Cicilan' : htmlspecialchars($inv['status'])) ?></span>
                                 </td>
                                 <td class="px-4 py-3 text-right sm:px-5">
                                     <a href="index.php?page=invoice_print&id=<?= $inv['id'] ?>" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak"><i class="fas fa-print"></i></a>
@@ -829,21 +841,90 @@ function switchImportTab(t){
     </div>
 <?php endif; ?>
 
-<!-- Hidden Form for Quick Pay -->
-<form id="quickPayForm" action="index.php?page=admin_invoices&action=mark_paid_bulk" method="POST" style="display:none;">
+<!-- Modal Pembayaran & Cicilan Cepat Mitra Dashboard -->
+<div id="partnerDashPayModal" class="fixed inset-0 z-[1000] items-center justify-center bg-black/50 p-4" style="display:none;">
+    <div class="ui-card w-full max-w-md p-5 sm:p-6">
+        <div class="mb-4 flex items-start justify-between gap-4">
+            <div>
+                <h3 class="m-0 text-lg font-bold">Pembayaran &amp; cicilan tagihan</h3>
+                <p class="m-0 mt-1 text-sm text-muted-foreground">Bayar lunas atau cicil sebagian untuk <strong id="pdpCustName"></strong>.</p>
+            </div>
+            <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="document.getElementById('partnerDashPayModal').style.display='none'" aria-label="Tutup">&times;</button>
+        </div>
+        <form id="quickPayForm" action="index.php?page=admin_invoices&action=mark_paid_bulk" method="POST">
 <?= csrf_field() ?>
-    <input type="hidden" name="customer_id" id="qp_cust_id">
-    <input type="hidden" name="num_months" id="qp_num_months">
-</form>
+            <input type="hidden" name="customer_id" id="qp_cust_id">
+            <input type="hidden" name="num_months" id="qp_num_months">
+
+            <div class="mb-4 flex items-center justify-between rounded-md border border-solid border-border bg-muted/50 px-3.5 py-2.5 text-sm">
+                <span class="text-muted-foreground">Sisa tunggakan (<span id="pdpMonths">1</span> tagihan)</span>
+                <strong class="tabular-nums text-danger" id="pdpTotalDebtDisplay">Rp 0</strong>
+            </div>
+
+            <label class="mb-3 block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Nominal yang dibayar sekarang (Rp)</span>
+                <input type="number" name="pay_amount" id="pdpPayAmountInput" class="form-control text-lg font-extrabold tabular-nums" min="1" step="any" required oninput="PartnerPage.updateQuickPayCalc()">
+                <div class="mt-1.5 flex flex-wrap gap-1.5">
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="PartnerPage.setQuickPayMode('full')">Bayar lunas</button>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="PartnerPage.setQuickPayMode('one')">1 bulan</button>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="PartnerPage.setQuickPayMode('half')">Cicil 50%</button>
+                </div>
+            </label>
+
+            <div class="mb-5 rounded-md bg-muted p-4">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="text-xs font-medium text-muted-foreground">Diterima sekarang</div>
+                    <span id="pdpStatusBadge" class="ui-badge ui-badge-signal">Lunas sepenuhnya</span>
+                </div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-signal" id="pdpPaidDisplay">Rp 0</div>
+                <div class="mt-2 flex items-center justify-between border-t border-solid border-border pt-2 text-xs">
+                    <span class="text-muted-foreground">Sisa tunggakan setelah bayar:</span>
+                    <strong class="tabular-nums text-danger" id="pdpSisaDisplay">Rp 0</strong>
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-2">
+                <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('partnerDashPayModal').style.display='none'">Batal</button>
+                <button type="submit" class="ui-btn ui-btn-primary">Proses pembayaran</button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <script>
 window.PartnerPage = (function(){
+    let pdpState = { total: 0, months: 1 };
+    function fmtRp(v) { return 'Rp ' + new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Math.max(0, Math.round(v || 0))); }
     function quickPay(custId, name, months, total){
-        const formattedTotal = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(total);
-        if (confirm(`Konfirmasi pembayaran dari ${name}?\n\nTotal: ${formattedTotal} (${months} Bulan)\n\nTindakan ini akan menandai tagihan sebagai LUNAS.`)) {
-            const elId = document.getElementById('qp_cust_id'); if(elId) elId.value = custId;
-            const elNum = document.getElementById('qp_num_months'); if(elNum) elNum.value = months;
-            const form = document.getElementById('quickPayForm'); if(form) form.submit();
+        pdpState = { total: Math.round(total || 0), months: Math.max(1, parseInt(months) || 1) };
+        const elId = document.getElementById('qp_cust_id'); if(elId) elId.value = custId;
+        const elNum = document.getElementById('qp_num_months'); if(elNum) elNum.value = pdpState.months;
+        document.getElementById('pdpCustName').textContent = name;
+        document.getElementById('pdpMonths').textContent = pdpState.months;
+        document.getElementById('pdpTotalDebtDisplay').textContent = fmtRp(pdpState.total);
+        const inp = document.getElementById('pdpPayAmountInput');
+        if (inp) { inp.max = pdpState.total; inp.value = pdpState.total; }
+        updateQuickPayCalc();
+        document.getElementById('partnerDashPayModal').style.display = 'flex';
+    }
+    function setQuickPayMode(mode) {
+        let val = pdpState.total;
+        if (mode === 'half') val = Math.round(pdpState.total / 2);
+        else if (mode === 'one') val = Math.round(pdpState.total / pdpState.months);
+        document.getElementById('pdpPayAmountInput').value = Math.max(1, val);
+        updateQuickPayCalc();
+    }
+    function updateQuickPayCalc() {
+        const inp = document.getElementById('pdpPayAmountInput');
+        let paid = parseInt(inp.value) || 0;
+        if (paid > pdpState.total) { paid = pdpState.total; inp.value = paid; }
+        const sisa = Math.max(0, pdpState.total - paid);
+        document.getElementById('pdpPaidDisplay').textContent = fmtRp(paid);
+        document.getElementById('pdpSisaDisplay').textContent = fmtRp(sisa);
+        const b = document.getElementById('pdpStatusBadge');
+        if (b) {
+            b.className = (sisa <= 0 && paid > 0) ? 'ui-badge ui-badge-signal' : 'ui-badge ui-badge-accent';
+            b.textContent = (sisa <= 0 && paid > 0) ? 'Lunas sepenuhnya' : 'Cicilan (masih ada sisa)';
         }
     }
     function showAddCustomerModal(){ const m = document.getElementById('addCustomerModal'); if(m) m.style.display = 'flex'; }
@@ -871,7 +952,7 @@ window.PartnerPage = (function(){
         }
     }
 
-    return { quickPay, showAddCustomerModal, syncAddPrice, editCustomer, syncEditPrice, deleteCustomer };
+    return { quickPay, setQuickPayMode, updateQuickPayCalc, showAddCustomerModal, syncAddPrice, editCustomer, syncEditPrice, deleteCustomer };
 })();
 </script>
 

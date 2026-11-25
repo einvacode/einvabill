@@ -62,19 +62,18 @@ $unpaid_count = $db->query("
 ")->fetchColumn();
 
 $unpaid_total = $db->query("
-    SELECT COALESCE(SUM(i.amount - COALESCE(i.discount, 0)), 0) FROM invoices i 
+    SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i 
     JOIN customers c ON i.customer_id = c.id 
     WHERE i.status = 'Belum Lunas' 
     $partner_filter $where_search_tugas
 ")->fetchColumn();
 
-// Total tagihan lunas di periode terpilih
+// Total pembayaran masuk di periode terpilih (termasuk cicilan)
 $paid_total_range = $db->query("
     SELECT COALESCE(SUM(p.amount), 0) FROM payments p 
     JOIN invoices i ON p.invoice_id = i.id
     JOIN customers c ON i.customer_id = c.id 
-    WHERE i.status = 'Lunas' 
-    AND p.payment_date BETWEEN '$sql_date_from' AND '$sql_date_to'
+    WHERE p.payment_date BETWEEN '$sql_date_from' AND '$sql_date_to'
     $partner_filter
 ")->fetchColumn();
 
@@ -132,12 +131,13 @@ $percent_paid = $total_potential > 0 ? round(($paid_total_range / $total_potenti
 // === TAB DATA FETCHING ===
 $coll_tab = $_GET['tab'] ?? 'tugas';
 
-// 1. Tugas Penagihan (Arrears)
+// 1. Tugas Penagihan (Arrears, net of partial payments / cicilan)
 $query_unpaid = "
     SELECT 
         c.id as cust_id, c.name, c.address, c.contact, c.customer_code, c.package_name, c.monthly_fee, c.billing_date,
         COUNT(i.id) as num_arrears,
-        SUM(i.amount - COALESCE(i.discount, 0)) as total_unpaid,
+        SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))) as total_unpaid,
+        SUM(COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) as total_paid_partial,
         MIN(i.due_date) as oldest_due_date
     FROM invoices i 
     JOIN customers c ON i.customer_id = c.id 
@@ -147,15 +147,15 @@ $query_unpaid = "
 ";
 $unpaid_invoices = $db->query($query_unpaid)->fetchAll();
 
-// 2. Sudah Lunas (History)
+// 2. Sudah Lunas & Cicilan (History)
 $recent_paid = $db->query("
     SELECT i.*, c.name, c.contact, c.customer_code, c.package_name, p.payment_date, p.amount as paid_amount, u.name as admin_name,
-    (SELECT COALESCE(SUM(amount - COALESCE(discount, 0)), 0) FROM invoices WHERE customer_id = i.customer_id AND status = 'Belum Lunas' AND tenant_id = i.tenant_id) as total_tunggakan
+    (SELECT COALESCE(SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p2.amount) FROM payments p2 WHERE p2.invoice_id = invoices.id), 0))), 0) FROM invoices WHERE customer_id = i.customer_id AND status = 'Belum Lunas' AND tenant_id = i.tenant_id) as total_tunggakan
     FROM invoices i 
     JOIN customers c ON i.customer_id = c.id 
     JOIN payments p ON p.invoice_id = i.id
     LEFT JOIN users u ON p.received_by = u.id
-    WHERE i.status = 'Lunas' AND i.tenant_id = $tenant_id
+    WHERE i.tenant_id = $tenant_id
     AND p.payment_date BETWEEN '$sql_date_from' AND '$sql_date_to'
     $partner_filter
     ORDER BY p.id DESC
@@ -170,7 +170,7 @@ $total_cust_pages = ceil($total_customers / $items_per_page);
 $cust_query = "
     SELECT c.*, 
     (SELECT COUNT(*) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas' AND tenant_id = c.tenant_id) as unpaid_count,
-    (SELECT COALESCE(SUM(amount - COALESCE(discount,0)),0) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas' AND tenant_id = c.tenant_id) as unpaid_total,
+    (SELECT COALESCE(SUM(MAX(0, (amount - COALESCE(discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0))),0) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas' AND tenant_id = c.tenant_id) as unpaid_total,
     (SELECT MIN(due_date) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas' AND tenant_id = c.tenant_id) as oldest_due,
     (SELECT p.amount FROM payments p JOIN invoices i2 ON i2.id = p.invoice_id WHERE i2.customer_id = c.id ORDER BY p.payment_date DESC LIMIT 1) as last_pay_amount,
     (SELECT MAX(p.payment_date) FROM payments p JOIN invoices i2 ON i2.id = p.invoice_id WHERE i2.customer_id = c.id) as last_pay_date
@@ -202,10 +202,10 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
         $months_paid = intval($_GET['months'] ?? 1);
         $total_paid = floatval($_GET['total'] ?? 0);
         $total_display = 'Rp ' . number_format($total_paid, 0, ',', '.');
-        $tunggakan_val = $db->query("SELECT COALESCE(SUM(amount - discount), 0) FROM invoices WHERE customer_id = $sid AND status = 'Belum Lunas' AND tenant_id = $tenant_id")->fetchColumn() ?: 0;
+        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id")->fetchColumn() ?: 0;
         $tunggakan_display = 'Rp ' . number_format($tunggakan_val, 0, ',', '.');
         
-        $status_wa = ($tunggakan_val > 0) ? "LUNAS SEBAGIAN (Masih ada sisa tunggakan)" : "LUNAS SEPENUHNYA";
+        $status_wa = ($tunggakan_val > 0) ? "CICILAN / LUNAS SEBAGIAN (Sisa tunggakan: $tunggakan_display)" : "LUNAS SEPENUHNYA";
 
         $portal_link = $base_url . "/index.php?page=customer_portal&code=" . ($success_data['customer_code'] ?: $success_data['id']);
         $nota_link = $portal_link . "&action=print&id=" . intval($_GET['last_id'] ?? 0);
@@ -327,8 +327,11 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
             <!-- Financial Brief -->
             <div class="mt-3 flex items-center justify-between gap-3 border-t border-solid border-border px-4 py-3">
                 <div>
-                    <div class="text-xs text-muted-foreground">Tagihan akumulasi</div>
+                    <div class="text-xs text-muted-foreground">Sisa tagihan akumulasi</div>
                     <div class="text-base font-extrabold tabular-nums text-danger">Rp <?= number_format($ui['total_unpaid'], 0, ',', '.') ?></div>
+                    <?php if (($ui['total_paid_partial'] ?? 0) > 0): ?>
+                        <div class="text-xs font-semibold text-signal">Sudah dicicil: Rp <?= number_format($ui['total_paid_partial'], 0, ',', '.') ?></div>
+                    <?php endif; ?>
                 </div>
                 <div class="text-right">
                     <div class="text-xs text-muted-foreground">Jatuh tempo terlama</div>
@@ -338,8 +341,8 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
 
             <!-- Card Actions -->
             <div class="mt-auto flex gap-2 border-t border-solid border-border p-3">
-                <button type="button" class="ui-btn ui-btn-primary flex-1" onclick="handlePay(<?= $ui['cust_id'] ?>, <?= $ui['num_arrears'] ?>, '<?= addslashes($ui['name']) ?>', <?= $ui['monthly_fee'] ?>)">
-                    <i class="fas fa-wallet"></i> Bayar sekarang
+                <button type="button" class="ui-btn ui-btn-primary flex-1" onclick="handlePay(<?= $ui['cust_id'] ?>, <?= $ui['num_arrears'] ?>, '<?= addslashes($ui['name']) ?>', <?= ($ui['total_unpaid'] / max(1, $ui['num_arrears'])) ?>, <?= $ui['total_unpaid'] ?>)">
+                    <i class="fas fa-wallet"></i> Bayar / Cicil
                 </button>
                 <?php
                     $mon_label = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
@@ -403,9 +406,12 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
             $wa_num = preg_replace('/^0/', '62', preg_replace('/[^0-9]/', '', $rp['contact']));
         ?>
         <div class="ui-card flex flex-col overflow-hidden">
-            <div class="px-4 pt-4">
-                <div class="truncate text-sm font-bold"><?= htmlspecialchars($rp['name']) ?></div>
-                <div class="mt-0.5 text-xs text-muted-foreground tabular-nums"><?= date('d/m/Y', strtotime($rp['payment_date'])) ?> · <?= date('H:i', strtotime($rp['payment_date'])) ?></div>
+            <div class="px-4 pt-4 flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                    <div class="truncate text-sm font-bold"><?= htmlspecialchars($rp['name']) ?></div>
+                    <div class="mt-0.5 text-xs text-muted-foreground tabular-nums"><?= date('d/m/Y', strtotime($rp['payment_date'])) ?> · <?= date('H:i', strtotime($rp['payment_date'])) ?></div>
+                </div>
+                <span class="ui-badge shrink-0 <?= ($rp['status'] ?? '') === 'Lunas' ? 'ui-badge-signal' : 'ui-badge-accent' ?>"><?= ($rp['status'] ?? '') === 'Lunas' ? 'Lunas' : 'Cicilan' ?></span>
             </div>
 
             <div class="mt-3 flex items-center justify-between gap-3 border-t border-solid border-border px-4 py-3">
@@ -500,8 +506,8 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
             <!-- Footer: Actions -->
             <div class="mt-auto flex flex-wrap gap-2 border-t border-solid border-border p-3" onclick="event.stopPropagation();">
                 <?php if($is_unpaid): ?>
-                    <button type="button" class="ui-btn ui-btn-primary flex-1" onclick="handlePay(<?= $ac['id'] ?>, <?= $ac['unpaid_count'] ?>, '<?= addslashes($ac['name']) ?>', <?= $ac['monthly_fee'] ?>)">
-                        <i class="fas fa-wallet"></i> Bayar
+                    <button type="button" class="ui-btn ui-btn-primary flex-1" onclick="handlePay(<?= $ac['id'] ?>, <?= $ac['unpaid_count'] ?>, '<?= addslashes($ac['name']) ?>', <?= $ac['monthly_fee'] ?>, <?= $ac['unpaid_total'] ?>)">
+                        <i class="fas fa-wallet"></i> Bayar / Cicil
                     </button>
                 <?php endif; ?>
 
@@ -589,25 +595,47 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
 
 <!-- End of Tabs -->
 
-<!-- Modal Bulk Pay (Sync with Collector) -->
+<!-- Modal Bulk Pay / Cicilan (Sync with Collector) -->
 <div id="bulkPayModal" class="fixed inset-0 z-[1000] items-center justify-center bg-black/50 p-4" style="display:none;">
     <div class="ui-card w-full max-w-md p-5 sm:p-6">
         <div class="mb-4">
-            <h3 class="m-0 text-lg font-bold">Pelunasan tunggakan</h3>
-            <p class="m-0 mt-1 text-sm text-muted-foreground">Bayar sebagian atau seluruh tunggakan untuk <strong class="text-foreground"><span id="bulkCustNameTitle"></span></strong>.</p>
+            <h3 class="m-0 text-lg font-bold">Pembayaran &amp; cicilan tagihan</h3>
+            <p class="m-0 mt-1 text-sm text-muted-foreground">Bayar lunas atau cicil sebagian untuk <strong class="text-foreground"><span id="bulkCustNameTitle"></span></strong>.</p>
+        </div>
+
+        <div class="mb-4 flex items-center justify-between rounded-md border border-solid border-border bg-muted/50 px-3.5 py-2.5 text-sm">
+            <span class="text-muted-foreground">Total sisa tagihan (<span id="bulkTotalMonthsTitle">1</span> tagihan)</span>
+            <strong class="tabular-nums text-danger" id="bulkTotalOwedDisplay">Rp 0</strong>
+        </div>
+
+        <div class="mb-3" id="bulkMonthWrap">
+            <label for="bulkMonthInput" class="mb-1 block text-xs font-medium text-muted-foreground">Pilih cepat jumlah bulan</label>
+            <div class="flex items-center gap-3">
+                <input type="number" id="bulkMonthInput" class="form-control w-24 text-center text-base font-bold tabular-nums" value="1" min="1" oninput="updateBulkTotalDisplay()">
+                <div class="text-xs text-muted-foreground">bulan (atau ketik nominal cicilan di bawah)</div>
+            </div>
         </div>
 
         <div class="mb-4">
-            <label for="bulkMonthInput" class="mb-1 block text-xs font-medium text-muted-foreground">Berapa bulan dijadikan lunas?</label>
-            <div class="flex items-center gap-3">
-                <input type="number" id="bulkMonthInput" class="form-control w-28 text-center text-lg font-bold tabular-nums" value="1" min="1" oninput="updateBulkTotalDisplay()">
-                <div class="text-sm text-muted-foreground">Dari <span id="bulkTotalMonthsTitle"></span> bulan</div>
+            <label for="bulkPayAmountInput" class="mb-1 block text-xs font-medium text-muted-foreground">Nominal yang dibayar sekarang (Rp)</label>
+            <input type="number" id="bulkPayAmountInput" class="form-control w-full text-lg font-extrabold tabular-nums" min="1" step="any" oninput="updateBulkFromAmount()" placeholder="Ketik nominal pembayaran / cicilan">
+            <div class="mt-1.5 flex flex-wrap gap-1.5">
+                <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="setPartnerQuickPay('full')">Bayar lunas</button>
+                <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="setPartnerQuickPay('one')">1 bulan</button>
+                <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="setPartnerQuickPay('half')">Cicil 50%</button>
             </div>
         </div>
 
         <div class="mb-6 rounded-md border border-solid border-border bg-muted/50 p-4">
-            <div class="text-xs font-medium text-muted-foreground">Total penerimaan</div>
-            <div class="text-2xl font-extrabold tabular-nums text-signal" id="bulkTotalAmtDisplay">Rp 0</div>
+            <div class="flex items-center justify-between gap-2">
+                <div class="text-xs font-medium text-muted-foreground">Diterima sekarang</div>
+                <span id="bulkStatusBadge" class="ui-badge ui-badge-signal">Lunas sepenuhnya</span>
+            </div>
+            <div class="mt-1 text-2xl font-extrabold tabular-nums text-signal" id="bulkTotalAmtDisplay">Rp 0</div>
+            <div class="mt-2 flex items-center justify-between border-t border-solid border-border pt-2 text-xs">
+                <span class="text-muted-foreground">Sisa tunggakan setelah bayar:</span>
+                <strong class="tabular-nums text-danger" id="bulkSisaDisplay">Rp 0</strong>
+            </div>
         </div>
 
         <div class="flex justify-end gap-2">
@@ -621,19 +649,38 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
 <?= csrf_field() ?>
     <input type="hidden" name="customer_id" id="globalCustId">
     <input type="hidden" name="num_months" id="globalNumMonths">
+    <input type="hidden" name="pay_amount" id="globalPayAmount">
 </form>
 
 <script>
-let currentPayData = { custId: 0, monthlyFee: 0, maxMonths: 0 };
+let currentPayData = { custId: 0, monthlyFee: 0, maxMonths: 1, totalUnpaid: 0 };
 
-function handlePay(custId, maxMonths, custName, monthlyFee) {
-    currentPayData = { custId, monthlyFee, maxMonths };
+function fmtPartnerRp(val) {
+    return 'Rp ' + new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Math.max(0, Math.round(val || 0)));
+}
+
+function handlePay(custId, maxMonths, custName, monthlyFee, totalUnpaid) {
+    const mCount = Math.max(1, parseInt(maxMonths) || 1);
+    const mFee = Math.round(monthlyFee || 0);
+    const totOwed = Math.round(totalUnpaid || (mCount * mFee) || 0);
+    currentPayData = { custId, monthlyFee: mFee, maxMonths: mCount, totalUnpaid: totOwed };
+
     document.getElementById('bulkCustNameTitle').innerText = custName;
-    document.getElementById('bulkTotalMonthsTitle').innerText = maxMonths;
+    document.getElementById('bulkTotalMonthsTitle').innerText = mCount;
+    document.getElementById('bulkTotalOwedDisplay').innerText = fmtPartnerRp(totOwed);
+
+    const mWrap = document.getElementById('bulkMonthWrap');
+    if (mWrap) mWrap.style.display = mCount > 1 ? 'block' : 'none';
+
     const input = document.getElementById('bulkMonthInput');
-    input.max = maxMonths;
-    input.value = maxMonths;
-    updateBulkTotalDisplay();
+    input.max = mCount;
+    input.value = mCount;
+
+    const amtInput = document.getElementById('bulkPayAmountInput');
+    amtInput.max = totOwed;
+    amtInput.value = totOwed;
+
+    updateBulkFromAmount();
     document.getElementById('bulkPayModal').style.display = 'flex';
 }
 
@@ -642,15 +689,44 @@ function updateBulkTotalDisplay() {
     let val = parseInt(input.value) || 1;
     if(val > currentPayData.maxMonths) { val = currentPayData.maxMonths; input.value = val; }
     if(val < 1) { val = 1; input.value = val; }
-    const total = val * currentPayData.monthlyFee;
-    const formatted = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(total);
-    document.getElementById('bulkTotalAmtDisplay').innerText = formatted;
+    const total = (val >= currentPayData.maxMonths) ? currentPayData.totalUnpaid : Math.min(currentPayData.totalUnpaid, val * currentPayData.monthlyFee);
+    document.getElementById('bulkPayAmountInput').value = Math.round(total);
+    updateBulkFromAmount();
+}
+
+function setPartnerQuickPay(mode) {
+    let val = currentPayData.totalUnpaid;
+    if (mode === 'half') val = Math.round(currentPayData.totalUnpaid / 2);
+    else if (mode === 'one') val = Math.min(currentPayData.totalUnpaid, currentPayData.monthlyFee);
+    document.getElementById('bulkPayAmountInput').value = Math.max(1, val);
+    updateBulkFromAmount();
+}
+
+function updateBulkFromAmount() {
+    const amtInput = document.getElementById('bulkPayAmountInput');
+    let paid = parseInt(amtInput.value) || 0;
+    if (paid > currentPayData.totalUnpaid) {
+        paid = currentPayData.totalUnpaid;
+        amtInput.value = paid;
+    }
+    const sisa = Math.max(0, currentPayData.totalUnpaid - paid);
+    document.getElementById('bulkTotalAmtDisplay').innerText = fmtPartnerRp(paid);
+    const sisaEl = document.getElementById('bulkSisaDisplay');
+    if (sisaEl) sisaEl.innerText = fmtPartnerRp(sisa);
+    const badgeEl = document.getElementById('bulkStatusBadge');
+    if (badgeEl) {
+        badgeEl.className = (sisa <= 0 && paid > 0) ? 'ui-badge ui-badge-signal' : 'ui-badge ui-badge-accent';
+        badgeEl.innerText = (sisa <= 0 && paid > 0) ? 'Lunas sepenuhnya' : 'Cicilan (masih ada sisa)';
+    }
 }
 
 function confirmBulkPay() {
-    const months = document.getElementById('bulkMonthInput').value;
+    const months = document.getElementById('bulkMonthInput').value || 1;
+    const payAmt = parseInt(document.getElementById('bulkPayAmountInput').value) || 0;
+    if (payAmt <= 0) { alert('Masukkan nominal pembayaran yang valid!'); return; }
     document.getElementById('globalCustId').value = currentPayData.custId;
     document.getElementById('globalNumMonths').value = months;
+    document.getElementById('globalPayAmount').value = payAmt;
     document.getElementById('payFormGlobal').submit();
 }
 </script>
@@ -726,17 +802,22 @@ if (!window.PartnerPage) window.PartnerPage = {};
             let historyHtml = '';
             (data.history||[]).forEach(item => {
                 const isPaid = item.status === 'Lunas';
-                const color = isPaid ? 'var(--success)' : 'var(--danger)';
+                const paidAmt = parseFloat(item.paid_amount || 0);
+                const remAmt = parseFloat(item.remaining_amount ?? (item.invoice_amount - paidAmt));
+                const isPartial = (!isPaid && paidAmt > 0);
+                const color = isPaid ? 'var(--success)' : (isPartial ? '#d97706' : 'var(--danger)');
+                const label = isPaid ? 'Lunas' : (isPartial ? 'Cicilan (Belum Lunas)' : item.status);
                 historyHtml += `
                 <div class="glass-panel" style="padding:12px; border-left:4px solid ${color}; background:rgba(255,255,255,0.02); margin-bottom:8px;">
                     <div style="display:flex; justify-content:space-between; align-items:center;">
                         <div>
-                            <div style="font-size:12px; font-weight:800; color:${color};">${item.status}</div>
-                            <div style="font-size:10px; color:var(--text-secondary);">${item.due_date}</div>
+                            <div style="font-size:12px; font-weight:800; color:${color};">${label}</div>
+                            <div style="font-size:10px; color:var(--text-secondary);">Tempo: ${item.due_date}</div>
+                            ${isPartial ? `<div style="font-size:10px; color:#10b981; font-weight:700;">Dicicil: Rp${new Intl.NumberFormat('id-ID').format(paidAmt)} &middot; <span style="color:var(--danger);">Sisa: Rp${new Intl.NumberFormat('id-ID').format(remAmt)}</span></div>` : ''}
                         </div>
                         <div style="display:flex; align-items:center; gap:8px;">
-                            <span style="font-weight:800;">Rp${new Intl.NumberFormat('id-ID').format(item.invoice_amount)}</span>
-                            ${isPaid ? `<button onclick="PartnerPage.unpayInvoice(${item.invoice_id})" class="btn btn-sm" style="background:rgba(239,68,68,0.1); color:var(--danger); padding:3px 8px; border:1px solid rgba(239,68,68,0.2); border-radius:8px; font-size:10px; font-weight:700; cursor:pointer;" title="Batalkan Pembayaran"><i class="fas fa-undo"></i></button>` : ''}
+                            <span style="font-weight:800;">Rp${new Intl.NumberFormat('id-ID').format(isPartial ? remAmt : item.invoice_amount)}</span>
+                            ${(isPaid || isPartial) ? `<button onclick="PartnerPage.unpayInvoice(${item.invoice_id})" class="btn btn-sm" style="background:rgba(239,68,68,0.1); color:var(--danger); padding:3px 8px; border:1px solid rgba(239,68,68,0.2); border-radius:8px; font-size:10px; font-weight:700; cursor:pointer;" title="Batalkan Pembayaran / Reset Cicilan"><i class="fas fa-undo"></i></button>` : ''}
                             ${!isPaid ? `<button onclick="PartnerPage.deleteInvoice(${item.invoice_id}, ${id})" class="btn btn-sm" style="background:rgba(239,68,68,0.1); color:var(--danger); padding:3px 8px; border:1px solid rgba(239,68,68,0.2); border-radius:8px; font-size:10px; font-weight:700; cursor:pointer;" title="Hapus Tagihan"><i class="fas fa-trash"></i></button>` : ''}
                         </div>
                     </div>
@@ -780,14 +861,22 @@ if (!window.PartnerPage) window.PartnerPage = {};
     };
 
     ns.unpayInvoice = function(invoiceId) {
-        if (confirm('Batalkan pembayaran tagihan ini?\n\nTagihan akan kembali menjadi BELUM LUNAS.')) {
-            window.location.href = `index.php?page=admin_invoices&action=unpay&id=${invoiceId}`;
+        if (confirm('Batalkan pembayaran / cicilan tagihan ini?\n\nTagihan akan kembali menjadi BELUM LUNAS.')) {
+            const f = document.createElement('form');
+            f.method = 'POST';
+            f.action = `index.php?page=admin_invoices&action=unpay&id=${invoiceId}`;
+            document.body.appendChild(f);
+            f.submit();
         }
     };
 
     ns.deleteInvoice = function(invoiceId, custId) {
         if (confirm('Hapus tagihan ini secara permanen?\n\nTindakan ini tidak bisa dibatalkan.')) {
-            window.location.href = `index.php?page=admin_invoices&action=delete&id=${invoiceId}&ref=partner_collection`;
+            const f = document.createElement('form');
+            f.method = 'POST';
+            f.action = `index.php?page=admin_invoices&action=delete&id=${invoiceId}&ref=partner_collection`;
+            document.body.appendChild(f);
+            f.submit();
         }
     };
 })(window.PartnerPage);

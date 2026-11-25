@@ -25,15 +25,15 @@ $detail_url = 'index.php?page=admin_partner_dashboard&action=detail&' . ($has_ac
 $search = trim((string)($_GET['search'] ?? ''));
 $status_filter = in_array($_GET['status'] ?? '', ['lunas', 'belum', 'none']) ? $_GET['status'] : '';
 
-// Customers of the partner with their invoices in the period (aggregated per customer).
+// Customers of the partner with their invoices in the period (aggregated per customer, net of partial payments).
 $sql = "SELECT c.id, c.name, c.customer_code, c.package_name, c.monthly_fee, c.contact, c.area, c.registration_date,
         COUNT(i.id) AS inv_n,
-        COALESCE(SUM(CASE WHEN i.status = 'Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE 0 END), 0) AS paid_amt,
-        COALESCE(SUM(CASE WHEN i.status <> 'Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE 0 END), 0) AS unpaid_amt,
+        COALESCE(SUM(CASE WHEN i.status = 'Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) END), 0) AS paid_amt,
+        COALESCE(SUM(CASE WHEN i.status <> 'Lunas' THEN MAX(0, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) ELSE 0 END), 0) AS unpaid_amt,
         SUM(CASE WHEN i.status <> 'Lunas' THEN 1 ELSE 0 END) AS unpaid_n,
-        MAX(CASE WHEN i.status = 'Lunas' THEN (SELECT MAX(p.payment_date) FROM payments p WHERE p.invoice_id = i.id) END) AS last_paid,
+        MAX((SELECT MAX(p.payment_date) FROM payments p WHERE p.invoice_id = i.id)) AS last_paid,
         MIN(CASE WHEN i.status <> 'Lunas' THEN i.due_date END) AS oldest_due,
-        (SELECT COALESCE(SUM(x.amount - COALESCE(x.discount,0)), 0) FROM invoices x WHERE x.customer_id = c.id AND x.status <> 'Lunas') AS arrears_all
+        (SELECT COALESCE(SUM(MAX(0, (x.amount - COALESCE(x.discount,0)) - COALESCE((SELECT SUM(p2.amount) FROM payments p2 WHERE p2.invoice_id = x.id), 0))), 0) FROM invoices x WHERE x.customer_id = c.id AND x.status <> 'Lunas') AS arrears_all
     FROM customers c
     LEFT JOIN invoices i ON i.customer_id = c.id AND i.tenant_id = :tenant $period_sql
     WHERE c.created_by = :uid AND c.tenant_id = :tenant AND c.type = 'customer'";
@@ -63,6 +63,7 @@ $rate = $billed > 0 ? round($sum['paid'] / $billed * 100) : null;
 $pop_invoices = [];
 if (!empty($partner['customer_id'])) {
     $sql = "SELECT i.id, i.amount, COALESCE(i.discount,0) AS discount, i.due_date, i.status, i.created_at,
+            COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) AS paid_amt,
             (SELECT MAX(p.payment_date) FROM payments p WHERE p.invoice_id = i.id) AS paid_at
         FROM invoices i WHERE i.customer_id = :cid AND i.tenant_id = :tenant $period_sql ORDER BY i.due_date DESC LIMIT 24";
     $params = [':cid' => $partner['customer_id'], ':tenant' => $tenant_id];
@@ -70,8 +71,8 @@ if (!empty($partner['customer_id'])) {
     $st = $db->prepare($sql); $st->execute($params);
     $pop_invoices = $st->fetchAll(PDO::FETCH_ASSOC);
 }
-$pop_unpaid = array_sum(array_map(fn($i) => $i['status'] !== 'Lunas' ? $i['amount'] - $i['discount'] : 0, $pop_invoices));
-$pop_paid = array_sum(array_map(fn($i) => $i['status'] === 'Lunas' ? $i['amount'] - $i['discount'] : 0, $pop_invoices));
+$pop_unpaid = array_sum(array_map(fn($i) => $i['status'] !== 'Lunas' ? max(0, ($i['amount'] - $i['discount']) - ($i['paid_amt'] ?? 0)) : 0, $pop_invoices));
+$pop_paid = array_sum(array_map(fn($i) => $i['status'] === 'Lunas' ? ($i['amount'] - $i['discount']) : ($i['paid_amt'] ?? 0), $pop_invoices));
 
 $base_url = 'index.php?page=admin_partner_dashboard&action=detail&id=' . $pid;
 $fmt_date = fn($d) => $d ? date('d/m/Y', strtotime($d)) : '-';
@@ -215,15 +216,23 @@ $fmt_date = fn($d) => $d ? date('d/m/Y', strtotime($d)) : '-';
                 <?php else: ?>
                     <table class="w-full border-collapse text-sm">
                         <tbody>
-                            <?php foreach ($pop_invoices as $inv): $net = $inv['amount'] - $inv['discount']; ?>
+                            <?php foreach ($pop_invoices as $inv):
+                                $net = $inv['amount'] - $inv['discount'];
+                                $p_amt = floatval($inv['paid_amt'] ?? 0);
+                                $sisa_inv = $inv['status'] === 'Lunas' ? 0 : max(0, $net - $p_amt);
+                                $is_cicil = ($inv['status'] !== 'Lunas' && $p_amt > 0);
+                            ?>
                             <tr class="border-t border-solid border-border">
                                 <td class="px-4 py-3 align-top sm:px-5">
                                     <div class="font-medium tabular-nums">INV-<?= str_pad($inv['id'], 5, '0', STR_PAD_LEFT) ?></div>
-                                    <div class="text-xs text-muted-foreground">Jatuh tempo <?= $fmt_date($inv['due_date']) ?><?= $inv['status'] === 'Lunas' && $inv['paid_at'] ? ' &middot; bayar ' . $fmt_date($inv['paid_at']) : '' ?></div>
+                                    <div class="text-xs text-muted-foreground">Jatuh tempo <?= $fmt_date($inv['due_date']) ?><?= $inv['paid_at'] ? ' &middot; bayar ' . $fmt_date($inv['paid_at']) : '' ?></div>
+                                    <?php if ($is_cicil): ?>
+                                        <div class="mt-0.5 text-xs text-signal font-semibold">Dicicil <?= rp($p_amt) ?> &middot; <span class="text-danger">Sisa <?= rp($sisa_inv) ?></span></div>
+                                    <?php endif; ?>
                                 </td>
                                 <td class="px-4 py-3 text-right align-top whitespace-nowrap sm:px-5">
-                                    <div class="font-semibold tabular-nums"><?= rp($net) ?></div>
-                                    <span class="ui-badge <?= $inv['status'] === 'Lunas' ? 'ui-badge-signal' : 'ui-badge-danger' ?>"><?= $inv['status'] === 'Lunas' ? 'Lunas' : 'Belum lunas' ?></span>
+                                    <div class="font-semibold tabular-nums"><?= rp($is_cicil ? $sisa_inv : $net) ?></div>
+                                    <span class="ui-badge <?= $inv['status'] === 'Lunas' ? 'ui-badge-signal' : ($is_cicil ? 'ui-badge-accent' : 'ui-badge-danger') ?>"><?= $inv['status'] === 'Lunas' ? 'Lunas' : ($is_cicil ? 'Cicilan' : 'Belum lunas') ?></span>
                                 </td>
                             </tr>
                             <?php endforeach; ?>

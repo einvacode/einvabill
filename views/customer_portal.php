@@ -30,7 +30,9 @@ if ($code_input) {
         }
 
         $invoices = $db->query("
-            SELECT i.* FROM invoices i 
+            SELECT i.*,
+                   COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) as paid_amount
+            FROM invoices i 
             WHERE i.customer_id = " . intval($customer['id']) . "
             AND (i.created_via IS NULL OR i.created_via NOT IN ('admin_manual', 'quick', 'external'))
             ORDER BY i.id DESC
@@ -168,8 +170,8 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
                 $belum = array_filter($invoices, fn($i) => $i['status'] === 'Belum Lunas');
                 
                 $total_all_amt = array_sum(array_map(fn($i) => floatval($i['amount'] - ($i['discount'] ?? 0)), $invoices));
-                $total_lunas_amt = array_sum(array_map(fn($i) => floatval($i['amount'] - ($i['discount'] ?? 0)), $lunas));
-                $total_belum = array_sum(array_map(fn($i) => floatval($i['amount'] - ($i['discount'] ?? 0)), $belum));
+                $total_lunas_amt = array_sum(array_map(fn($i) => $i['status'] === 'Lunas' ? floatval($i['amount'] - ($i['discount'] ?? 0)) : floatval($i['paid_amount'] ?? 0), $invoices));
+                $total_belum = array_sum(array_map(fn($i) => max(0, floatval($i['amount'] - ($i['discount'] ?? 0)) - floatval($i['paid_amount'] ?? 0)), $belum));
             ?>
             <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:12px; margin-bottom:20px;">
                 <div class="glass-panel" style="padding:16px; text-align:center;">
@@ -178,17 +180,17 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
                 </div>
                 <div class="glass-panel" style="padding:16px; text-align:center;">
                     <div style="font-size:16px; font-weight:800; color:var(--success);">Rp <?= number_format($total_lunas_amt, 0, ',', '.') ?></div>
-                    <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Lunas (<?= count($lunas) ?>)</div>
+                    <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Terbayar (<?= count($lunas) ?> lunas)</div>
                 </div>
                 <div class="glass-panel" style="padding:16px; text-align:center;">
                     <div style="font-size:16px; font-weight:800; color:var(--danger);">Rp <?= number_format($total_belum, 0, ',', '.') ?></div>
-                    <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Belum Lunas (<?= count($belum) ?>)</div>
+                    <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Sisa Tunggakan (<?= count($belum) ?>)</div>
                 </div>
             </div>
 
             <?php if($total_belum > 0): ?>
             <div style="padding:12px 20px; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3); border-radius:10px; margin-bottom:20px; text-align:center;">
-                <div style="font-size:13px; color:var(--danger);">Total Tagihan Belum Lunas</div>
+                <div style="font-size:13px; color:var(--danger);">Sisa Tagihan Belum Lunas</div>
                 <div style="font-size:28px; font-weight:800; color:var(--danger);">Rp <?= number_format($total_belum, 0, ',', '.') ?></div>
             </div>
             <?php endif; ?>
@@ -196,17 +198,27 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
             <!-- Daftar Tagihan -->
             <div class="glass-panel" style="padding:20px;">
                 <h4 style="margin-bottom:15px;"><i class="fas fa-file-invoice-dollar"></i> Riwayat Tagihan</h4>
-                <?php foreach($invoices as $inv): ?>
+                <?php foreach($invoices as $inv):
+                    $net_inv = floatval($inv['amount'] - ($inv['discount'] ?? 0));
+                    $paid_inv = floatval($inv['paid_amount'] ?? 0);
+                    $sisa_inv = ($inv['status'] === 'Lunas') ? 0 : max(0, $net_inv - $paid_inv);
+                    $is_cicilan = ($inv['status'] !== 'Lunas' && $paid_inv > 0);
+                ?>
                 <div class="invoice-card">
                     <div>
                         <div style="font-weight:600; font-size:14px;">INV-<?= str_pad($inv['id'], 5, '0', STR_PAD_LEFT) ?></div>
                         <div style="font-size:12px; color:var(--text-secondary);">Jatuh tempo: <?= date('d/m/Y', strtotime($inv['due_date'])) ?></div>
+                        <?php if($is_cicilan): ?>
+                            <div style="font-size:11px; color:#10b981; margin-top:2px;">Sudah dicicil: Rp <?= number_format($paid_inv, 0, ',', '.') ?> · <strong style="color:var(--danger);">Sisa: Rp <?= number_format($sisa_inv, 0, ',', '.') ?></strong></div>
+                        <?php endif; ?>
                     </div>
                     <div style="text-align:right; display:flex; flex-direction:column; align-items:flex-end; gap:8px;">
-                        <div style="font-weight:700;">Rp <?= number_format($inv['amount'] - ($inv['discount'] ?? 0), 0, ',', '.') ?></div>
+                        <div style="font-weight:700;">Rp <?= number_format($is_cicilan ? $sisa_inv : $net_inv, 0, ',', '.') ?></div>
                         <div style="display:flex; gap:6px;">
                             <?php if($inv['status'] === 'Lunas'): ?>
                                 <span class="badge badge-success" style="font-size:10px;"><i class="fas fa-check"></i> Lunas</span>
+                            <?php elseif($is_cicilan): ?>
+                                <span class="badge" style="background:rgba(245,158,11,0.15); color:#d97706; border:1px solid rgba(245,158,11,0.3); font-size:10px;">Cicilan</span>
                             <?php else: ?>
                                 <span class="badge" style="background:rgba(239,68,68,0.15); color:var(--danger); border:1px solid rgba(239,68,68,0.3); font-size:10px;">Belum Lunas</span>
                             <?php endif; ?>

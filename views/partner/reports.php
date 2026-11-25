@@ -36,9 +36,9 @@ $q_collected = $db->prepare("
 $q_collected->execute([$sql_date_from, $sql_date_to]);
 $total_collected = $q_collected->fetchColumn() ?: 0;
 
-// 2. Outstanding Receivables (Piutang)
+// 2. Outstanding Receivables (Piutang, net of partial payments)
 $q_piutang = $db->prepare("
-    SELECT SUM(i.amount - i.discount) FROM invoices i
+    SELECT SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))) FROM invoices i
     JOIN customers c ON i.customer_id = c.id
     WHERE i.status = 'Belum Lunas' AND i.due_date <= ? $scope_where
 ");
@@ -69,7 +69,7 @@ $sql_report = "
         c.name as customer_name,
         i.id as invoice_id,
         p.amount as amount,
-        'Lunas' as status
+        CASE WHEN i.status = 'Lunas' THEN 'Lunas' ELSE 'Cicilan' END as status
     FROM payments p
     JOIN invoices i ON p.invoice_id = i.id
     JOIN customers c ON i.customer_id = c.id
@@ -82,7 +82,7 @@ $sql_report = "
         i.due_date as activity_date,
         c.name as customer_name,
         i.id as invoice_id,
-        (i.amount - i.discount) as amount,
+        MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) as amount,
         i.status
     FROM invoices i
     JOIN customers c ON i.customer_id = c.id

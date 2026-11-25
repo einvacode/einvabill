@@ -38,14 +38,14 @@ $status_where = '';
 if ($filter_status === 'lunas') $status_where = " AND i.status = 'Lunas'";
 elseif ($filter_status === 'belum') $status_where = " AND i.status = 'Belum Lunas'";
 
-// Fetch stats
+// Fetch stats (accounting for partial payments / cicilan)
 $stmt_stats = $db->prepare("
     SELECT
         COUNT(*) as total,
         SUM(CASE WHEN i.status='Lunas' THEN 1 ELSE 0 END) as lunas,
         SUM(CASE WHEN i.status='Belum Lunas' THEN 1 ELSE 0 END) as belum,
-        COALESCE(SUM(CASE WHEN i.status='Lunas' THEN i.amount ELSE 0 END),0) as total_lunas,
-        COALESCE(SUM(CASE WHEN i.status='Belum Lunas' THEN i.amount ELSE 0 END),0) as total_belum
+        COALESCE(SUM(CASE WHEN i.status='Lunas' THEN (i.amount - COALESCE(i.discount,0)) ELSE COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) END),0) as total_lunas,
+        COALESCE(SUM(CASE WHEN i.status='Belum Lunas' THEN MAX(0, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) ELSE 0 END),0) as total_belum
     FROM invoices i WHERE i.customer_id = ? $date_where $status_where
 ");
 $stmt_stats->execute($params);
@@ -54,7 +54,9 @@ $partner_stats = $stmt_stats->fetch();
 $order_sql = ($sort_date === 'asc') ? 'ASC' : 'DESC';
 
 $stmt_inv = $db->prepare("
-    SELECT i.*, c.name FROM invoices i
+    SELECT i.*, c.name,
+           COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) as paid_amount
+    FROM invoices i
     JOIN customers c ON i.customer_id = c.id
     WHERE c.id = ? $date_where $status_where
     ORDER BY i.due_date $order_sql, i.id DESC
@@ -136,13 +138,25 @@ $partner_invoices = $stmt_inv->fetchAll();
                     </tr>
                 </thead>
                 <tbody>
-                    <?php foreach($partner_invoices as $p_inv): ?>
+                    <?php foreach($partner_invoices as $p_inv):
+                        $net_isp = max(0, floatval($p_inv['amount']) - floatval($p_inv['discount'] ?? 0));
+                        $paid_isp = floatval($p_inv['paid_amount'] ?? 0);
+                        $sisa_isp = ($p_inv['status'] == 'Lunas') ? 0 : max(0, $net_isp - $paid_isp);
+                        $is_cicil_isp = ($p_inv['status'] != 'Lunas' && $paid_isp > 0);
+                    ?>
                     <tr class="border-t border-solid border-border">
                         <td class="px-4 py-3 font-semibold tabular-nums">#<?= str_pad($p_inv['id'], 5, "0", STR_PAD_LEFT) ?></td>
                         <td class="px-4 py-3 tabular-nums text-muted-foreground"><?= date('d/m/Y', strtotime($p_inv['due_date'])) ?></td>
-                        <td class="px-4 py-3 font-bold tabular-nums whitespace-nowrap <?= $p_inv['status'] == 'Lunas' ? 'text-signal' : 'text-foreground' ?>">Rp <?= number_format($p_inv['amount'], 0, ',', '.') ?></td>
+                        <td class="px-4 py-3 tabular-nums whitespace-nowrap">
+                            <div class="font-bold <?= $p_inv['status'] == 'Lunas' ? 'text-signal' : ($is_cicil_isp ? 'text-danger' : 'text-foreground') ?>">
+                                <?= $is_cicil_isp ? 'Sisa Rp ' . number_format($sisa_isp, 0, ',', '.') : 'Rp ' . number_format($net_isp, 0, ',', '.') ?>
+                            </div>
+                            <?php if ($is_cicil_isp): ?>
+                                <div class="text-xs text-muted-foreground">Tagihan Rp <?= number_format($net_isp, 0, ',', '.') ?> · <span class="font-semibold text-signal">Dicicil Rp <?= number_format($paid_isp, 0, ',', '.') ?></span></div>
+                            <?php endif; ?>
+                        </td>
                         <td class="px-4 py-3">
-                            <span class="ui-badge <?= $p_inv['status'] == 'Lunas' ? 'ui-badge-signal' : 'ui-badge-danger' ?>"><?= htmlspecialchars($p_inv['status']) ?></span>
+                            <span class="ui-badge <?= $p_inv['status'] == 'Lunas' ? 'ui-badge-signal' : ($is_cicil_isp ? 'ui-badge-accent' : 'ui-badge-danger') ?>"><?= $p_inv['status'] == 'Lunas' ? 'Lunas' : ($is_cicil_isp ? 'Cicilan' : htmlspecialchars($p_inv['status'])) ?></span>
                         </td>
                         <td class="px-4 py-3 text-right">
                             <a href="index.php?page=invoice_print&id=<?= $p_inv['id'] ?>" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak"><i class="fas fa-print"></i></a>
@@ -156,23 +170,34 @@ $partner_invoices = $stmt_inv->fetchAll();
 
     <!-- Mobile Mode -->
     <div class="mobile-only">
-        <?php foreach($partner_invoices as $p_inv): ?>
+        <?php foreach($partner_invoices as $p_inv):
+            $net_isp = max(0, floatval($p_inv['amount']) - floatval($p_inv['discount'] ?? 0));
+            $paid_isp = floatval($p_inv['paid_amount'] ?? 0);
+            $sisa_isp = ($p_inv['status'] == 'Lunas') ? 0 : max(0, $net_isp - $paid_isp);
+            $is_cicil_isp = ($p_inv['status'] != 'Lunas' && $paid_isp > 0);
+        ?>
         <div class="ui-card mb-3 p-4">
             <div class="flex items-start justify-between gap-3">
                 <div>
                     <div class="text-xs text-muted-foreground">Nomor invoice</div>
                     <div class="text-[15px] font-bold tabular-nums">#INV-<?= str_pad($p_inv['id'], 5, "0", STR_PAD_LEFT) ?></div>
                 </div>
-                <span class="ui-badge <?= $p_inv['status'] == 'Lunas' ? 'ui-badge-signal' : 'ui-badge-danger' ?>"><?= htmlspecialchars($p_inv['status']) ?></span>
+                <span class="ui-badge <?= $p_inv['status'] == 'Lunas' ? 'ui-badge-signal' : ($is_cicil_isp ? 'ui-badge-accent' : 'ui-badge-danger') ?>"><?= $p_inv['status'] == 'Lunas' ? 'Lunas' : ($is_cicil_isp ? 'Cicilan' : htmlspecialchars($p_inv['status'])) ?></span>
             </div>
             <div class="mt-3 grid grid-cols-2 gap-3 border-t border-solid border-border pt-3">
                 <div>
                     <div class="text-xs text-muted-foreground">Tanggal jatuh tempo</div>
                     <div class="text-sm font-semibold tabular-nums"><?= date('d/m/Y', strtotime($p_inv['due_date'])) ?></div>
+                    <?php if ($is_cicil_isp): ?>
+                        <div class="mt-1 text-xs font-semibold text-signal">Sudah dicicil: Rp <?= number_format($paid_isp, 0, ',', '.') ?></div>
+                    <?php endif; ?>
                 </div>
                 <div class="text-right">
-                    <div class="text-xs text-muted-foreground">Total tagihan</div>
-                    <div class="text-[15px] font-bold tabular-nums <?= $p_inv['status'] == 'Lunas' ? 'text-signal' : 'text-foreground' ?>">Rp <?= number_format($p_inv['amount'], 0, ',', '.') ?></div>
+                    <div class="text-xs text-muted-foreground"><?= $is_cicil_isp ? 'Sisa tagihan' : 'Total tagihan' ?></div>
+                    <div class="text-[15px] font-bold tabular-nums <?= $p_inv['status'] == 'Lunas' ? 'text-signal' : ($is_cicil_isp ? 'text-danger' : 'text-foreground') ?>">Rp <?= number_format($is_cicil_isp ? $sisa_isp : $net_isp, 0, ',', '.') ?></div>
+                    <?php if ($is_cicil_isp): ?>
+                        <div class="text-[11px] text-muted-foreground">Dari Rp <?= number_format($net_isp, 0, ',', '.') ?></div>
+                    <?php endif; ?>
                 </div>
             </div>
             <div class="mt-3">

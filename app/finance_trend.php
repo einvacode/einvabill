@@ -47,7 +47,7 @@ function finance_trend(PDO $db, int $tenant_id, int $months = 6): array {
           AND c.registration_date >= :from AND c.registration_date < :to {$sc['c']} GROUP BY ym");
     $bill = $map("SELECT substr(i.due_date,1,7) AS ym, COUNT(i.id) AS n,
             COALESCE(SUM(i.amount - COALESCE(i.discount,0)),0) AS billed,
-            COALESCE(SUM(CASE WHEN i.status = 'Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE 0 END),0) AS paid,
+            COALESCE(SUM(CASE WHEN i.status = 'Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id),0) END),0) AS paid,
             COALESCE(SUM(CASE WHEN i.status = 'Lunas' THEN 1 ELSE 0 END),0) AS paid_n
         FROM invoices i JOIN customers c ON c.id = i.customer_id
         WHERE i.tenant_id = :t AND i.due_date >= :from AND i.due_date < :to {$sc['c']} GROUP BY ym");

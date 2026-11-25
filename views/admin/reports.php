@@ -11,8 +11,14 @@ if ($action === 'delete_tx' && ($u_role === 'admin')) {
     if ($del_id > 0) {
         try {
             if ($tx === 'payment') {
-                $before = $db->query("SELECT p.amount, p.payment_date, c.name FROM payments p LEFT JOIN invoices i ON i.id = p.invoice_id LEFT JOIN customers c ON c.id = i.customer_id WHERE p.id = " . $del_id)->fetch(PDO::FETCH_ASSOC) ?: [];
+                $before = $db->query("SELECT p.invoice_id, p.amount, p.payment_date, c.name FROM payments p LEFT JOIN invoices i ON i.id = p.invoice_id LEFT JOIN customers c ON c.id = i.customer_id WHERE p.id = " . $del_id)->fetch(PDO::FETCH_ASSOC) ?: [];
                 $db->prepare("DELETE FROM payments WHERE id = ? AND tenant_id = ?")->execute([$del_id, $tenant_id]);
+                if (!empty($before['invoice_id'])) {
+                    $inv_chk = $db->query("SELECT (amount - COALESCE(discount, 0)) as net, COALESCE((SELECT SUM(amount) FROM payments WHERE invoice_id = invoices.id), 0) as paid FROM invoices WHERE id = " . intval($before['invoice_id']) . " AND tenant_id = $tenant_id")->fetch();
+                    if ($inv_chk && $inv_chk['paid'] < $inv_chk['net'] - 0.01) {
+                        $db->prepare("UPDATE invoices SET status = 'Belum Lunas' WHERE id = ? AND tenant_id = ?")->execute([intval($before['invoice_id']), $tenant_id]);
+                    }
+                }
                 audit_log($db, 'payment_delete', 'payments', $del_id, 'Menghapus pembayaran Rp ' . number_format((float)($before['amount'] ?? 0), 0, ',', '.') . ' dari ' . ($before['name'] ?? 'pelanggan') . ' (' . ($before['payment_date'] ?? '-') . ')', $before);
             } elseif ($tx === 'invoice') {
                 $before = $db->query("SELECT i.amount, i.due_date, i.status, c.name FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id WHERE i.id = " . $del_id)->fetch(PDO::FETCH_ASSOC) ?: [];
@@ -127,9 +133,9 @@ if ($u_role === 'admin') {
     $q_tunggakan_dibayar->execute($params_tunggakan_dibayar);
     $tunggakan_dibayar = $q_tunggakan_dibayar->fetchColumn() ?: 0;
 
-    // 3. Belum Bayar (Piutang Periode Ini)
+    // 3. Belum Bayar (Piutang Periode Ini, dikurangi cicilan yang sudah masuk)
     $q_belum_bayar = $db->prepare("
-        SELECT SUM(i.amount - i.discount) as total
+        SELECT SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))) as total
         FROM invoices i
         JOIN customers c ON i.customer_id = c.id
         WHERE ( (i.due_date BETWEEN ? AND ?) OR ((i.created_via IS NOT NULL AND i.created_via <> '') AND (i.created_at BETWEEN ? AND ?)) ) 
@@ -140,9 +146,9 @@ if ($u_role === 'admin') {
     $q_belum_bayar->execute([$date_from, $date_to, $sql_date_from, $sql_date_to]);
     $belum_bayar = $q_belum_bayar->fetchColumn() ?: 0;
 
-    // 4. Tertunggak Lama (Total Piutang Berjalan)
+    // 4. Tertunggak Lama (Total Piutang Berjalan, dikurangi cicilan yang sudah masuk)
     $q_tertunggak_lama = $db->prepare("
-        SELECT SUM(i.amount - i.discount) as total
+        SELECT SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))) as total
         FROM invoices i
         JOIN customers c ON i.customer_id = c.id
         WHERE i.due_date < ? 
@@ -241,7 +247,7 @@ $total_expenses = $q_expenses->fetchColumn() ?: 0;
             i.id as invoice_id,
             NULL as payment_id,
             i.due_date,
-            (i.amount - i.discount) as amount,
+            MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) as amount,
             'Belum Lunas' as status
         FROM invoices i
         JOIN customers c ON i.customer_id = c.id

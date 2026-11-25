@@ -46,9 +46,9 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
         $months_paid = intval($_GET['months'] ?? 1);
         $total_paid = floatval($_GET['total'] ?? 0);
         $total_display = 'Rp ' . number_format($total_paid, 0, ',', '.');
-        $tunggakan_val = $db->query("SELECT COALESCE(SUM(amount - discount), 0) FROM invoices WHERE customer_id = $sid AND status = 'Belum Lunas' AND tenant_id = $tenant_id")->fetchColumn() ?: 0;
+        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id")->fetchColumn() ?: 0;
         $tunggakan_display = 'Rp ' . number_format($tunggakan_val, 0, ',', '.');
-        $status_wa = ($tunggakan_val > 0) ? "LUNAS SEBAGIAN" : "LUNAS SEPENUHNYA";
+        $status_wa = ($tunggakan_val > 0) ? "CICILAN / LUNAS SEBAGIAN (Sisa tunggakan: $tunggakan_display)" : "LUNAS SEPENUHNYA";
         
         $portal_link = $base_url . "/index.php?page=customer_portal&code=" . ($success_data['customer_code'] ?: $success_data['id']);
         $nota_link = $portal_link . "&action=print&id=" . intval($_GET['last_id'] ?? 0);
@@ -58,7 +58,7 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
             'id_cust' => ($success_data['customer_code'] ?: $success_data['id']),
             'tagihan' => $success_data['monthly_fee'],
             'package' => ($success_data['package_name'] ?: '-'),
-            'period' => $months_paid . ' Bulan',
+            'period' => $months_paid . ' Tagihan',
             'tunggakan' => $tunggakan_val,
             'payment_time' => date('d/m/Y H:i') . ' WIB',
             'admin_name' => $_SESSION['user_name'],
@@ -66,11 +66,13 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
             'portal_link' => $portal_link,
             'nota_link' => $nota_link,
             'payment_status' => $status_wa,
-            'sisa_tunggakan' => $tunggakan_val, // or should it be $tunggakan_val? In this context it is the same.
+            'sisa_tunggakan' => $tunggakan_val,
             'total_paid' => $total_paid
         ]);
         $success_data['wa_text'] = $receipt_msg;
         $success_data['wa_link'] = "https://api.whatsapp.com/send?phone=$wa_num_paid&text=" . urlencode($receipt_msg);
+        $success_data['total_paid'] = $total_paid;
+        $success_data['sisa_tunggakan'] = $tunggakan_val;
     }
 }
 ?>
@@ -78,9 +80,20 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
 <?php if($success_data): ?>
 <div class="ui-card mb-5 flex flex-col gap-3 p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
     <div>
-        <span class="font-semibold text-signal">Berhasil.</span> Invoice <strong><?= htmlspecialchars($success_data['name']) ?></strong> lunas.
+        <span class="font-semibold text-signal">Pembayaran tercatat.</span>
+        Diterima <strong>Rp <?= number_format($success_data['total_paid'] ?? 0, 0, ',', '.') ?></strong> dari <strong><?= htmlspecialchars($success_data['name']) ?></strong>.
+        <?php if (($success_data['sisa_tunggakan'] ?? 0) > 0): ?>
+            <span class="text-danger font-semibold">Sisa tunggakan: Rp <?= number_format($success_data['sisa_tunggakan'], 0, ',', '.') ?></span>
+        <?php else: ?>
+            <span class="text-signal font-semibold">(Lunas sepenuhnya)</span>
+        <?php endif; ?>
     </div>
-    <button onclick="sendWAGateway('<?= $wa_num_paid ?>', <?= htmlspecialchars(json_encode($success_data['wa_text'])) ?>, '<?= $success_data['wa_link'] ?>', this)" class="ui-btn ui-btn-sm ui-btn-wa w-full sm:w-auto"><i class="fab fa-whatsapp"></i> Kirim kuitansi WhatsApp</button>
+    <div class="flex flex-wrap gap-2">
+        <button onclick="sendWAGateway('<?= $wa_num_paid ?>', <?= htmlspecialchars(json_encode($success_data['wa_text'])) ?>, '<?= $success_data['wa_link'] ?>', this)" class="ui-btn ui-btn-sm ui-btn-wa w-full sm:w-auto"><i class="fab fa-whatsapp"></i> Kirim kuitansi WhatsApp</button>
+        <?php if (!empty($_GET['last_id'])): ?>
+        <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id']) ?>&format=thermal" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline w-full sm:w-auto"><i class="fas fa-print"></i> Cetak struk</a>
+        <?php endif; ?>
+    </div>
 </div>
 <?php endif; ?>
 <?php
@@ -237,7 +250,7 @@ if ($action === 'edit_post' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 if ($action === 'mark_paid') {
     if ($id > 0) {
         $tenant_id_check = $_SESSION['tenant_id'] ?? 1;
-        $stmt = $db->prepare("SELECT amount, discount FROM invoices WHERE id = ? AND tenant_id = ?");
+        $stmt = $db->prepare("SELECT id, customer_id, amount, discount, status FROM invoices WHERE id = ? AND tenant_id = ?");
         $stmt->execute([$id, $tenant_id_check]);
         $inv = $stmt->fetch();
     }
@@ -255,32 +268,45 @@ if ($action === 'mark_paid') {
         $check_i = $db->query("SELECT id FROM invoices WHERE id = $id AND tenant_id = $tenant_id $scope_check")->fetchColumn();
         if (!$check_i) { header("Location: index.php?page=admin_invoices&msg=forbidden"); exit; }
 
-        $net_amount = $inv['amount'] - ($inv['discount'] ?? 0);
+        $net_amount = max(0, $inv['amount'] - ($inv['discount'] ?? 0));
+        $already_paid = (float)$db->query("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE invoice_id = $id")->fetchColumn();
+        $remaining = max(0, $net_amount - $already_paid);
+
+        $raw_pay = isset($_POST['pay_amount']) ? floatval(preg_replace('/[^0-9.]/', '', (string)$_POST['pay_amount'])) : 0;
+        $pay_now = ($raw_pay > 0) ? min($raw_pay, $remaining) : $remaining;
+
         $receiver_id = $_SESSION['user_id'];
         $payment_date = date('Y-m-d H:i:s');
         
-        $tenant_id = $_SESSION['tenant_id'] ?? 1;
-        $db->prepare("UPDATE invoices SET status = 'Lunas' WHERE id = ? AND tenant_id = ?")->execute([$id, $tenant_id]);
-        $db->prepare("INSERT INTO payments (invoice_id, amount, received_by, payment_date, tenant_id) VALUES (?, ?, ?, ?, ?)")->execute([$id, $net_amount, $receiver_id, $payment_date, $tenant_id]);
-        $pay_id = (int)$db->lastInsertId();
-        $pay_account = cash_posted_account($db, (int)$tenant_id);
-        cash_tag_payment($db, (int)$tenant_id, $pay_id, $pay_account);
-        $cust_name = $db->query("SELECT c.name FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = " . intval($id))->fetchColumn();
-        audit_log($db, 'payment_create', 'payments', $pay_id, 'Mencatat pembayaran Rp ' . number_format($net_amount, 0, ',', '.') . ' dari ' . ($cust_name ?: '-') . ' untuk INV-' . str_pad((string)$id, 5, '0', STR_PAD_LEFT), ['invoice_id' => $id, 'account_id' => $pay_account]);
+        if ($pay_now > 0) {
+            $new_paid = $already_paid + $pay_now;
+            $new_status = ($new_paid >= $net_amount - 0.01) ? 'Lunas' : 'Belum Lunas';
+            $db->prepare("UPDATE invoices SET status = ? WHERE id = ? AND tenant_id = ?")->execute([$new_status, $id, $tenant_id]);
+            $db->prepare("INSERT INTO payments (invoice_id, amount, received_by, payment_date, tenant_id) VALUES (?, ?, ?, ?, ?)")->execute([$id, $pay_now, $receiver_id, $payment_date, $tenant_id]);
+            $pay_id = (int)$db->lastInsertId();
+            $pay_account = cash_posted_account($db, (int)$tenant_id);
+            cash_tag_payment($db, (int)$tenant_id, $pay_id, $pay_account);
+            $cust_name = $db->query("SELECT c.name FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = " . intval($id))->fetchColumn();
+            $label_action = ($new_status === 'Lunas') ? 'Mencatat pelunasan' : 'Mencatat cicilan pembayaran';
+            audit_log($db, 'payment_create', 'payments', $pay_id, $label_action . ' Rp ' . number_format($pay_now, 0, ',', '.') . ' dari ' . ($cust_name ?: '-') . ' untuk INV-' . str_pad((string)$id, 5, '0', STR_PAD_LEFT), ['invoice_id' => $id, 'account_id' => $pay_account, 'status' => $new_status]);
+        }
     }
     
-    $ref = $_GET['ref'] ?? '';
-    if ($ref === 'customer_details' && isset($_GET['cust_id'])) {
-        header("Location: index.php?page=admin_customers&action=details&id=" . intval($_GET['cust_id']) . "&msg=paid");
+    $ref = $_GET['ref'] ?? ($_POST['ref'] ?? '');
+    $cid_redirect = intval($_GET['cust_id'] ?? ($_POST['cust_id'] ?? ($inv['customer_id'] ?? 0)));
+    if ($ref === 'customer_details' && $cid_redirect > 0) {
+        header("Location: index.php?page=admin_customers&action=details&id=$cid_redirect&msg=bulk_paid&cust_id=$cid_redirect&months=1&total=" . ($pay_now ?? 0) . "&last_id=$id");
     } else {
-        header("Location: index.php?page=admin_invoices&action=list&msg=paid");
+        header("Location: index.php?page=admin_invoices&action=list&msg=bulk_paid&cust_id=$cid_redirect&months=1&total=" . ($pay_now ?? 0) . "&last_id=$id");
     }
     exit;
 }
 
 if ($action === 'mark_paid_bulk' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    $customer_id = intval($_POST['customer_id']);
-    $num_months = intval($_POST['num_months']);
+    $customer_id = intval($_POST['customer_id'] ?? 0);
+    $target_invoice_id = intval($_POST['invoice_id'] ?? 0);
+    $num_months = max(1, intval($_POST['num_months'] ?? 1));
+    $raw_pay_amount = isset($_POST['pay_amount']) ? floatval(preg_replace('/[^0-9]/', '', (string)$_POST['pay_amount'])) : 0;
     $receiver_id = $_SESSION['user_id'];
     $payment_date = date('Y-m-d H:i:s');
     $total_paid_accum = 0;
@@ -294,27 +320,81 @@ if ($action === 'mark_paid_bulk' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $scope_check = " AND collector_id = $receiver_id";
     }
     
-    $check_c = $db->query("SELECT id FROM customers WHERE id = $customer_id AND tenant_id = $tenant_id $scope_check")->fetchColumn();
+    $check_c = $db->query("SELECT id, name FROM customers WHERE id = $customer_id AND tenant_id = $tenant_id $scope_check")->fetch();
     if (!$check_c) { header("Location: index.php?page=admin_invoices&msg=forbidden"); exit; }
+    $cust_name = $check_c['name'] ?? '-';
     
-    // Fetch oldest N unpaid invoices
-    $unpaid = $db->query("SELECT id, amount, discount FROM invoices WHERE customer_id = $customer_id AND status = 'Belum Lunas' AND tenant_id = $tenant_id ORDER BY due_date ASC LIMIT $num_months")->fetchAll();
-    
-    $last_id = 0;
-    $pay_account = cash_posted_account($db, (int)$tenant_id);
-    foreach ($unpaid as $inv) {
-        $net_amount = $inv['amount'] - ($inv['discount'] ?? 0);
-        $db->prepare("UPDATE invoices SET status = 'Lunas' WHERE id = ? AND tenant_id = ?")->execute([$inv['id'], $tenant_id]);
-        $db->prepare("INSERT INTO payments (invoice_id, amount, received_by, payment_date, tenant_id) VALUES (?, ?, ?, ?, ?)")->execute([$inv['id'], $net_amount, $receiver_id, $payment_date, $tenant_id]);
-        cash_tag_payment($db, (int)$tenant_id, (int)$db->lastInsertId(), $pay_account);
-        $last_id = $inv['id'];
-        $total_paid_accum += $net_amount;
+    // Fetch all unpaid invoices for this customer, prioritizing target_invoice_id if specified, then oldest due_date first (FIFO)
+    $stmt_unpaid = $db->prepare("
+        SELECT i.id, i.amount, COALESCE(i.discount, 0) as discount, i.due_date,
+               COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) as paid_amt
+        FROM invoices i
+        WHERE i.customer_id = ? AND i.status = 'Belum Lunas' AND i.tenant_id = ?
+        ORDER BY CASE WHEN i.id = ? THEN 0 ELSE 1 END, i.due_date ASC, i.id ASC
+    ");
+    $stmt_unpaid->execute([$customer_id, $tenant_id, $target_invoice_id]);
+    $unpaid = $stmt_unpaid->fetchAll();
+
+    // Determine payment budget to allocate
+    if ($raw_pay_amount > 0) {
+        $budget = $raw_pay_amount;
+    } else {
+        $budget = 0;
+        $slice = array_slice($unpaid, 0, $num_months);
+        foreach ($slice as $sinv) {
+            $srem = max(0, ($sinv['amount'] - $sinv['discount']) - $sinv['paid_amt']);
+            $budget += $srem;
+        }
     }
     
-    $ref = $_SERVER['HTTP_REFERER'] ?? 'index.php?page=admin_invoices';
-    $base_redirect = ($_SESSION['user_role'] === 'collector') ? "index.php?page=collector" : $ref;
+    $last_id = 0;
+    $invoices_touched = 0;
+    $pay_account = cash_posted_account($db, (int)$tenant_id);
+    $db->beginTransaction();
+    try {
+        foreach ($unpaid as $inv) {
+            $net_amount = max(0, $inv['amount'] - $inv['discount']);
+            $rem = max(0, $net_amount - $inv['paid_amt']);
+            if ($rem <= 0) {
+                $db->prepare("UPDATE invoices SET status = 'Lunas' WHERE id = ? AND tenant_id = ?")->execute([$inv['id'], $tenant_id]);
+                continue;
+            }
+            if ($budget <= 0) break;
+
+            $alloc = min($budget, $rem);
+            $new_paid = $inv['paid_amt'] + $alloc;
+            $new_status = ($new_paid >= $net_amount - 0.01) ? 'Lunas' : 'Belum Lunas';
+
+            $db->prepare("UPDATE invoices SET status = ? WHERE id = ? AND tenant_id = ?")->execute([$new_status, $inv['id'], $tenant_id]);
+            $db->prepare("INSERT INTO payments (invoice_id, amount, received_by, payment_date, tenant_id) VALUES (?, ?, ?, ?, ?)")->execute([$inv['id'], $alloc, $receiver_id, $payment_date, $tenant_id]);
+            $pay_id = (int)$db->lastInsertId();
+            cash_tag_payment($db, (int)$tenant_id, $pay_id, $pay_account);
+
+            $label_action = ($new_status === 'Lunas') ? 'Mencatat pelunasan' : 'Mencatat cicilan pembayaran';
+            audit_log($db, 'payment_create', 'payments', $pay_id, $label_action . ' Rp ' . number_format($alloc, 0, ',', '.') . ' dari ' . $cust_name . ' untuk INV-' . str_pad((string)$inv['id'], 5, '0', STR_PAD_LEFT), ['invoice_id' => $inv['id'], 'account_id' => $pay_account, 'status' => $new_status, 'remaining' => max(0, $rem - $alloc)]);
+
+            $budget -= $alloc;
+            $last_id = $inv['id'];
+            $total_paid_accum += $alloc;
+            $invoices_touched++;
+        }
+        $db->commit();
+    } catch (Exception $e) {
+        $db->rollBack();
+    }
     
-    $redirect = $base_redirect . (strpos($base_redirect, '?') !== false ? '&' : '?') . "msg=bulk_paid&cust_id=$customer_id&months=$num_months&total=$total_paid_accum&last_id=$last_id";
+    $ref = $_POST['ref'] ?? ($_SERVER['HTTP_REFERER'] ?? 'index.php?page=admin_invoices');
+    if ($ref === 'customer_details') {
+        $base_redirect = "index.php?page=admin_customers&action=details&id=$customer_id";
+    } elseif ($_SESSION['user_role'] === 'collector') {
+        $base_redirect = "index.php?page=collector";
+    } else {
+        // Strip previous msg/total/months/last_id query params from HTTP_REFERER to avoid duplicate params
+        $base_redirect = preg_replace('/([&?])(msg|cust_id|months|total|last_id)=[^&]*/', '$1', $ref);
+        $base_redirect = rtrim($base_redirect, '&?');
+    }
+    
+    $redirect = $base_redirect . (strpos($base_redirect, '?') !== false ? '&' : '?') . "msg=bulk_paid&cust_id=$customer_id&months=" . max(1, $invoices_touched) . "&total=$total_paid_accum&last_id=$last_id";
     header("Location: $redirect");
     exit;
 }
@@ -323,9 +403,9 @@ if ($action === 'unpay') {
     $id = intval($_GET['id']);
     $tenant_id = $_SESSION['tenant_id'] ?? 1;
     // Fetch invoice along with customer ownership info
-    $inv = $db->query("SELECT i.*, c.created_by, c.collector_id FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE i.id = $id AND i.tenant_id = $tenant_id")->fetch();
+    $inv = $db->query("SELECT i.*, c.created_by, c.collector_id, COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) as paid_amt FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE i.id = $id AND i.tenant_id = $tenant_id")->fetch();
     
-    if ($inv && $inv['status'] === 'Lunas') {
+    if ($inv && ($inv['status'] === 'Lunas' || $inv['paid_amt'] > 0)) {
         $u_id = $_SESSION['user_id'];
         $u_role = app_scope_role();
         
@@ -459,13 +539,13 @@ if ($action === 'print') {
             $invoice_items = $stmt_items->fetchAll();
         } catch (Exception $e) { $invoice_items = []; }
 
-        // Calculate tunggakan (outstanding arrears from OTHER unpaid invoices)
+        // Calculate tunggakan (outstanding arrears from OTHER unpaid invoices, net of partial payments)
         $tunggakan = 0;
         $tunggakan_bulan = 0;
         try {
             $cid = intval($invoice['customer_id'] ?? 0);
             if ($cid > 0) {
-                $arrears = $db->prepare("SELECT COUNT(*) as cnt, COALESCE(SUM(amount - COALESCE(discount,0)), 0) as total FROM invoices WHERE customer_id = ? AND id != ? AND status = 'Belum Lunas' AND tenant_id = ?");
+                $arrears = $db->prepare("SELECT COUNT(*) as cnt, COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) as total FROM invoices i WHERE i.customer_id = ? AND i.id != ? AND i.status = 'Belum Lunas' AND i.tenant_id = ?");
                 $arrears->execute([$cid, $id, $tenant_id]);
                 $ar = $arrears->fetch();
                 $tunggakan = floatval($ar['total'] ?? 0);
@@ -473,16 +553,22 @@ if ($action === 'print') {
             }
         } catch (Exception $e) {}
 
-        // Fetch payment info if invoice is paid
+        // Fetch payment info if invoice is paid or partially paid
         $payment_info = null;
+        $paid_on_invoice = 0;
         $bulan_bayar = '';
-        if (($invoice['status'] ?? '') === 'Lunas') {
+        try {
+            $p_sum = $db->prepare("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE invoice_id = ?");
+            $p_sum->execute([$id]);
+            $paid_on_invoice = floatval($p_sum->fetchColumn() ?: 0);
+        } catch (Exception $e) {}
+        if (($invoice['status'] ?? '') === 'Lunas' || $paid_on_invoice > 0) {
             try {
-                $pstmt = $db->prepare("SELECT payment_date, payment_method, notes FROM payments WHERE invoice_id = ? ORDER BY payment_date DESC LIMIT 1");
+                $pstmt = $db->prepare("SELECT amount, payment_date FROM payments WHERE invoice_id = ? ORDER BY payment_date DESC, id DESC LIMIT 1");
                 $pstmt->execute([$id]);
                 $payment_info = $pstmt->fetch();
             } catch (Exception $e) {}
-            $bulan_bayar = 'Pembayaran ' . (!empty($invoice['created_at']) ? date('F Y', strtotime($invoice['created_at'])) : '-');
+            $bulan_bayar = (($invoice['status'] ?? '') === 'Lunas' ? 'Pembayaran ' : 'Cicilan ') . (!empty($invoice['due_date']) ? date('F Y', strtotime($invoice['due_date'])) : (!empty($invoice['created_at']) ? date('F Y', strtotime($invoice['created_at'])) : '-'));
         }
     }
 
@@ -623,14 +709,14 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
     </div>
 
     <?php
-    // Calculate current view statistics
+    // Calculate current view statistics (accounting for partial payments / cicilan)
     $tenant_id = $_SESSION['tenant_id'] ?? 1;
     $stat_q = "SELECT 
         COUNT(*) as total, 
         SUM(CASE WHEN i.status='Lunas' THEN 1 ELSE 0 END) as lunas,
         SUM(CASE WHEN i.status='Belum Lunas' THEN 1 ELSE 0 END) as belum,
-        COALESCE(SUM(CASE WHEN i.status='Lunas' THEN (i.amount - i.discount) ELSE 0 END), 0) as amt_lunas,
-        COALESCE(SUM(CASE WHEN i.status='Belum Lunas' THEN (i.amount - i.discount) ELSE 0 END), 0) as amt_belum
+        COALESCE(SUM(CASE WHEN i.status='Lunas' THEN (i.amount - COALESCE(i.discount,0)) ELSE COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) END), 0) as amt_lunas,
+        COALESCE(SUM(CASE WHEN i.status='Belum Lunas' THEN MAX(0, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) ELSE 0 END), 0) as amt_belum
         FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE i.tenant_id = $tenant_id $date_where $status_where $collector_where $scope_where $type_where";
     $stats = $db->query($stat_q)->fetch();
     ?>
@@ -726,7 +812,9 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                     i.customer_id, 
                     i.status,
                     SUM(i.amount) as amount, 
-                    SUM(i.discount) as discount,
+                    SUM(COALESCE(i.discount, 0)) as discount,
+                    SUM(COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) as paid_amount,
+                    SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))) as remaining_amount,
                     MIN(i.due_date) as due_date, 
                     COUNT(i.id) as months_owed,
                     c.id as cust_id, c.customer_code, c.name as customer_name, c.type as customer_type, c.contact, c.package_name, c.monthly_fee, c.created_by, c.collector_id,
@@ -741,6 +829,8 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
         } else {
             $invoices = $db->query("
                 SELECT i.*, c.id as cust_id, c.customer_code, c.name as customer_name, c.type as customer_type, c.contact, c.package_name, c.monthly_fee, c.created_by, c.collector_id,
+                COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) as paid_amount,
+                MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) as remaining_amount,
                 (SELECT COUNT(*) FROM invoice_items WHERE invoice_id = i.id) as item_count
                 FROM invoices i
                 JOIN customers c ON i.customer_id = c.id
@@ -760,12 +850,12 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                 <div class="px-5 py-10 text-center text-sm text-muted-foreground">Belum ada tagihan untuk filter ini.</div>
             <?php endif; ?>
             <?php 
-            // Pre-fetch all unpaid invoices for these customers to avoid N+1 query problem
+            // Pre-fetch all unpaid invoices for these customers to avoid N+1 query problem (net of partial payments)
             $cust_ids = array_filter(array_unique(array_column($invoices, 'customer_id')));
             $all_unpaid_data = [];
             if(!empty($cust_ids)) {
                 $ids_str = implode(',', $cust_ids);
-                $unpaid_list = $db->query("SELECT id, customer_id, amount FROM invoices WHERE status = 'Belum Lunas' AND customer_id IN ($ids_str)")->fetchAll();
+                $unpaid_list = $db->query("SELECT id, customer_id, MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0)) as amount FROM invoices WHERE status = 'Belum Lunas' AND customer_id IN ($ids_str)")->fetchAll();
                 foreach($unpaid_list as $up) $all_unpaid_data[$up['customer_id']][] = $up;
             }
             
@@ -875,23 +965,34 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                 <div>
                     <div class="text-xs text-muted-foreground">Periode</div>
                     <div class="text-sm font-medium"><?= $inv_month ?></div>
+                    <?php if($inv['status'] != 'Lunas' && ($inv['paid_amount'] ?? 0) > 0): ?>
+                        <div class="mt-1 text-xs font-semibold text-signal">Terbayar: Rp <?= number_format($inv['paid_amount'], 0, ',', '.') ?></div>
+                    <?php endif; ?>
                 </div>
                 <div class="text-right">
-                    <div class="text-xs text-muted-foreground">Total tagihan</div>
-                    <div class="text-sm font-bold tabular-nums">Rp <?= number_format($inv['amount'], 0, ',', '.') ?></div>
+                    <div class="text-xs text-muted-foreground"><?= ($inv['status'] != 'Lunas' && ($inv['paid_amount'] ?? 0) > 0) ? 'Sisa tagihan' : 'Total tagihan' ?></div>
+                    <div class="text-sm font-bold tabular-nums <?= $inv['status'] != 'Lunas' ? 'text-danger' : '' ?>">Rp <?= number_format(($inv['status'] != 'Lunas') ? ($inv['remaining_amount'] ?? ($inv['amount'] - ($inv['discount'] ?? 0))) : ($inv['amount'] - ($inv['discount'] ?? 0)), 0, ',', '.') ?></div>
+                    <?php if($inv['status'] != 'Lunas' && ($inv['paid_amount'] ?? 0) > 0): ?>
+                        <div class="text-[11px] text-muted-foreground">Dari Rp <?= number_format($inv['amount'] - ($inv['discount'] ?? 0), 0, ',', '.') ?></div>
+                    <?php endif; ?>
                 </div>
             </div>
 
             <div class="mt-3 flex flex-wrap items-center gap-2">
                 <?php if($inv['status'] != 'Lunas'): ?>
                     <?php if($view_mode !== 'isp_bill'): ?>
-                        <?php if($is_grouped && $inv['months_owed'] > 1): ?>
-                            <button type="button" onclick="showBulkPayModal(<?= $inv['cust_id'] ?>, '<?= addslashes($inv['customer_name']) ?>', <?= $inv['months_owed'] ?>, <?= $inv['amount'] / $inv['months_owed'] ?>, <?= $inv['amount'] ?>)" class="ui-btn ui-btn-sm ui-btn-primary flex-1">
-                                Bayar (<?= $inv['months_owed'] ?>)
-                            </button>
-                        <?php else: ?>
-                            <a data-method="post" href="index.php?page=admin_invoices&action=mark_paid&id=<?= $inv['id'] ?>" class="ui-btn ui-btn-sm ui-btn-primary flex-1" onclick="return confirm('Tandai tagihan sudah dibayar?')">
-                                Bayar
+                        <?php
+                            $m_owed = $is_grouped ? max(1, intval($inv['months_owed'] ?? 1)) : 1;
+                            $rem_amt = floatval($inv['remaining_amount'] ?? ($inv['amount'] - ($inv['discount'] ?? 0)));
+                            $fee_per_m = $m_owed > 0 ? round($rem_amt / $m_owed) : $rem_amt;
+                            $target_inv = $is_grouped ? 0 : intval($inv['id']);
+                        ?>
+                        <button type="button" onclick="showBulkPayModal(<?= intval($inv['cust_id']) ?>, '<?= addslashes($inv['customer_name']) ?>', <?= $m_owed ?>, <?= $fee_per_m ?>, <?= $rem_amt ?>, <?= $target_inv ?>)" class="ui-btn ui-btn-sm ui-btn-primary flex-1">
+                            Bayar / Cicil<?= ($is_grouped && $m_owed > 1) ? ' (' . $m_owed . ')' : '' ?>
+                        </button>
+                        <?php if(($inv['paid_amount'] ?? 0) > 0 && !$is_grouped): ?>
+                            <a data-method="post" href="index.php?page=admin_invoices&action=unpay&id=<?= $inv['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Reset cicilan" onclick="return confirm('Batalkan cicilan yang sudah masuk pada tagihan ini?')">
+                                <i class="fas fa-undo"></i>
                             </a>
                         <?php endif; ?>
                     <?php else: ?>
@@ -1073,7 +1174,13 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                         <div class="text-sm font-medium tabular-nums"><?= date('d/m/Y', strtotime($inv['due_date'])) ?></div>
                         <div class="text-xs text-muted-foreground"><?= $is_grouped ? 'Awal periode' : 'Jatuh tempo' ?></div>
                     </td>
-                    <td class="px-3 py-3 text-right font-bold tabular-nums whitespace-nowrap">Rp <?= number_format($inv['amount'], 0, ',', '.') ?></td>
+                    <td class="px-3 py-3 text-right font-bold tabular-nums whitespace-nowrap">
+                        <div>Rp <?= number_format($inv['amount'], 0, ',', '.') ?></div>
+                        <?php if($inv['status'] != 'Lunas' && ($inv['paid_amount'] ?? 0) > 0): ?>
+                            <div class="mt-0.5 text-xs font-semibold text-signal">Terbayar: Rp <?= number_format($inv['paid_amount'], 0, ',', '.') ?></div>
+                            <div class="text-xs font-bold text-danger">Sisa: Rp <?= number_format($inv['remaining_amount'], 0, ',', '.') ?></div>
+                        <?php endif; ?>
+                    </td>
                     <td class="px-3 py-3 text-right text-xs font-medium tabular-nums whitespace-nowrap text-danger">
                         <?= $inv['discount'] > 0 ? '-Rp ' . number_format($inv['discount'], 0, ',', '.') : '<span class="text-muted-foreground/70">—</span>' ?>
                     </td>
@@ -1097,6 +1204,15 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                                     </a>
                                 <?php endif; ?>
                             </div>
+                        <?php elseif(($inv['paid_amount'] ?? 0) > 0): ?>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="ui-badge ui-badge-accent">Cicilan</span>
+                                <?php if(!$is_grouped): ?>
+                                    <a data-method="post" href="index.php?page=admin_invoices&action=unpay&id=<?= $inv['id'] ?>" class="text-xs text-danger no-underline hover:underline whitespace-nowrap" title="Reset cicilan" onclick="return confirm('Batalkan cicilan yang sudah masuk pada tagihan ini?')">
+                                        <i class="fas fa-undo"></i> Reset
+                                    </a>
+                                <?php endif; ?>
+                            </div>
                         <?php else: ?>
                             <span class="ui-badge ui-badge-danger">Belum lunas</span>
                         <?php endif; ?>
@@ -1105,15 +1221,15 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                         <div class="invoice-desktop-actions flex items-center justify-end gap-1.5">
                             <?php if($inv['status'] != 'Lunas'): ?>
                                 <?php if($view_mode !== 'isp_bill'): ?>
-                                    <?php if($is_grouped && $inv['months_owed'] > 1): ?>
-                                        <button type="button" onclick="showBulkPayModal(<?= $inv['cust_id'] ?>, '<?= addslashes($inv['customer_name']) ?>', <?= $inv['months_owed'] ?>, <?= $inv['amount'] / $inv['months_owed'] ?>, <?= $inv['amount'] ?>)" class="ui-btn ui-btn-sm ui-btn-primary" title="Tandai lunas">
-                                            Bayar
-                                        </button>
-                                    <?php else: ?>
-                                        <a data-method="post" href="index.php?page=admin_invoices&action=mark_paid&id=<?= $inv['id'] ?>" class="ui-btn ui-btn-sm ui-btn-primary" title="Tandai lunas" onclick="return confirm('Tandai sudah dibayar?')">
-                                            Bayar
-                                        </a>
-                                    <?php endif; ?>
+                                    <?php
+                                        $m_owed_d = $is_grouped ? max(1, intval($inv['months_owed'] ?? 1)) : 1;
+                                        $rem_amt_d = floatval($inv['remaining_amount'] ?? ($inv['amount'] - ($inv['discount'] ?? 0)));
+                                        $fee_per_m_d = $m_owed_d > 0 ? round($rem_amt_d / $m_owed_d) : $rem_amt_d;
+                                        $target_inv_d = $is_grouped ? 0 : intval($inv['id']);
+                                    ?>
+                                    <button type="button" onclick="showBulkPayModal(<?= intval($inv['cust_id']) ?>, '<?= addslashes($inv['customer_name']) ?>', <?= $m_owed_d ?>, <?= $fee_per_m_d ?>, <?= $rem_amt_d ?>, <?= $target_inv_d ?>)" class="ui-btn ui-btn-sm ui-btn-primary" title="Bayar lunas atau cicil sebagian">
+                                        Bayar / Cicil
+                                    </button>
                                 <?php else: ?>
                                     <span class="ui-badge ui-badge-accent">Konfirmasi admin</span>
                                 <?php endif; ?>
@@ -1383,15 +1499,34 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
     })(window.InvoicesPage);
 
     let currentMonthlyFee = 0;
-    function showBulkPayModal(custId, custName, totalMonths, monthlyFee, totalAmt) {
-        currentMonthlyFee = monthlyFee;
+    let currentTotalOwed = 0;
+    let currentTotalMonths = 1;
+    function formatRpJs(val) {
+        return 'Rp ' + new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Math.max(0, Math.round(val || 0)));
+    }
+    function showBulkPayModal(custId, custName, totalMonths, monthlyFee, totalAmt, invId) {
+        currentMonthlyFee = Math.round(monthlyFee || 0);
+        currentTotalOwed = Math.round(totalAmt || (totalMonths * monthlyFee) || 0);
+        currentTotalMonths = Math.max(1, parseInt(totalMonths) || 1);
+
         document.getElementById('bulkCustId').value = custId;
+        document.getElementById('bulkInvId').value = invId || 0;
         document.getElementById('bulkCustName').innerText = custName;
-        document.getElementById('bulkTotalMonths').innerText = totalMonths;
-        document.getElementById('bulkMonthInput').max = totalMonths;
-        document.getElementById('bulkMonthInput').value = totalMonths;
-        
-        updateBulkTotal();
+        document.getElementById('bulkTotalMonths').innerText = currentTotalMonths;
+        document.getElementById('bulkTotalOwedDisplay').innerText = formatRpJs(currentTotalOwed);
+
+        const mWrap = document.getElementById('bulkMonthWrap');
+        if (mWrap) mWrap.style.display = currentTotalMonths > 1 ? 'block' : 'none';
+
+        const mInput = document.getElementById('bulkMonthInput');
+        mInput.max = currentTotalMonths;
+        mInput.value = currentTotalMonths;
+
+        const amtInput = document.getElementById('bulkPayAmountInput');
+        amtInput.max = currentTotalOwed;
+        amtInput.value = currentTotalOwed;
+
+        updateBulkFromAmount();
         document.getElementById('bulkPayModal').style.display = 'flex';
     }
 
@@ -1400,10 +1535,39 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
     }
 
     function updateBulkTotal() {
-        const months = parseInt(document.getElementById('bulkMonthInput').value) || 1;
-        const total = months * currentMonthlyFee;
-        const formatted = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(total).replace('IDR', 'Rp');
-        document.getElementById('bulkTotalDisplay').innerText = formatted;
+        const months = Math.min(currentTotalMonths, Math.max(1, parseInt(document.getElementById('bulkMonthInput').value) || 1));
+        const total = (months >= currentTotalMonths) ? currentTotalOwed : Math.min(currentTotalOwed, months * currentMonthlyFee);
+        document.getElementById('bulkPayAmountInput').value = Math.round(total);
+        updateBulkFromAmount();
+    }
+
+    function setQuickPayAmount(val) {
+        const amt = Math.min(currentTotalOwed, Math.max(1, Math.round(val)));
+        document.getElementById('bulkPayAmountInput').value = amt;
+        updateBulkFromAmount();
+    }
+
+    function updateBulkFromAmount() {
+        const amtInput = document.getElementById('bulkPayAmountInput');
+        let paid = parseInt(amtInput.value) || 0;
+        if (paid > currentTotalOwed) {
+            paid = currentTotalOwed;
+            amtInput.value = paid;
+        }
+        const sisa = Math.max(0, currentTotalOwed - paid);
+        document.getElementById('bulkTotalDisplay').innerText = formatRpJs(paid);
+        const sisaEl = document.getElementById('bulkSisaDisplay');
+        const badgeEl = document.getElementById('bulkStatusBadge');
+        if (sisaEl) sisaEl.innerText = formatRpJs(sisa);
+        if (badgeEl) {
+            if (sisa <= 0 && paid > 0) {
+                badgeEl.className = 'ui-badge ui-badge-signal';
+                badgeEl.innerText = 'Lunas sepenuhnya';
+            } else {
+                badgeEl.className = 'ui-badge ui-badge-accent';
+                badgeEl.innerText = 'Cicilan (masih ada sisa)';
+            }
+        }
     }
 
     function addManualItem() {
@@ -1422,13 +1586,13 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
     }
 </script>
 
-<!-- Modal Bulk Pay Arrears -->
+<!-- Modal Bulk Pay / Installment Arrears -->
 <div id="bulkPayModal" class="fixed inset-0 z-[1000] items-center justify-center bg-black/50 p-4" style="display:none;">
     <div class="ui-card w-full max-w-md p-5 sm:p-6">
         <div class="mb-4 flex items-start justify-between gap-4">
             <div>
-                <h3 class="m-0 text-lg font-bold">Pelunasan tunggakan</h3>
-                <p class="m-0 mt-1 text-sm text-muted-foreground">Bayar sebagian atau seluruh tunggakan untuk <strong><span id="bulkCustName"></span></strong>.</p>
+                <h3 class="m-0 text-lg font-bold">Pembayaran &amp; cicilan tagihan</h3>
+                <p class="m-0 mt-1 text-sm text-muted-foreground">Catat pembayaran penuh atau cicilan sebagian untuk <strong><span id="bulkCustName"></span></strong>.</p>
             </div>
             <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="hideBulkPayModal()" aria-label="Tutup">✕</button>
         </div>
@@ -1436,6 +1600,12 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
         <form action="index.php?page=admin_invoices&action=mark_paid_bulk" method="POST">
 <?= csrf_field() ?>
             <input type="hidden" name="customer_id" id="bulkCustId">
+            <input type="hidden" name="invoice_id" id="bulkInvId" value="0">
+
+            <div class="mb-4 flex items-center justify-between rounded-md border border-solid border-border bg-muted/50 px-3.5 py-2.5 text-sm">
+                <span class="text-muted-foreground">Total sisa tagihan (<span id="bulkTotalMonths">1</span> tagihan)</span>
+                <strong class="tabular-nums text-danger" id="bulkTotalOwedDisplay">Rp 0</strong>
+            </div>
 
             <?php if (($_SESSION['user_role'] ?? '') === 'admin'): $pay_accounts = cash_company_accounts($db, (int)($_SESSION['tenant_id'] ?? 1)); $pay_last = intval($_SESSION['cash_last_account'] ?? 0); ?>
             <label class="mb-4 block">
@@ -1446,17 +1616,34 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
             </label>
             <?php endif; ?>
 
-            <label class="mb-4 block">
-                <span class="mb-1 block text-xs font-medium text-muted-foreground">Berapa bulan?</span>
+            <label class="mb-3 block" id="bulkMonthWrap">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Pilih cepat berdasarkan jumlah bulan</span>
                 <div class="flex items-center gap-3">
-                    <input type="number" name="num_months" id="bulkMonthInput" class="form-control text-center text-lg font-bold tabular-nums" value="1" min="1" oninput="updateBulkTotal()">
-                    <span class="shrink-0 text-sm text-muted-foreground">dari <span id="bulkTotalMonths"></span> bulan</span>
+                    <input type="number" name="num_months" id="bulkMonthInput" class="form-control w-24 text-center text-base font-bold tabular-nums" value="1" min="1" oninput="updateBulkTotal()">
+                    <span class="text-xs text-muted-foreground">bulan (atau ketik nominal cicilan di bawah)</span>
+                </div>
+            </label>
+
+            <label class="mb-3 block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Nominal yang dibayar sekarang (Rp)</span>
+                <input type="number" name="pay_amount" id="bulkPayAmountInput" class="form-control text-lg font-extrabold tabular-nums" min="1" step="any" required oninput="updateBulkFromAmount()" placeholder="Ketik nominal pembayaran / cicilan">
+                <div class="mt-1.5 flex flex-wrap gap-1.5">
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="setQuickPayAmount(currentTotalOwed)">Bayar lunas</button>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="setQuickPayAmount(currentMonthlyFee)">1 bulan</button>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="setQuickPayAmount(Math.round(currentTotalOwed / 2))">Cicil 50%</button>
                 </div>
             </label>
 
             <div class="mb-5 rounded-md bg-muted p-4">
-                <div class="text-xs font-medium text-muted-foreground">Total bayar</div>
+                <div class="flex items-center justify-between gap-2">
+                    <div class="text-xs font-medium text-muted-foreground">Diterima sekarang</div>
+                    <span id="bulkStatusBadge" class="ui-badge ui-badge-signal">Lunas sepenuhnya</span>
+                </div>
                 <div class="mt-1 text-2xl font-extrabold tabular-nums text-signal" id="bulkTotalDisplay">Rp 0</div>
+                <div class="mt-2 flex items-center justify-between border-t border-solid border-border pt-2 text-xs">
+                    <span class="text-muted-foreground">Sisa tunggakan setelah bayar:</span>
+                    <strong class="tabular-nums text-danger" id="bulkSisaDisplay">Rp 0</strong>
+                </div>
             </div>
 
             <div class="flex justify-end gap-2">

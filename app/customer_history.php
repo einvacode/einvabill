@@ -48,22 +48,24 @@ if (!$cust_data) {
 $query = "
     SELECT 
         i.id as invoice_id, 
-        i.amount as invoice_amount, 
+        (i.amount - COALESCE(i.discount, 0)) as invoice_amount, 
         i.due_date, 
         i.status, 
-        p.payment_date, 
-        p.amount as paid_amount, 
-        u.name as collector_name,
+        MAX(p.payment_date) as payment_date, 
+        COALESCE(SUM(p.amount), 0) as paid_amount, 
+        MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE(SUM(p.amount), 0)) as remaining_amount,
+        MAX(u.name) as collector_name,
         (SELECT GROUP_CONCAT(description, ', ') FROM invoice_items WHERE invoice_id = i.id) as description
     FROM invoices i
     LEFT JOIN payments p ON p.invoice_id = i.id
     LEFT JOIN users u ON p.received_by = u.id
     WHERE i.customer_id = ? AND i.tenant_id = ?
+    GROUP BY i.id
     ORDER BY i.due_date DESC
     LIMIT 12
 ";
 $stmt = $db->prepare($query);
-$stmt->execute([$customer_id]);
+$stmt->execute([$customer_id, $tenant_id]);
 $history = $stmt->fetchAll();
 
 echo json_encode([

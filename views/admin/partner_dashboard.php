@@ -28,20 +28,20 @@ $partners = $db->prepare("SELECT c.id AS customer_id, c.name AS pop_name, c.cust
 $partners->execute([':t' => $tenant_id]);
 $partners = $partners->fetchAll(PDO::FETCH_ASSOC);
 
-// Invoices of the partner's own customers (what the partner collects).
+// Invoices of the partner's own customers (what the partner collects, accounting for partial payments).
 $q_cust_inv = $db->prepare("SELECT
-        COALESCE(SUM(CASE WHEN i.status = 'Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE 0 END), 0) AS paid_amt,
+        COALESCE(SUM(CASE WHEN i.status = 'Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) END), 0) AS paid_amt,
         SUM(CASE WHEN i.status = 'Lunas' THEN 1 ELSE 0 END) AS paid_n,
-        COALESCE(SUM(CASE WHEN i.status <> 'Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE 0 END), 0) AS unpaid_amt,
+        COALESCE(SUM(CASE WHEN i.status <> 'Lunas' THEN MAX(0, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) ELSE 0 END), 0) AS unpaid_amt,
         SUM(CASE WHEN i.status <> 'Lunas' THEN 1 ELSE 0 END) AS unpaid_n,
         COUNT(DISTINCT CASE WHEN i.status <> 'Lunas' THEN i.customer_id END) AS unpaid_cust
     FROM invoices i JOIN customers c ON c.id = i.customer_id
     WHERE c.created_by = :uid AND c.tenant_id = :tenant $period_sql");
 
-// Collective invoices billed to the partner itself (what the partner owes the company).
+// Collective invoices billed to the partner itself (what the partner owes the company, accounting for partial payments).
 $q_pop_inv = $db->prepare("SELECT
-        COALESCE(SUM(CASE WHEN i.status = 'Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE 0 END), 0) AS paid_amt,
-        COALESCE(SUM(CASE WHEN i.status <> 'Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE 0 END), 0) AS unpaid_amt,
+        COALESCE(SUM(CASE WHEN i.status = 'Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) END), 0) AS paid_amt,
+        COALESCE(SUM(CASE WHEN i.status <> 'Lunas' THEN MAX(0, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) ELSE 0 END), 0) AS unpaid_amt,
         SUM(CASE WHEN i.status <> 'Lunas' THEN 1 ELSE 0 END) AS unpaid_n
     FROM invoices i WHERE i.customer_id = :cid AND i.tenant_id = :tenant $period_sql");
 

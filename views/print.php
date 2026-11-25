@@ -63,10 +63,31 @@ try {
     }
 } catch (Exception $e) { $is_quick_invoice = false; }
 
+// Ensure paid_on_invoice is calculated even if print.php was included from customer_portal.php
+if (!isset($paid_on_invoice)) {
+    $paid_on_invoice = 0;
+    try {
+        $p_sum_st = $db->prepare("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE invoice_id = ?");
+        $p_sum_st->execute([intval($invoice['id'] ?? 0)]);
+        $paid_on_invoice = floatval($p_sum_st->fetchColumn() ?: 0);
+        if (!isset($payment_info) && ($paid_on_invoice > 0 || ($invoice['status'] ?? '') === 'Lunas')) {
+            $pstmt = $db->prepare("SELECT amount, payment_date FROM payments WHERE invoice_id = ? ORDER BY payment_date DESC, id DESC LIMIT 1");
+            $pstmt->execute([intval($invoice['id'] ?? 0)]);
+            $payment_info = $pstmt->fetch();
+            $bulan_bayar = (($invoice['status'] ?? '') === 'Lunas' ? 'Pelunasan ' : 'Cicilan ') . (!empty($invoice['due_date']) ? date('F Y', strtotime($invoice['due_date'])) : '-');
+        }
+    } catch (Exception $e) {}
+}
+$inv_net_amount = max(0, floatval($invoice['amount'] ?? 0) - floatval($invoice['discount'] ?? 0));
+$inv_remaining = (($invoice['status'] ?? '') === 'Lunas') ? 0 : max(0, $inv_net_amount - $paid_on_invoice);
+$is_partial_paid = (($invoice['status'] ?? '') !== 'Lunas' && $paid_on_invoice > 0);
+
 // Define Status Text Logic
 $status_label = strtoupper($invoice['status'] ?? 'BELUM LUNAS');
 if (($invoice['status'] ?? '') === 'Lunas') {
-    $status_label = ($tunggakan > 0) ? 'LUNAS (SEBAGIAN)' : 'LUNAS (SEPENUHNYA)';
+    $status_label = ($tunggakan > 0) ? 'LUNAS (MASIH ADA TUNGGAKAN LAIN)' : 'LUNAS (SEPENUHNYA)';
+} elseif ($is_partial_paid) {
+    $status_label = 'CICILAN (BELUM LUNAS)';
 }
 ?>
 <!DOCTYPE html>
@@ -259,28 +280,42 @@ if (($invoice['status'] ?? '') === 'Lunas') {
             </div>
             <?php endif; ?>
 
+            <?php if($is_partial_paid): ?>
+            <div class="mb-2 flex-between" style="color:#10b981;">
+                <span style="font-size:13px;">Sudah Dicicil / Dibayar:</span>
+                <span style="font-size:13px;">-Rp <?= number_format($paid_on_invoice, 0, ',', '.') ?></span>
+            </div>
+            <div class="mb-2 flex-between" style="color:#d97706; font-weight:bold;">
+                <span style="font-size:13px;">Sisa Tagihan Ini:</span>
+                <span style="font-size:13px;">Rp <?= number_format($inv_remaining, 0, ',', '.') ?></span>
+            </div>
+            <?php endif; ?>
+
             <?php if($tunggakan > 0): ?>
             <div class="mb-2 flex-between" style="color:red;">
-                <span style="font-size:13px;">Total Tunggakan:</span>
+                <span style="font-size:13px;">Sisa Tunggakan Lain:</span>
                 <span style="font-size:13px;">Rp <?= number_format($tunggakan, 0, ',', '.') ?></span>
             </div>
             <?php endif; ?>
             
             <div class="divider"></div>
             <div class="mb-2 flex-between" style="font-weight:bold; font-size:16px;">
-                <span>TOTAL HARUS:</span>
-                <span>Rp <?= number_format($invoice['amount'] - ($invoice['discount'] ?? 0) + $tunggakan, 0, ',', '.') ?></span>
+                <span><?= ($invoice['status'] === 'Lunas') ? 'TOTAL DIBAYAR:' : ($is_partial_paid ? 'SISA HARUS DIBAYAR:' : 'TOTAL HARUS:') ?></span>
+                <span>Rp <?= number_format(($invoice['status'] === 'Lunas') ? $inv_net_amount : ($inv_remaining + $tunggakan), 0, ',', '.') ?></span>
             </div>
             <div class="divider"></div>
             
             <div class="mb-2" style="font-size:14px; font-weight:bold; text-align:center;">
-                STATUS: <span style="color: <?= ($invoice['status'] === 'Lunas') ? '#10b981' : '#ef4444' ?>;"><?= $status_label ?></span>
+                STATUS: <span style="color: <?= ($invoice['status'] === 'Lunas') ? '#10b981' : ($is_partial_paid ? '#d97706' : '#ef4444') ?>;"><?= $status_label ?></span>
             </div>
             
-            <?php if($invoice['status'] === 'Lunas' && $payment_info): ?>
+            <?php if(($invoice['status'] === 'Lunas' || $is_partial_paid) && $payment_info): ?>
             <div class="mb-2" style="font-size:12px; margin-top:5px;">
-                Tanggal Dibayar: <?= date('d/m/Y', strtotime($payment_info['payment_date'])) ?><br>
-                Jam Lunas: <?= date('H:i:s', strtotime($payment_info['payment_date'])) ?> WIB<br>
+                Tanggal Bayar: <?= date('d/m/Y', strtotime($payment_info['payment_date'])) ?><br>
+                Jam Bayar: <?= date('H:i:s', strtotime($payment_info['payment_date'])) ?> WIB<br>
+                <?php if(!empty($payment_info['amount'])): ?>
+                Nominal Bayar Terakhir: Rp <?= number_format($payment_info['amount'], 0, ',', '.') ?><br>
+                <?php endif; ?>
                 Ket: <?= htmlspecialchars($bulan_bayar) ?>
             </div>
             <?php endif; ?>
@@ -377,9 +412,12 @@ if (($invoice['status'] ?? '') === 'Lunas') {
                 </div>
                 
                 <div style="text-align:right;">
-                    <?php if($invoice['status'] === 'Lunas' && $payment_info): ?>
-                        <div style="color:#64748b; margin-bottom:3px; font-size:11px; font-weight:bold;">Informasi Pelunasan:</div>
-                        <div style="font-size:13px;">Lunas: <?= date('d/m/Y H:i', strtotime($payment_info['payment_date'])) ?> WIB</div>
+                    <?php if(($invoice['status'] === 'Lunas' || $is_partial_paid) && $payment_info): ?>
+                        <div style="color:#64748b; margin-bottom:3px; font-size:11px; font-weight:bold;">Informasi Pembayaran:</div>
+                        <div style="font-size:13px;">Bayar Terakhir: <?= date('d/m/Y H:i', strtotime($payment_info['payment_date'])) ?> WIB</div>
+                        <?php if($is_partial_paid): ?>
+                        <div style="font-size:13px; font-weight:bold; color:#10b981;">Sudah Dicicil: Rp <?= number_format($paid_on_invoice, 0, ',', '.') ?></div>
+                        <?php endif; ?>
                         <div style="font-size:13px; font-weight:bold; color:#3b82f6;"><?= htmlspecialchars($bulan_bayar) ?></div>
                     <?php endif; ?>
                 </div>
@@ -442,15 +480,25 @@ if (($invoice['status'] ?? '') === 'Lunas') {
                         <div style="font-weight:bold;">-Rp <?= number_format($invoice['discount'], 0, ',', '.') ?></div>
                     </div>
                     <?php endif; ?>
+                    <?php if($is_partial_paid): ?>
+                    <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #f1f5f9; color:#10b981;">
+                        <div>Sudah Dicicil / Dibayar</div>
+                        <div style="font-weight:bold;">-Rp <?= number_format($paid_on_invoice, 0, ',', '.') ?></div>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #f1f5f9; color:#d97706;">
+                        <div>Sisa Tagihan Ini</div>
+                        <div style="font-weight:bold;">Rp <?= number_format($inv_remaining, 0, ',', '.') ?></div>
+                    </div>
+                    <?php endif; ?>
                     <?php if($tunggakan > 0): ?>
                     <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #f1f5f9; color:#ef4444;">
-                        <div>Tunggakan Lawas</div>
+                        <div>Sisa Tunggakan Lawas</div>
                         <div style="font-weight:bold;">Rp <?= number_format($tunggakan, 0, ',', '.') ?></div>
                     </div>
                     <?php endif; ?>
                     <div class="total-box">
-                        <div style="font-size:14px; opacity:0.9;">TOTAL AKHIR</div>
-                        <div>Rp <?= number_format($invoice['amount'] - ($invoice['discount'] ?? 0) + $tunggakan, 0, ',', '.') ?></div>
+                        <div style="font-size:14px; opacity:0.9;"><?= ($invoice['status'] === 'Lunas') ? 'TOTAL AKHIR' : ($is_partial_paid ? 'SISA TAGIHAN' : 'TOTAL AKHIR') ?></div>
+                        <div>Rp <?= number_format(($invoice['status'] === 'Lunas') ? $inv_net_amount : ($inv_remaining + $tunggakan), 0, ',', '.') ?></div>
                     </div>
                 </div>
             </div>
@@ -459,6 +507,8 @@ if (($invoice['status'] ?? '') === 'Lunas') {
                 STATUS: 
                 <?php if($invoice['status'] == 'Lunas'): ?>
                     <span style="color:#10b981; border:2px solid #10b981; padding:4px 15px; border-radius:8px; display:inline-block;"><?= $status_label ?></span>
+                <?php elseif($is_partial_paid): ?>
+                    <span style="color:#d97706; border:2px solid #d97706; padding:4px 15px; border-radius:8px; display:inline-block;"><?= $status_label ?></span>
                 <?php else: ?>
                     <span style="color:#ef4444; border:2px solid #ef4444; padding:4px 15px; border-radius:8px; display:inline-block;">UNPAID / BELUM LUNAS</span>
                 <?php endif; ?>

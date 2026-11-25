@@ -15,7 +15,7 @@ $scope_where = ($u_role === 'admin') ? " AND (c.created_by = 0 OR c.created_by I
 $query_wa = "
     SELECT 
         c.id as cust_id, c.customer_code, c.name, c.contact, c.package_name,
-        SUM(i.amount) as total_current_amount,
+        SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))) as total_current_amount,
         MIN(i.due_date) as nearest_due,
         MIN(i.id) as first_invoice_id
     FROM invoices i 
@@ -52,7 +52,7 @@ $cust_ids = array_filter(array_unique(array_column($targets, 'cust_id')));
 $all_unpaid_totals = [];
 if(!empty($cust_ids)) {
     $ids_str = implode(',', $cust_ids);
-    $unpaid_list = $db->query("SELECT customer_id, SUM(amount) as total FROM invoices WHERE status = 'Belum Lunas' AND customer_id IN ($ids_str) GROUP BY customer_id")->fetchAll();
+    $unpaid_list = $db->query("SELECT customer_id, SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0))) as total FROM invoices WHERE status = 'Belum Lunas' AND customer_id IN ($ids_str) GROUP BY customer_id")->fetchAll();
     foreach($unpaid_list as $up) $all_unpaid_totals[$up['customer_id']] = $up['total'];
 }
 

@@ -3,34 +3,41 @@ $action = $_GET['action'] ?? 'list';
 
 // Success Modal for Admin Customers
 $success_data = null;
-if (isset($_GET['sid'])) {
-    $sid = intval($_GET['sid']);
+$sid_param = intval($_GET['sid'] ?? ($_GET['cust_id'] ?? 0));
+if ($sid_param > 0 && (isset($_GET['sid']) || (($_GET['msg'] ?? '') === 'bulk_paid'))) {
+    $sid = $sid_param;
     $tenant_id = $_SESSION['tenant_id'] ?? 1;
     $success_data = $db->query("SELECT id, name, contact, customer_code, package_name, monthly_fee FROM customers WHERE id = $sid AND tenant_id = $tenant_id")->fetch();
     $settings = $db->query("SELECT company_name, wa_template_paid, site_url FROM settings WHERE tenant_id = $tenant_id")->fetch();
     if ($success_data) {
         $wa_num_paid = preg_replace('/^0/', '62', preg_replace('/[^0-9]/', '', $success_data['contact'] ?? ''));
         $months_paid = intval($_GET['months'] ?? 1);
-        $tunggakan_val = $db->query("SELECT COALESCE(SUM(amount - discount), 0) FROM invoices WHERE customer_id = $sid AND status = 'Belum Lunas' AND tenant_id = $tenant_id")->fetchColumn() ?: 0;
+        $total_paid = isset($_GET['total']) ? floatval($_GET['total']) : floatval($success_data['monthly_fee'] * $months_paid);
+        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id")->fetchColumn() ?: 0;
         $tunggakan_display = 'Rp ' . number_format($tunggakan_val, 0, ',', '.');
+        $status_wa = ($tunggakan_val > 0) ? "CICILAN / LUNAS SEBAGIAN (Sisa: $tunggakan_display)" : "LUNAS SEPENUHNYA";
         $portal_link = ($settings['site_url'] ?? 'http://fibernodeinternet.com') . "/index.php?page=customer_portal&code=" . ($success_data['customer_code'] ?: $success_data['id']);
         $me = $db->query("SELECT * FROM users WHERE id = $_SESSION[user_id]")->fetch();
-        $wa_tpl_paid = !empty($me['wa_template_paid']) ? $me['wa_template_paid'] : ($settings['wa_template_paid'] ?? "Halo {nama}, pembayaran {tagihan} LUNAS. Cek nota: {link_tagihan}");
+        $wa_tpl_paid = !empty($me['wa_template_paid']) ? $me['wa_template_paid'] : ($settings['wa_template_paid'] ?? "Halo {nama}, pembayaran {total_bayar} diterima ({status_pembayaran}). Sisa tunggakan: {sisa_tunggakan}. Cek nota: {link_tagihan}");
         
         $receipt_msg = parse_wa_template($wa_tpl_paid, [
             'name' => $success_data['name'],
             'id_cust' => ($success_data['customer_code'] ?: $success_data['id']),
             'tagihan' => $success_data['monthly_fee'],
             'package' => ($success_data['package_name'] ?: '-'),
-            'period' => $months_paid . ' Bulan',
+            'period' => $months_paid . ' Tagihan',
             'tunggakan' => $tunggakan_val,
+            'sisa_tunggakan' => $tunggakan_val,
+            'payment_status' => $status_wa,
             'payment_time' => date('d/m/Y H:i') . ' WIB',
             'admin_name' => $_SESSION['user_name'],
             'company_name' => $settings['company_name'],
             'portal_link' => $portal_link,
-            'total_paid' => floatval($success_data['monthly_fee'] * $months_paid)
+            'total_paid' => $total_paid
         ]);
         $success_data['wa_link'] = "https://api.whatsapp.com/send?phone=$wa_num_paid&text=" . urlencode($receipt_msg);
+        $success_data['total_paid'] = $total_paid;
+        $success_data['sisa_tunggakan'] = $tunggakan_val;
     }
 }
 ?>
@@ -39,10 +46,22 @@ if (isset($_GET['sid'])) {
 <div class="ui-card mb-5 p-4 sm:p-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-            <div class="text-[15px] font-bold text-signal">Pembayaran berhasil</div>
-            <p class="m-0 mt-1 text-sm text-muted-foreground">Pelanggan <strong class="text-foreground"><?= htmlspecialchars($success_data['name']) ?></strong> telah diupdate.</p>
+            <div class="text-[15px] font-bold text-signal">Pembayaran berhasil dicatat</div>
+            <p class="m-0 mt-1 text-sm text-muted-foreground">
+                Diterima <strong class="text-foreground">Rp <?= number_format($success_data['total_paid'] ?? 0, 0, ',', '.') ?></strong> dari <strong class="text-foreground"><?= htmlspecialchars($success_data['name']) ?></strong>.
+                <?php if (($success_data['sisa_tunggakan'] ?? 0) > 0): ?>
+                    <span class="font-semibold text-danger">Sisa tunggakan: Rp <?= number_format($success_data['sisa_tunggakan'], 0, ',', '.') ?></span>
+                <?php else: ?>
+                    <span class="font-semibold text-signal">(Lunas sepenuhnya)</span>
+                <?php endif; ?>
+            </p>
         </div>
-        <button onclick="sendWAGateway('<?= $wa_num_paid ?>', <?= htmlspecialchars(json_encode($receipt_msg)) ?>, '<?= $success_data['wa_link'] ?>', this)" class="ui-btn ui-btn-sm ui-btn-wa"><i class="fab fa-whatsapp"></i> Kirim WA</button>
+        <div class="flex flex-wrap gap-2">
+            <button onclick="sendWAGateway('<?= $wa_num_paid ?>', <?= htmlspecialchars(json_encode($receipt_msg)) ?>, '<?= $success_data['wa_link'] ?>', this)" class="ui-btn ui-btn-sm ui-btn-wa"><i class="fab fa-whatsapp"></i> Kirim WA</button>
+            <?php if (!empty($_GET['last_id'])): ?>
+                <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id']) ?>&format=thermal" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline"><i class="fas fa-print"></i> Cetak struk</a>
+            <?php endif; ?>
+        </div>
     </div>
 </div>
 <?php endif; ?>
@@ -831,7 +850,7 @@ if ($action === 'bulk_pay' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $list_paid = [];
         if ($customers) {
             $ids = implode(',', array_map(fn($x) => intval($x['id']), $customers));
-            foreach ($db->query("SELECT customer_id, COALESCE(SUM(amount - COALESCE(discount,0)),0) AS sisa, MIN(due_date) AS due FROM invoices WHERE tenant_id = $tenant_id AND status <> 'Lunas' AND customer_id IN ($ids) GROUP BY customer_id") as $r) {
+            foreach ($db->query("SELECT customer_id, COALESCE(SUM(MAX(0, (amount - COALESCE(discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0))),0) AS sisa, MIN(due_date) AS due FROM invoices WHERE tenant_id = $tenant_id AND status <> 'Lunas' AND customer_id IN ($ids) GROUP BY customer_id") as $r) {
                 $list_due[(int)$r['customer_id']] = $r;
             }
             // Latest payment per customer, for the receipt template.
@@ -1858,25 +1877,28 @@ document.addEventListener("DOMContentLoaded", () => {
         return; 
     }
     
-    // Riwayat Pembayaran (Lunas)
+    // Riwayat Pembayaran (Termasuk Cicilan & Pelunasan)
     $history = $db->query("
-        SELECT p.*, i.due_date, u.name as receiver_name 
+        SELECT p.*, i.due_date, i.status as invoice_status, (i.amount - COALESCE(i.discount, 0)) as invoice_net, u.name as receiver_name 
         FROM payments p 
         JOIN invoices i ON p.invoice_id = i.id 
         LEFT JOIN users u ON p.received_by = u.id
         WHERE i.customer_id = $id AND p.tenant_id = $tenant_id
-        ORDER BY p.payment_date DESC
+        ORDER BY p.payment_date DESC, p.id DESC
     ")->fetchAll();
 
-    // Tagihan Belum Lunas
+    // Tagihan Belum Lunas (Beserta cicilan yang sudah masuk)
     $unpaid_invoices = $db->query("
-        SELECT * FROM invoices 
-        WHERE customer_id = $id AND status = 'Belum Lunas' AND tenant_id = $tenant_id
-        ORDER BY due_date DESC
+        SELECT i.*,
+               COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) as paid_amount,
+               MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) as remaining_amount
+        FROM invoices i
+        WHERE i.customer_id = $id AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id
+        ORDER BY i.due_date ASC, i.id ASC
     ")->fetchAll();
 
-    // Total Tunggakan / Kekurangan
-    $unpaid_total = $db->query("SELECT SUM(amount) FROM invoices WHERE customer_id = $id AND status = 'Belum Lunas' AND tenant_id = $tenant_id")->fetchColumn() ?: 0;
+    // Total Tunggakan / Kekurangan (Net of partial payments)
+    $unpaid_total = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $id AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id")->fetchColumn() ?: 0;
     
     // Alerts/Messages
     $msg = $_GET['msg'] ?? '';
@@ -1919,14 +1941,23 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
             <!-- New Arrears Card -->
             <div class="rounded-lg border border-solid p-4 <?= $unpaid_total > 0 ? 'border-danger/40' : 'border-border' ?>">
-                <div class="text-xs font-medium text-muted-foreground">
-                    <?= $c['type'] === 'partner' ? 'Kekurangan mitra' : 'Sisa tagihan' ?>
-                </div>
-                <div class="mt-1 text-lg font-extrabold tabular-nums <?= $unpaid_total > 0 ? 'text-danger' : 'text-signal' ?>">
-                    Rp <?= number_format($unpaid_total, 0, ',', '.') ?>
-                </div>
-                <div class="mt-0.5 text-xs text-muted-foreground">
-                    <?= $unpaid_total > 0 ? 'Segera lakukan penagihan' : 'Semua tagihan lunas' ?>
+                <div class="flex items-start justify-between gap-2">
+                    <div>
+                        <div class="text-xs font-medium text-muted-foreground">
+                            <?= $c['type'] === 'partner' ? 'Sisa tunggakan mitra' : 'Sisa tunggakan' ?>
+                        </div>
+                        <div class="mt-1 text-lg font-extrabold tabular-nums <?= $unpaid_total > 0 ? 'text-danger' : 'text-signal' ?>">
+                            Rp <?= number_format($unpaid_total, 0, ',', '.') ?>
+                        </div>
+                        <div class="mt-0.5 text-xs text-muted-foreground">
+                            <?= $unpaid_total > 0 ? count($unpaid_invoices) . ' tagihan belum lunas (bisa dicicil)' : 'Semua tagihan lunas' ?>
+                        </div>
+                    </div>
+                    <?php if ($unpaid_total > 0): ?>
+                        <button type="button" class="ui-btn ui-btn-sm ui-btn-primary shrink-0" onclick="CustomersPage.showInstallmentModal(<?= intval($id) ?>, '<?= addslashes($c['name']) ?>', <?= count($unpaid_invoices) ?>, <?= floatval($c['monthly_fee'] ?: $unpaid_total) ?>, <?= floatval($unpaid_total) ?>, 0)">
+                            <i class="fas fa-wallet"></i> Bayar / Cicil
+                        </button>
+                    <?php endif; ?>
                 </div>
             </div>
         </div>
@@ -1936,15 +1967,20 @@ document.addEventListener("DOMContentLoaded", () => {
         <!-- Riwayat Pembayaran -->
         <!-- Section Penagihan -->
         <div class="ui-card overflow-hidden">
-            <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-solid border-border px-4 py-3 sm:px-5">
                 <h3 class="m-0 text-[15px] font-bold">Tagihan belum lunas</h3>
+                <?php if ($unpaid_total > 0): ?>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" onclick="CustomersPage.showInstallmentModal(<?= intval($id) ?>, '<?= addslashes($c['name']) ?>', <?= count($unpaid_invoices) ?>, <?= floatval($c['monthly_fee'] ?: $unpaid_total) ?>, <?= floatval($unpaid_total) ?>, 0)">
+                        <i class="fas fa-hand-holding-dollar"></i> Cicil / Lunasi Tunggakan
+                    </button>
+                <?php endif; ?>
             </div>
             <div class="overflow-x-auto">
                 <table class="w-full border-collapse text-sm">
                     <thead>
                         <tr class="text-left text-[11px] font-semibold text-muted-foreground">
                             <th class="px-4 py-2.5 font-semibold">Periode</th>
-                            <th class="px-4 py-2.5 font-semibold">Nominal</th>
+                            <th class="px-4 py-2.5 font-semibold">Tagihan &amp; Sisa</th>
                             <th class="px-4 py-2.5 text-right font-semibold">Aksi</th>
                         </tr>
                     </thead>
@@ -1952,10 +1988,27 @@ document.addEventListener("DOMContentLoaded", () => {
                         <?php if(empty($unpaid_invoices)): ?>
                             <tr><td colspan="3" class="px-5 py-8 text-center text-sm text-muted-foreground">Semua tagihan lunas.</td></tr>
                         <?php endif; ?>
-                        <?php foreach($unpaid_invoices as $ui): ?>
+                        <?php foreach($unpaid_invoices as $ui):
+                            $ui_net = max(0, floatval($ui['amount']) - floatval($ui['discount'] ?? 0));
+                            $ui_paid = floatval($ui['paid_amount'] ?? 0);
+                            $ui_rem = floatval($ui['remaining_amount'] ?? ($ui_net - $ui_paid));
+                        ?>
                             <tr class="border-t border-solid border-border">
-                                <td class="px-4 py-3 font-semibold"><?= date('M Y', strtotime($ui['due_date'])) ?></td>
-                                <td class="px-4 py-3 font-semibold tabular-nums text-danger">Rp <?= number_format($ui['amount'] - ($ui['discount'] ?? 0), 0, ',', '.') ?></td>
+                                <td class="px-4 py-3">
+                                    <div class="font-semibold"><?= date('M Y', strtotime($ui['due_date'])) ?></div>
+                                    <div class="text-xs text-muted-foreground">INV-<?= str_pad($ui['id'], 5, '0', STR_PAD_LEFT) ?> &middot; Tempo <?= date('d/m/Y', strtotime($ui['due_date'])) ?></div>
+                                </td>
+                                <td class="px-4 py-3 tabular-nums">
+                                    <?php if ($ui_paid > 0): ?>
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <span class="font-bold text-danger">Sisa Rp <?= number_format($ui_rem, 0, ',', '.') ?></span>
+                                            <span class="ui-badge ui-badge-accent">Cicilan</span>
+                                        </div>
+                                        <div class="text-xs text-muted-foreground">Tagihan Rp <?= number_format($ui_net, 0, ',', '.') ?> &middot; <span class="text-signal font-semibold">Sudah dicicil Rp <?= number_format($ui_paid, 0, ',', '.') ?></span></div>
+                                    <?php else: ?>
+                                        <div class="font-semibold text-danger">Rp <?= number_format($ui_rem, 0, ',', '.') ?></div>
+                                    <?php endif; ?>
+                                </td>
                                 <td class="px-4 py-3">
                                     <div class="flex flex-wrap justify-end gap-1.5">
                                             <?php 
@@ -1980,17 +2033,21 @@ document.addEventListener("DOMContentLoaded", () => {
                                                     'id_cust' => $cust_id_display,
                                                     'package' => $c['package_name'],
                                                     'period' => $inv_month,
-                                                    'tagihan' => $ui['amount'] - ($ui['discount'] ?? 0),
+                                                    'tagihan' => $ui_rem,
                                                     'due_date' => date('d/m/Y', strtotime($ui['due_date'])),
                                                     'rekening' => trim($bank_acc_me),
-                                                    'tunggakan' => $unpaid_total - ($ui['amount'] - ($ui['discount'] ?? 0)),
+                                                    'tunggakan' => max(0, $unpaid_total - $ui_rem),
                                                     'total_payment' => $unpaid_total,
                                                     'portal_link' => $portal_link
                                                 ]);
                                                 $wa_fallback = "https://api.whatsapp.com/send?phone=$wa_raw&text=" . urlencode($wa_msg);
                                             ?>
                                         <button onclick="sendWAGateway('<?= $wa_raw ?>', <?= htmlspecialchars(json_encode($wa_msg)) ?>, '<?= $wa_fallback ?>', this)" class="ui-btn ui-btn-sm ui-btn-wa" title="Kirim pengingat WA"><i class="fab fa-whatsapp"></i></button>
-                                        <a data-method="post" href="index.php?page=admin_invoices&action=mark_paid&id=<?= $ui['id'] ?>&ref=customer_details&cust_id=<?= $id ?>" class="ui-btn ui-btn-sm ui-btn-primary" onclick="return confirm('Tandai tagihan ini Lunas?')"><i class="fas fa-check"></i> Bayar</a>
+                                        <button type="button" onclick="CustomersPage.showInstallmentModal(<?= intval($id) ?>, '<?= addslashes($c['name']) ?>', 1, <?= $ui_rem ?>, <?= $ui_rem ?>, <?= intval($ui['id']) ?>)" class="ui-btn ui-btn-sm ui-btn-primary" title="Bayar lunas atau cicil tagihan ini"><i class="fas fa-check"></i> Bayar / Cicil</button>
+                                        <a href="index.php?page=invoice_print&id=<?= $ui['id'] ?>&format=thermal" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak struk / nota"><i class="fas fa-print"></i></a>
+                                        <?php if ($ui_paid > 0): ?>
+                                            <a data-method="post" href="index.php?page=admin_invoices&action=unpay&id=<?= $ui['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline text-danger" onclick="return confirm('Reset cicilan pada tagihan ini?')" title="Reset cicilan"><i class="fas fa-undo"></i></a>
+                                        <?php endif; ?>
                                         <button onclick="CustomersPage.showEditInvoice(<?= $ui['id'] ?>, <?= $ui['amount'] ?>, <?= $ui['discount'] ?? 0 ?>, '<?= $ui['due_date'] ?>')" class="ui-btn ui-btn-sm ui-btn-outline btn-edit-invoice" title="Edit" data-inv-id="<?= $ui['id'] ?>" data-inv-amount="<?= $ui['amount'] ?>" data-inv-discount="<?= $ui['discount'] ?? 0 ?>" data-inv-date="<?= $ui['due_date'] ?>"><i class="fas fa-edit"></i></button>
                                         <a data-method="post" href="index.php?page=admin_invoices&action=delete&id=<?= $ui['id'] ?>&ref=customer_details&cust_id=<?= $id ?>" class="ui-btn ui-btn-sm ui-btn-outline text-danger" onclick="return confirm('Hapus tagihan ini?')" title="Hapus"><i class="fas fa-trash"></i></a>
                                     </div>
@@ -2002,14 +2059,14 @@ document.addEventListener("DOMContentLoaded", () => {
             </div>
 
             <div class="border-b border-t border-solid border-border px-4 py-3 sm:px-5">
-                <h3 class="m-0 text-[15px] font-bold">Riwayat pembayaran (lunas)</h3>
+                <h3 class="m-0 text-[15px] font-bold">Riwayat pembayaran (termasuk cicilan)</h3>
             </div>
             <div class="overflow-x-auto">
                 <table class="w-full border-collapse text-sm">
                     <thead>
                         <tr class="text-left text-[11px] font-semibold text-muted-foreground">
                             <th class="px-4 py-2.5 font-semibold">Bulan tagihan</th>
-                            <th class="px-4 py-2.5 font-semibold">Nominal</th>
+                            <th class="px-4 py-2.5 font-semibold">Nominal dibayar</th>
                             <th class="px-4 py-2.5 font-semibold">Tanggal bayar</th>
                             <th class="px-4 py-2.5 font-semibold">Diterima oleh</th>
                         </tr>
@@ -2020,8 +2077,16 @@ document.addEventListener("DOMContentLoaded", () => {
                         <?php endif; ?>
                         <?php foreach($history as $h): ?>
                             <tr class="border-t border-solid border-border">
-                                <td class="px-4 py-3 font-semibold"><?= date('F Y', strtotime($h['due_date'])) ?></td>
-                                <td class="px-4 py-3 font-semibold tabular-nums text-signal">Rp <?= number_format($h['amount'], 0, ',', '.') ?></td>
+                                <td class="px-4 py-3">
+                                    <div class="font-semibold"><?= date('F Y', strtotime($h['due_date'])) ?></div>
+                                    <div class="text-xs text-muted-foreground">INV-<?= str_pad($h['invoice_id'], 5, '0', STR_PAD_LEFT) ?></div>
+                                </td>
+                                <td class="px-4 py-3 font-semibold tabular-nums text-signal">
+                                    Rp <?= number_format($h['amount'], 0, ',', '.') ?>
+                                    <?php if (($h['invoice_status'] ?? '') !== 'Lunas' || ($h['amount'] < ($h['invoice_net'] ?? 0))): ?>
+                                        <span class="ml-1 ui-badge <?= ($h['invoice_status'] ?? '') === 'Lunas' ? 'ui-badge-signal' : 'ui-badge-accent' ?>"><?= ($h['invoice_status'] ?? '') === 'Lunas' ? 'Cicilan (Lunas)' : 'Cicilan' ?></span>
+                                    <?php endif; ?>
+                                </td>
                                 <td class="px-4 py-3 tabular-nums"><?= date('d/m/Y H:i', strtotime($h['payment_date'])) ?></td>
                                 <td class="px-4 py-3 text-[13px]"><?= htmlspecialchars($h['receiver_name'] ?: 'System') ?></td>
                             </tr>
@@ -2193,6 +2258,74 @@ document.querySelector('input[name="num_months"]').addEventListener('input', fun
 </div>
 
 
+<!-- Modal Pembayaran & Cicilan Tunggakan -->
+<div id="custInstallmentModal" class="fixed inset-0 z-[9999] items-center justify-center bg-black/50 p-4" style="display:none;">
+    <div class="ui-card w-full max-w-md p-5 sm:p-6">
+        <div class="mb-4 flex items-start justify-between gap-4">
+            <div>
+                <h3 class="m-0 text-lg font-bold">Pembayaran &amp; cicilan tagihan</h3>
+                <p class="m-0 mt-1 text-sm text-muted-foreground">Bayar lunas atau cicil sebagian untuk <strong id="instCustName"></strong>.</p>
+            </div>
+            <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="document.getElementById('custInstallmentModal').style.display='none'" aria-label="Tutup">&times;</button>
+        </div>
+        <form action="index.php?page=admin_invoices&action=mark_paid_bulk" method="POST">
+<?= csrf_field() ?>
+            <input type="hidden" name="customer_id" id="instCustId">
+            <input type="hidden" name="invoice_id" id="instInvId" value="0">
+            <input type="hidden" name="ref" value="customer_details">
+
+            <div class="mb-4 flex items-center justify-between rounded-md border border-solid border-border bg-muted/50 px-3.5 py-2.5 text-sm">
+                <span class="text-muted-foreground">Sisa tagihan (<span id="instTotalMonths">1</span> tagihan)</span>
+                <strong class="tabular-nums text-danger" id="instTotalOwedDisplay">Rp 0</strong>
+            </div>
+
+            <?php if (($_SESSION['user_role'] ?? '') === 'admin'): $pay_accounts = cash_company_accounts($db, (int)($_SESSION['tenant_id'] ?? 1)); $pay_last = intval($_SESSION['cash_last_account'] ?? 0); ?>
+            <label class="mb-4 block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Uang masuk ke</span>
+                <select name="account_id" class="form-control">
+                    <?php foreach ($pay_accounts as $pa): ?><option value="<?= intval($pa['id']) ?>" <?= ($pay_last ? $pay_last === intval($pa['id']) : $pa['is_default']) ? 'selected' : '' ?>><?= htmlspecialchars($pa['name']) ?></option><?php endforeach; ?>
+                </select>
+            </label>
+            <?php endif; ?>
+
+            <label class="mb-3 block" id="instMonthWrap">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Pilih cepat jumlah bulan</span>
+                <div class="flex items-center gap-3">
+                    <input type="number" name="num_months" id="instMonthInput" class="form-control w-24 text-center text-base font-bold tabular-nums" value="1" min="1" oninput="CustomersPage.updateInstFromMonths()">
+                    <span class="text-xs text-muted-foreground">bulan (atau isi nominal cicilan di bawah)</span>
+                </div>
+            </label>
+
+            <label class="mb-3 block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Nominal pembayaran / cicilan (Rp)</span>
+                <input type="number" name="pay_amount" id="instPayAmountInput" class="form-control text-lg font-extrabold tabular-nums" min="1" step="any" required oninput="CustomersPage.updateInstFromAmount()" placeholder="Ketik nominal yang dibayar">
+                <div class="mt-1.5 flex flex-wrap gap-1.5">
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="CustomersPage.setQuickInstAmount('full')">Bayar lunas</button>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="CustomersPage.setQuickInstAmount('half')">Cicil 50%</button>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="CustomersPage.setQuickInstAmount('one')">1 bulan</button>
+                </div>
+            </label>
+
+            <div class="mb-5 rounded-md bg-muted p-4">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="text-xs font-medium text-muted-foreground">Diterima sekarang</div>
+                    <span id="instStatusBadge" class="ui-badge ui-badge-signal">Lunas sepenuhnya</span>
+                </div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-signal" id="instTotalDisplay">Rp 0</div>
+                <div class="mt-2 flex items-center justify-between border-t border-solid border-border pt-2 text-xs">
+                    <span class="text-muted-foreground">Sisa tunggakan setelah bayar:</span>
+                    <strong class="tabular-nums text-danger" id="instSisaDisplay">Rp 0</strong>
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-2">
+                <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('custInstallmentModal').style.display='none'">Batal</button>
+                <button type="submit" class="ui-btn ui-btn-primary">Proses pembayaran</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <!-- Modal Edit Invoice -->
 <div id="editInvoiceModal" class="fixed inset-0 z-[9999] items-center justify-center bg-black/50 p-4" style="display:none;">
     <div class="ui-card w-full max-w-md p-5 sm:p-6">
@@ -2228,6 +2361,60 @@ document.querySelector('input[name="num_months"]').addEventListener('input', fun
 <script>
 if (!window.CustomersPage) window.CustomersPage = {};
 (function(ns){
+    let instState = { monthlyFee: 0, totalOwed: 0, totalMonths: 1 };
+    function fmtRp(v) { return 'Rp ' + new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Math.max(0, Math.round(v || 0))); }
+    ns.showInstallmentModal = function(custId, custName, totalMonths, monthlyFee, totalOwed, invId) {
+        instState = {
+            monthlyFee: Math.round(monthlyFee || 0),
+            totalOwed: Math.round(totalOwed || 0),
+            totalMonths: Math.max(1, parseInt(totalMonths) || 1)
+        };
+        document.getElementById('instCustId').value = custId;
+        document.getElementById('instInvId').value = invId || 0;
+        document.getElementById('instCustName').textContent = custName;
+        document.getElementById('instTotalMonths').textContent = instState.totalMonths;
+        document.getElementById('instTotalOwedDisplay').textContent = fmtRp(instState.totalOwed);
+
+        const mWrap = document.getElementById('instMonthWrap');
+        if (mWrap) mWrap.style.display = instState.totalMonths > 1 ? 'block' : 'none';
+        const mIn = document.getElementById('instMonthInput');
+        if (mIn) { mIn.max = instState.totalMonths; mIn.value = instState.totalMonths; }
+        const aIn = document.getElementById('instPayAmountInput');
+        if (aIn) { aIn.max = instState.totalOwed; aIn.value = instState.totalOwed; }
+        ns.updateInstFromAmount();
+        document.getElementById('custInstallmentModal').style.display = 'flex';
+    };
+    ns.updateInstFromMonths = function() {
+        const m = Math.min(instState.totalMonths, Math.max(1, parseInt(document.getElementById('instMonthInput').value) || 1));
+        const val = (m >= instState.totalMonths) ? instState.totalOwed : Math.min(instState.totalOwed, m * instState.monthlyFee);
+        document.getElementById('instPayAmountInput').value = Math.round(val);
+        ns.updateInstFromAmount();
+    };
+    ns.setQuickInstAmount = function(mode) {
+        let val = instState.totalOwed;
+        if (mode === 'half') val = Math.round(instState.totalOwed / 2);
+        else if (mode === 'one') val = Math.min(instState.totalOwed, instState.monthlyFee);
+        document.getElementById('instPayAmountInput').value = Math.max(1, val);
+        ns.updateInstFromAmount();
+    };
+    ns.updateInstFromAmount = function() {
+        const aIn = document.getElementById('instPayAmountInput');
+        let paid = parseInt(aIn.value) || 0;
+        if (paid > instState.totalOwed) { paid = instState.totalOwed; aIn.value = paid; }
+        const sisa = Math.max(0, instState.totalOwed - paid);
+        document.getElementById('instTotalDisplay').textContent = fmtRp(paid);
+        document.getElementById('instSisaDisplay').textContent = fmtRp(sisa);
+        const b = document.getElementById('instStatusBadge');
+        if (b) {
+            if (sisa <= 0 && paid > 0) {
+                b.className = 'ui-badge ui-badge-signal';
+                b.textContent = 'Lunas sepenuhnya';
+            } else {
+                b.className = 'ui-badge ui-badge-accent';
+                b.textContent = 'Cicilan (masih ada sisa)';
+            }
+        }
+    };
     ns.showEditInvoice = function(id, amount, discount, date) {
         const elId = document.getElementById('editInvId'); if(elId) elId.value = id;
         const am = document.getElementById('editInvAmount'); if(am) am.value = amount;

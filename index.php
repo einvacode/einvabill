@@ -418,7 +418,7 @@ switch ($page) {
             try {
                 $cid = intval($invoice['customer_id'] ?? 0);
                 if ($cid > 0) {
-                    $arrears = $db->prepare("SELECT COUNT(*) as cnt, COALESCE(SUM(amount - COALESCE(discount,0)), 0) as total FROM invoices WHERE customer_id = ? AND id != ? AND status = 'Belum Lunas' AND tenant_id = ?");
+                    $arrears = $db->prepare("SELECT COUNT(*) as cnt, COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) as total FROM invoices i WHERE i.customer_id = ? AND i.id != ? AND i.status = 'Belum Lunas' AND i.tenant_id = ?");
                     $arrears->execute([$cid, $inv_id, $tenant_id]);
                     $ar = $arrears->fetch();
                     $tunggakan = floatval($ar['total'] ?? 0);

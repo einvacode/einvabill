@@ -34,12 +34,12 @@ function get_dashboard_stats($db, $scope_where, $c_scope) {
         WHERE 1=1 $scope_where
     ")->fetch();
 
-    // 2. Unpaid (Piutang) Stats
+    // 2. Unpaid (Piutang) Stats (net of partial payments / cicilan)
     $unpaid_stats = $db->query("
         SELECT
-            SUM(CASE WHEN c.type='customer' THEN (i.amount - i.discount) ELSE 0 END) as piutang_r,
+            SUM(CASE WHEN c.type='customer' THEN MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) ELSE 0 END) as piutang_r,
             COUNT(DISTINCT CASE WHEN c.type='customer' THEN i.customer_id ELSE NULL END) as piutang_r_c,
-            SUM(CASE WHEN c.type='partner' THEN (i.amount - i.discount) ELSE 0 END) as piutang_m,
+            SUM(CASE WHEN c.type='partner' THEN MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) ELSE 0 END) as piutang_m,
             COUNT(DISTINCT CASE WHEN c.type='partner' THEN i.customer_id ELSE NULL END) as piutang_m_c
         FROM invoices i
         JOIN customers c ON i.customer_id = c.id
@@ -126,20 +126,21 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
         $months_paid = intval($_GET['months'] ?? 1);
         $total_paid = floatval($_GET['total'] ?? 0);
         $total_display = 'Rp ' . number_format($total_paid, 0, ',', '.');
-        $tunggakan_val = $db->query("SELECT COALESCE(SUM(amount - discount), 0) FROM invoices WHERE customer_id = $sid AND status = 'Belum Lunas' AND tenant_id = $tenant_id")->fetchColumn() ?: 0;
+        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id")->fetchColumn() ?: 0;
         $tunggakan_display = 'Rp ' . number_format($tunggakan_val, 0, ',', '.');
         $portal_link = $base_url . "/index.php?page=customer_portal&code=" . ($success_data['customer_code'] ?: $success_data['id']);
         $receipt_msg = str_replace(
-            ['{nama}', '{id_cust}', '{tagihan}', '{paket}', '{bulan}', '{tunggakan}', '{waktu_bayar}', '{admin}', '{perusahaan}', '{link_tagihan}'],
-            [$success_data['name'], ($success_data['customer_code'] ?: $success_data['id']), 'Rp ' . number_format($success_data['monthly_fee'], 0, ',', '.'), ($success_data['package_name'] ?: '-'), $months_paid, $tunggakan_display, date('d/m/Y H:i') . ' WIB', $_SESSION['user_name'], $settings['company_name'], $portal_link],
-            $settings['wa_template_paid'] ?: "Halo {nama}, pembayaran {tagihan} LUNAS. Cek nota: {link_tagihan}"
+            ['{nama}', '{id_cust}', '{tagihan}', '{paket}', '{bulan}', '{tunggakan}', '{sisa_tunggakan}', '{total_bayar}', '{waktu_bayar}', '{admin}', '{perusahaan}', '{link_tagihan}'],
+            [$success_data['name'], ($success_data['customer_code'] ?: $success_data['id']), 'Rp ' . number_format($success_data['monthly_fee'], 0, ',', '.'), ($success_data['package_name'] ?: '-'), $months_paid, $tunggakan_display, $tunggakan_display, $total_display, date('d/m/Y H:i') . ' WIB', $_SESSION['user_name'], $settings['company_name'], $portal_link],
+            $settings['wa_template_paid'] ?: "Halo {nama}, pembayaran {total_bayar} diterima. Sisa tunggakan: {sisa_tunggakan}. Cek nota: {link_tagihan}"
         );
         $success_data['wa_link'] = "https://api.whatsapp.com/send?phone=$wa_num_paid&text=" . urlencode($receipt_msg);
     }
 }
 
 $late_summary = $db->query("
-    SELECT c.id as cust_id, c.name, c.contact, COUNT(i.id) as months_owed, SUM(i.amount - i.discount) as total_debt
+    SELECT c.id as cust_id, c.name, c.contact, COUNT(i.id) as months_owed,
+           SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))) as total_debt
     FROM invoices i JOIN customers c ON i.customer_id = c.id
     WHERE i.status = 'Belum Lunas' $c_scope
     GROUP BY c.id ORDER BY months_owed DESC, total_debt DESC LIMIT 5
@@ -325,26 +326,100 @@ if ($cash_tile) $stat_cards[] = $cash_tile;
     </section>
 </div>
 
-<!-- Hidden Form for Quick Pay -->
-<form id="quickPayForm" action="index.php?page=admin_invoices&action=mark_paid_bulk" method="POST" style="display:none;">
+<!-- Modal Pembayaran / Cicilan Cepat Dashboard -->
+<div id="dashPayModal" class="fixed inset-0 z-[1000] items-center justify-center bg-black/50 p-4" style="display:none;">
+    <div class="ui-card w-full max-w-md p-5 sm:p-6">
+        <div class="mb-4 flex items-start justify-between gap-4">
+            <div>
+                <h3 class="m-0 text-lg font-bold">Pembayaran &amp; cicilan tunggakan</h3>
+                <p class="m-0 mt-1 text-sm text-muted-foreground">Bayar lunas atau cicil sebagian untuk <strong id="dpCustName"></strong>.</p>
+            </div>
+            <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="document.getElementById('dashPayModal').style.display='none'" aria-label="Tutup">&times;</button>
+        </div>
+        <form action="index.php?page=admin_invoices&action=mark_paid_bulk" method="POST">
 <?= csrf_field() ?>
-    <input type="hidden" name="customer_id" id="qp_cust_id">
-    <input type="hidden" name="num_months" id="qp_num_months">
-    <input type="hidden" name="account_id" id="qp_account_id">
-</form>
+            <input type="hidden" name="customer_id" id="qp_cust_id">
+            <input type="hidden" name="num_months" id="qp_num_months">
+
+            <div class="mb-4 flex items-center justify-between rounded-md border border-solid border-border bg-muted/50 px-3.5 py-2.5 text-sm">
+                <span class="text-muted-foreground">Sisa tunggakan (<span id="dpMonths">1</span> tagihan)</span>
+                <strong class="tabular-nums text-danger" id="dpTotalDebtDisplay">Rp 0</strong>
+            </div>
+
+            <?php if (($_SESSION['user_role'] ?? '') === 'admin'): $pay_accounts = cash_company_accounts($db, (int)($_SESSION['tenant_id'] ?? 1)); $pay_last = intval($_SESSION['cash_last_account'] ?? 0); ?>
+            <label class="mb-4 block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Uang masuk ke</span>
+                <select name="account_id" class="form-control">
+                    <?php foreach ($pay_accounts as $pa): ?><option value="<?= intval($pa['id']) ?>" <?= ($pay_last ? $pay_last === intval($pa['id']) : $pa['is_default']) ? 'selected' : '' ?>><?= htmlspecialchars($pa['name']) ?></option><?php endforeach; ?>
+                </select>
+            </label>
+            <?php endif; ?>
+
+            <label class="mb-3 block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Nominal yang dibayar sekarang (Rp)</span>
+                <input type="number" name="pay_amount" id="dpPayAmountInput" class="form-control text-lg font-extrabold tabular-nums" min="1" step="any" required oninput="updateDashPayCalc()">
+                <div class="mt-1.5 flex flex-wrap gap-1.5">
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="setDashPayQuick('full')">Bayar lunas</button>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="setDashPayQuick('one')">1 bulan</button>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-xs" onclick="setDashPayQuick('half')">Cicil 50%</button>
+                </div>
+            </label>
+
+            <div class="mb-5 rounded-md bg-muted p-4">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="text-xs font-medium text-muted-foreground">Diterima sekarang</div>
+                    <span id="dpStatusBadge" class="ui-badge ui-badge-signal">Lunas sepenuhnya</span>
+                </div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-signal" id="dpPaidDisplay">Rp 0</div>
+                <div class="mt-2 flex items-center justify-between border-t border-solid border-border pt-2 text-xs">
+                    <span class="text-muted-foreground">Sisa tunggakan setelah bayar:</span>
+                    <strong class="tabular-nums text-danger" id="dpSisaDisplay">Rp 0</strong>
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-2">
+                <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('dashPayModal').style.display='none'">Batal</button>
+                <button type="submit" class="ui-btn ui-btn-primary">Proses pembayaran</button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <script>
+let dpState = { total: 0, months: 1 };
+function fmtDashRp(v) { return 'Rp ' + new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Math.max(0, Math.round(v || 0))); }
 function quickPay(custId, name, months, total) {
-    const formattedTotal = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(total);
-    const go = function (accountId) {
-        document.getElementById('qp_cust_id').value = custId;
-        document.getElementById('qp_num_months').value = months;
-        document.getElementById('qp_account_id').value = accountId || '';
-        document.getElementById('quickPayForm').submit();
-    };
-    // Admin chooses where the money goes (kas kantor / bank); other roles keep the plain confirm.
-    if (window.chooseCashAccount) { window.chooseCashAccount(`${name}: ${formattedTotal} (${months} bulan)`, go); return; }
-    if (confirm(`Proses pembayaran cepat untuk ${name}?\n\nTotal: ${formattedTotal} (${months} bulan)\n\nTindakan ini akan menandai tagihan tertua sebagai LUNAS.`)) go('');
+    dpState = { total: Math.round(total || 0), months: Math.max(1, parseInt(months) || 1) };
+    document.getElementById('qp_cust_id').value = custId;
+    document.getElementById('qp_num_months').value = dpState.months;
+    document.getElementById('dpCustName').textContent = name;
+    document.getElementById('dpMonths').textContent = dpState.months;
+    document.getElementById('dpTotalDebtDisplay').textContent = fmtDashRp(dpState.total);
+    const inp = document.getElementById('dpPayAmountInput');
+    inp.max = dpState.total;
+    inp.value = dpState.total;
+    updateDashPayCalc();
+    document.getElementById('dashPayModal').style.display = 'flex';
+}
+function setDashPayQuick(mode) {
+    let val = dpState.total;
+    if (mode === 'half') val = Math.round(dpState.total / 2);
+    else if (mode === 'one') val = Math.round(dpState.total / dpState.months);
+    document.getElementById('dpPayAmountInput').value = Math.max(1, val);
+    updateDashPayCalc();
+}
+function updateDashPayCalc() {
+    const inp = document.getElementById('dpPayAmountInput');
+    let paid = parseInt(inp.value) || 0;
+    if (paid > dpState.total) { paid = dpState.total; inp.value = paid; }
+    const sisa = Math.max(0, dpState.total - paid);
+    document.getElementById('dpPaidDisplay').textContent = fmtDashRp(paid);
+    document.getElementById('dpSisaDisplay').textContent = fmtDashRp(sisa);
+    const b = document.getElementById('dpStatusBadge');
+    if (b) {
+        b.className = (sisa <= 0 && paid > 0) ? 'ui-badge ui-badge-signal' : 'ui-badge ui-badge-accent';
+        b.textContent = (sisa <= 0 && paid > 0) ? 'Lunas sepenuhnya' : 'Cicilan (masih ada sisa)';
+    }
 }
 
 // Refresh the summary numbers without reloading the page
