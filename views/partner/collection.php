@@ -424,8 +424,11 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
                     <i class="fas fa-print"></i> Cetak kwitansi
                 </a>
                 <?php
-                    $hist_portal_link = $base_url . "/index.php?page=customer_portal&code=" . ($rp['customer_code'] ?: $rp['customer_id']);
+                    $hist_portal_link = $base_url . "/index.php?page=customer_portal&code=" . urlencode($rp['customer_code'] ?: $rp['customer_id']);
                     $hist_nota_link = $hist_portal_link . "&action=print&id=" . $rp['id'];
+                    $hist_is_paid = (($rp['status'] ?? '') === 'Lunas');
+                    $hist_sisa_disp = 'Rp ' . number_format((float)($rp['total_tunggakan'] ?? 0), 0, ',', '.');
+                    $hist_status_wa = $hist_is_paid ? 'LUNAS' : "CICILAN / LUNAS SEBAGIAN (Sisa tunggakan: $hist_sisa_disp)";
                     $hist_receipt_msg = parse_wa_template($wa_tpl_paid, [
                         'name' => $rp['name'],
                         'id_cust' => ($rp['customer_code'] ?: $rp['customer_id']),
@@ -439,7 +442,7 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
                         'portal_link' => $hist_portal_link,
                         'nota_link' => $hist_nota_link,
                         'rekening' => $rekening_receipt,
-                        'payment_status' => 'LUNAS'
+                        'payment_status' => $hist_status_wa
                     ]);
                     $hist_wa_link = "https://api.whatsapp.com/send?phone=$wa_num&text=" . urlencode($hist_receipt_msg);
                 ?>
@@ -522,7 +525,10 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
                     "package_name" => $ac["package_name"],
                     "monthly_fee" => $ac["monthly_fee"],
                     "billing_date" => $ac["billing_date"],
-                    "area" => $ac["area"]
+                    "area" => $ac["area"],
+                    "ppn_active" => $ac["ppn_active"] ?? 0,
+                    "bhp_active" => $ac["bhp_active"] ?? 0,
+                    "uso_active" => $ac["uso_active"] ?? 0
                 ], JSON_HEX_APOS | JSON_HEX_QUOT) ?>)' title="Edit pelanggan">
                     <i class="fas fa-pen"></i>
                 </button>
@@ -849,13 +855,27 @@ if (!window.PartnerPage) window.PartnerPage = {};
         document.getElementById('edit_monthly_fee').value = data.monthly_fee || 0;
         document.getElementById('edit_billing_date').value = data.billing_date || 1;
         document.getElementById('edit_area').value = data.area || '';
+        document.getElementById('edit_ppn_active').checked = !!parseInt(data.ppn_active || 0, 10);
+        document.getElementById('edit_bhp_active').checked = !!parseInt(data.bhp_active || 0, 10);
+        document.getElementById('edit_uso_active').checked = !!parseInt(data.uso_active || 0, 10);
         document.getElementById('editCustomerModalColl').style.display = 'flex';
     };
     ns.syncEditPrice = function(select){ const fee = select.options[select.selectedIndex].getAttribute('data-fee'); if(fee){ document.getElementById('edit_monthly_fee').value = fee; } };
 
     ns.deleteCustomer = function(id, name) {
         if (confirm(`HAPUS PELANGGAN: ${name}?\n\nSeluruh data tagihan dan pembayaran pelanggan ini akan dihapus permanen.\n\nTindakan ini TIDAK BISA dibatalkan!`)) {
-            window.location.href = `index.php?page=partner&action=delete_customer&id=${id}`;
+            const f = document.createElement('form');
+            f.method = 'POST';
+            f.action = `index.php?page=partner&action=delete_customer&id=${encodeURIComponent(id)}`;
+            if (window.CSRF_TOKEN) {
+                const t = document.createElement('input');
+                t.type = 'hidden';
+                t.name = '_token';
+                t.value = window.CSRF_TOKEN;
+                f.appendChild(t);
+            }
+            document.body.appendChild(f);
+            f.submit();
         }
     };
 
@@ -1044,6 +1064,23 @@ $isp_packages_coll = $db->query("SELECT * FROM packages WHERE tenant_id = $tenan
                         <span class="mb-1 block text-xs font-medium text-muted-foreground">Alamat lengkap</span>
                         <textarea name="address" id="edit_address" class="form-control w-full" rows="3"></textarea>
                     </label>
+                    <div class="sm:col-span-2">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Aktivasi fitur tambahan</span>
+                        <div class="flex flex-wrap gap-2">
+                            <label class="inline-flex items-center gap-2 rounded-md border border-solid border-border px-3 py-2 text-sm">
+                                <input type="checkbox" name="ppn_active" id="edit_ppn_active" value="1">
+                                <span>PPN</span>
+                            </label>
+                            <label class="inline-flex items-center gap-2 rounded-md border border-solid border-border px-3 py-2 text-sm">
+                                <input type="checkbox" name="bhp_active" id="edit_bhp_active" value="1">
+                                <span>BHP</span>
+                            </label>
+                            <label class="inline-flex items-center gap-2 rounded-md border border-solid border-border px-3 py-2 text-sm">
+                                <input type="checkbox" name="uso_active" id="edit_uso_active" value="1">
+                                <span>USO</span>
+                            </label>
+                        </div>
+                    </div>
                 </div>
             </div>
 

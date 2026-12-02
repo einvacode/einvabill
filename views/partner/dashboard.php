@@ -423,32 +423,37 @@ $my_net_profit = $total_paid_val - $my_bills_to_isp_paid;
 $total_potential = $total_unpaid_val + $total_paid_val;
 // --- END LOGIC ---
 
-// Global Settings
-$settings = $db->query("SELECT * FROM settings WHERE id = 1")->fetch();
+// Tenant Settings (with fallback to global)
+$settings = $db->query("SELECT * FROM settings WHERE tenant_id = $tenant_id")->fetch() ?: $db->query("SELECT * FROM settings WHERE id = 1")->fetch();
 $base_url = !empty($settings['site_url']) ? $settings['site_url'] : get_app_url();
 
 // Partner Branding & Custom Templates
 $u_id = $_SESSION['user_id'];
-$p_stg = $db->query("SELECT wa_template, wa_template_paid, brand_bank, brand_rekening FROM users WHERE id = $u_id")->fetch();
+$p_stg = $db->query("SELECT wa_template, wa_template_paid, brand_bank, brand_rekening FROM users WHERE id = $u_id AND tenant_id = $tenant_id")->fetch();
 
 $wa_tpl_unpaid = (!empty($p_stg['wa_template'])) ? $p_stg['wa_template'] : ($settings['wa_template'] ?? "Halo {nama}, tagihan {tagihan} jatuh tempo pada {jatuh_tempo}.");
 $wa_tpl_paid = (!empty($p_stg['wa_template_paid'])) ? $p_stg['wa_template_paid'] : ($settings['wa_template_paid'] ?: "Halo {nama}, terima kasih. Pembayaran {tagihan} sudah LUNAS.");
-$rekening_receipt = (!empty($p_stg['brand_bank'])) ? $p_stg['brand_bank'] . " " . $p_stg['brand_rekening'] : $settings['bank_account'];
+$rekening_receipt = (!empty($p_stg['brand_bank'])) ? $p_stg['brand_bank'] . " " . $p_stg['brand_rekening'] : ($settings['bank_account'] ?? '');
 
 // Success Modal Data for Partner Dashboard
 $success_data = null;
 if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'])) {
     $sid = intval($_GET['cust_id']);
-    $success_data = $db->query("SELECT id, name, contact, customer_code, package_name, monthly_fee FROM customers WHERE id = $sid")->fetch();
+    $stmt_sd = $db->prepare("SELECT id, name, contact, customer_code, package_name, monthly_fee FROM customers WHERE id = ? AND created_by = ? AND tenant_id = ?");
+    $stmt_sd->execute([$sid, $user_id, $tenant_id]);
+    $success_data = $stmt_sd->fetch();
     if ($success_data) {
         $wa_num_paid = preg_replace('/^0/', '62', preg_replace('/[^0-9]/', '', $success_data['contact']));
         $months_paid = intval($_GET['months'] ?? 1);
         $total_paid = floatval($_GET['total'] ?? 0);
         $total_display = 'Rp ' . number_format($total_paid, 0, ',', '.');
         
-        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas'")->fetchColumn() ?: 0;
+        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id")->fetchColumn() ?: 0;
         $tunggakan_display = 'Rp ' . number_format($tunggakan_val, 0, ',', '.');
         $status_wa = ($tunggakan_val > 0) ? "CICILAN / LUNAS SEBAGIAN (Sisa tunggakan: $tunggakan_display)" : "LUNAS SEPENUHNYA";
+
+        $portal_link = $base_url . "/index.php?page=customer_portal&code=" . urlencode($success_data['customer_code'] ?: $success_data['id']);
+        $nota_link = $portal_link . "&action=print&id=" . intval($_GET['last_id'] ?? 0);
         
         $receipt_msg = parse_wa_template($wa_tpl_paid, [
             'name' => $success_data['name'],
@@ -462,9 +467,12 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
             'payment_time' => date('d/m/Y H:i') . ' WIB',
             'admin_name' => $_SESSION['user_name'],
             'portal_link' => $portal_link,
+            'nota_link' => $nota_link,
             'rekening' => $rekening_receipt,
             'payment_status' => $status_wa
         ]);
+        $success_data['wa_num'] = $wa_num_paid;
+        $success_data['wa_msg'] = $receipt_msg;
         $success_data['wa_link'] = "https://api.whatsapp.com/send?phone=$wa_num_paid&text=" . urlencode($receipt_msg);
     }
 }
@@ -488,7 +496,7 @@ $packages_all = array_merge($my_packages, $isp_packages);
         <button type="button" onclick="this.parentElement.parentElement.style.display='none'" class="grid h-8 w-8 shrink-0 place-items-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-muted cursor-pointer" aria-label="Tutup"><i class="fas fa-times"></i></button>
     </div>
     <div class="mt-4 flex flex-col gap-2 sm:flex-row">
-        <a href="<?= $success_data['wa_link'] ?>" target="_blank" class="ui-btn ui-btn-wa w-full sm:w-auto"><i class="fab fa-whatsapp"></i> Kirim notifikasi WA</a>
+        <button type="button" onclick="sendWAGateway('<?= htmlspecialchars($success_data['wa_num'], ENT_QUOTES) ?>', <?= htmlspecialchars(json_encode($success_data['wa_msg']), ENT_QUOTES) ?>, '<?= htmlspecialchars($success_data['wa_link'], ENT_QUOTES) ?>', this)" class="ui-btn ui-btn-wa w-full sm:w-auto"><i class="fab fa-whatsapp"></i> Kirim notifikasi WA</button>
         <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id'] ?? 0) ?>&format=thermal" target="_blank" class="ui-btn ui-btn-outline w-full sm:w-auto"><i class="fas fa-print"></i> Cetak kuitansi</a>
     </div>
 </div>
@@ -784,7 +792,7 @@ function switchImportTab(t){
                                             }
                                             $dash_wa_link = "https://api.whatsapp.com/send?phone=$dash_wa_num&text=" . urlencode($dash_wa_msg);
                                         ?>
-                                        <a href="<?= $dash_wa_link ?>" target="_blank" class="ui-btn ui-btn-sm ui-btn-wa" title="Kirim WhatsApp"><i class="fab fa-whatsapp"></i></a>
+                                        <button type="button" onclick="sendWAGateway('<?= htmlspecialchars($dash_wa_num, ENT_QUOTES) ?>', <?= htmlspecialchars(json_encode($dash_wa_msg), ENT_QUOTES) ?>, '<?= htmlspecialchars($dash_wa_link, ENT_QUOTES) ?>', this)" class="ui-btn ui-btn-sm ui-btn-wa" title="Kirim WhatsApp"><i class="fab fa-whatsapp"></i></button>
                                     </div>
                                 </td>
                             </tr>
@@ -971,7 +979,18 @@ window.PartnerPage = (function(){
 
     function deleteCustomer(id, name) {
         if (confirm(`HAPUS PELANGGAN: ${name}?\n\nSeluruh data tagihan dan pembayaran pelanggan ini akan dihapus permanen.\n\nTindakan ini TIDAK BISA dibatalkan!`)) {
-            window.location.href = `index.php?page=partner&action=delete_customer&id=${id}`;
+            const f = document.createElement('form');
+            f.method = 'POST';
+            f.action = `index.php?page=partner&action=delete_customer&id=${encodeURIComponent(id)}`;
+            if (window.CSRF_TOKEN) {
+                const t = document.createElement('input');
+                t.type = 'hidden';
+                t.name = '_token';
+                t.value = window.CSRF_TOKEN;
+                f.appendChild(t);
+            }
+            document.body.appendChild(f);
+            f.submit();
         }
     }
 
