@@ -17,6 +17,7 @@ if ($_SESSION['user_role'] !== 'partner') {
         <div id="partner-wa-status" class="mt-1 text-sm text-muted-foreground">Mengecek status...</div>
     </div>
     <div class="flex flex-wrap gap-2">
+        <button type="button" id="btn-reset-wa" onclick="resetWA()" class="ui-btn ui-btn-outline"><i class="fas fa-rotate-right"></i> Reset sesi</button>
         <a href="index.php?page=partner" class="ui-btn ui-btn-outline"><i class="fas fa-arrow-left"></i> Kembali</a>
     </div>
 </div>
@@ -30,14 +31,15 @@ if ($_SESSION['user_role'] !== 'partner') {
             </div>
         </div>
 
-        <div id="wa-connection-tip" class="mx-auto max-w-[280px] text-sm leading-relaxed text-muted-foreground">
+        <div id="wa-connection-tip" class="mx-auto max-w-[300px] text-sm leading-relaxed text-muted-foreground">
             <p class="m-0">Silakan scan QR code di atas menggunakan menu <strong class="text-foreground">Perangkat tertaut</strong> pada WhatsApp HP Anda.</p>
+            <p class="m-0 mt-2 text-xs">Jika QR tidak muncul lebih dari 1 menit, klik tombol <strong class="text-foreground">Reset sesi</strong> di atas.</p>
         </div>
 
         <div id="wa-connected-box" class="p-5" style="display:none;">
             <h4 class="m-0 mb-2 text-lg font-bold text-signal">Terhubung</h4>
             <p class="m-0 text-sm text-muted-foreground">Anda sekarang bisa mengirim tagihan ke pelanggan melalui WhatsApp.</p>
-            <button onclick="logoutWA()" class="ui-btn ui-btn-outline text-danger mt-5"><i class="fas fa-sign-out-alt"></i> Putuskan koneksi</button>
+            <button type="button" onclick="logoutWA()" class="ui-btn ui-btn-outline text-danger mt-5"><i class="fas fa-sign-out-alt"></i> Putuskan koneksi</button>
         </div>
     </section>
 
@@ -56,7 +58,7 @@ if ($_SESSION['user_role'] !== 'partner') {
         <section class="ui-card p-5">
             <h3 class="m-0 mb-3 text-[15px] font-bold">Aktivitas terakhir</h3>
             <div id="wa-logs" class="max-h-[200px] overflow-y-auto rounded-md bg-muted p-3 font-mono text-[11px] leading-relaxed text-foreground">
-                <div class="text-muted-foreground">> Menunggu aktivitas perangkat...</div>
+                <div class="text-muted-foreground">&gt; Menunggu aktivitas perangkat...</div>
             </div>
         </section>
     </div>
@@ -74,7 +76,7 @@ function escapeWaHtml(str) {
     }[ch]));
 }
 
-async function refreshGateway() {
+async function refreshGateway(retry = false) {
     if (isRefreshingWA) return;
     isRefreshingWA = true;
 
@@ -86,14 +88,15 @@ async function refreshGateway() {
     const statusEl = document.getElementById('partner-wa-status');
 
     try {
-        const response = await fetch(WAApiProxy + 'status&cid=' + encodeURIComponent(WAGatewayCID));
+        const statusUrl = WAApiProxy + 'status&init=1' + (retry ? '&retry=1' : '') + '&cid=' + encodeURIComponent(WAGatewayCID);
+        const response = await fetch(statusUrl);
         const data = await response.json();
 
         if (data.error) {
             currentQR = "";
             qrcodeObj = null;
             const errMsg = escapeWaHtml(data.debug?.curl_error || data.message || 'Node.js server not responding');
-            qrcodeEl.innerHTML = `<div style="color:#ef4444; font-size:12px; font-weight:700;"><i class="fas fa-exclamation-triangle"></i> GATEWAY OFFLINE<br><span style="font-weight:400; opacity:0.7;">${errMsg}</span></div>`;
+            qrcodeEl.innerHTML = `<div style="color:#ef4444; font-size:12px; font-weight:700; text-align:center;"><i class="fas fa-exclamation-triangle"></i> GATEWAY OFFLINE<br><span style="font-weight:400; opacity:0.8;">${errMsg}</span></div>`;
             statusEl.innerHTML = '<i class="fas fa-times-circle" style="color:#ef4444;"></i> <span style="color:#ef4444;">Gateway Offline</span>';
             if (typeof updateWAIndicators === 'function') updateWAIndicators(false);
             return;
@@ -108,6 +111,19 @@ async function refreshGateway() {
             tipEl.style.display = 'none';
             connBox.style.display = 'block';
             statusEl.innerHTML = '<i class="fas fa-check-circle" style="color:#10b981;"></i> <span style="color:#10b981;">Terhubung</span>';
+        } else if (data.state === 'error') {
+            currentQR = "";
+            qrcodeObj = null;
+            qrCont.style.display = 'inline-block';
+            tipEl.style.display = 'block';
+            connBox.style.display = 'none';
+            const detail = escapeWaHtml(data.error_detail || data.message || 'Gagal menyiapkan sesi');
+            qrcodeEl.innerHTML = `<div style="color:#ef4444; font-size:12px; text-align:center; padding:8px;">
+                <div style="font-weight:700; margin-bottom:6px;"><i class="fas fa-exclamation-circle"></i> Sesi bermasalah</div>
+                <div style="opacity:0.85; margin-bottom:12px; line-height:1.4;">${detail}</div>
+                <button type="button" onclick="resetWA(true)" class="ui-btn ui-btn-sm ui-btn-primary"><i class="fas fa-rotate-right"></i> Muat ulang QR</button>
+            </div>`;
+            statusEl.innerHTML = '<i class="fas fa-exclamation-circle" style="color:#ef4444;"></i> <span style="color:#ef4444;">Perlu Reset Sesi</span>';
         } else {
             qrCont.style.display = 'inline-block';
             tipEl.style.display = 'block';
@@ -136,8 +152,8 @@ async function refreshGateway() {
                 currentQR = "";
                 qrcodeObj = null;
                 const msg = escapeWaHtml(data.message || 'Mempersiapkan sesi');
-                qrcodeEl.innerHTML = `<div style="color:#64748b; font-size:13px; text-align:center;"><i class="fas fa-spinner fa-spin"></i> Menyiapkan QR Code...<br><span style="font-size:11px; opacity:0.8;">(${msg})</span></div>`;
-                statusEl.innerHTML = '<i class="fas fa-hourglass-start" style="color:#f59e0b;"></i> <span style="color:#f59e0b;">Inisialisasi</span>';
+                qrcodeEl.innerHTML = `<div style="color:#64748b; font-size:13px; text-align:center;"><i class="fas fa-spinner fa-spin"></i> Menyiapkan QR Code...<br><span style="font-size:11px; opacity:0.8;">${msg}</span></div>`;
+                statusEl.innerHTML = `<i class="fas fa-hourglass-start" style="color:#f59e0b;"></i> <span style="color:#f59e0b;">${msg}</span>`;
             }
         }
 
@@ -157,7 +173,7 @@ async function refreshGateway() {
     } catch (err) {
         currentQR = "";
         qrcodeObj = null;
-        qrcodeEl.innerHTML = `<div style="color:#ef4444; font-size:12px;"><i class="fas fa-exclamation-circle"></i><br>Gagal Terhubung<br><span style="font-weight:400; opacity:0.7; font-size:11px;">${escapeWaHtml(err.message)}</span></div>`;
+        qrcodeEl.innerHTML = `<div style="color:#ef4444; font-size:12px; text-align:center;"><i class="fas fa-exclamation-circle"></i><br>Gagal Terhubung<br><span style="font-weight:400; opacity:0.7; font-size:11px;">${escapeWaHtml(err.message)}</span></div>`;
         statusEl.innerHTML = '<i class="fas fa-times-circle" style="color:#ef4444;"></i> <span style="color:#ef4444;">Error</span>';
     } finally {
         isRefreshingWA = false;
@@ -177,7 +193,7 @@ async function logoutWA() {
             currentQR = "";
             qrcodeObj = null;
             alert('Koneksi terputus. Silakan scan QR lagi untuk menghubungkan.');
-            refreshGateway();
+            refreshGateway(true);
         } else {
             alert(data.message || 'Gagal memutuskan koneksi.');
         }
@@ -186,12 +202,38 @@ async function logoutWA() {
     }
 }
 
+async function resetWA(skipConfirm = false) {
+    if (!skipConfirm && !confirm('Reset sesi WhatsApp Anda? Sesi lama akan dibersihkan dan QR baru akan dibuat.')) return;
+    const btn = document.getElementById('btn-reset-wa');
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Mereset...'; }
+    try {
+        const response = await fetch(WAApiProxy + 'reset', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ cid: WAGatewayCID, clear_session: true })
+        });
+        const data = await response.json();
+        currentQR = "";
+        qrcodeObj = null;
+        if (data.error) {
+            alert(data.message || 'Gagal mereset sesi.');
+        } else {
+            refreshGateway(true);
+        }
+    } catch (err) {
+        alert('Error: ' + err.message);
+    } finally {
+        if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+    }
+}
+
 // Auto-refresh setiap 3 detik saat tab aktif
 let partnerWaTimer = null;
 function startPartnerWaPoll() {
     if (!partnerWaTimer) {
         refreshGateway();
-        partnerWaTimer = setInterval(refreshGateway, 3000);
+        partnerWaTimer = setInterval(() => refreshGateway(false), 3000);
     }
 }
 function stopPartnerWaPoll() {

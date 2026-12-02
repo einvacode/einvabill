@@ -27,7 +27,7 @@ if (empty($_SESSION['user_id'])) {
 
 $method = $_SERVER['REQUEST_METHOD'];
 $path = $_GET['path'] ?? 'status';
-$allowed_paths = ['status' => 'GET', 'qr' => 'GET', 'logs' => 'GET', 'send' => 'POST', 'logout' => 'POST'];
+$allowed_paths = ['status' => 'GET', 'qr' => 'GET', 'logs' => 'GET', 'send' => 'POST', 'logout' => 'POST', 'reset' => 'POST'];
 if (!isset($allowed_paths[$path]) || $allowed_paths[$path] !== $method) {
     http_response_code(404);
     echo json_encode(['error' => true, 'message' => 'Endpoint gateway tidak dikenal.']);
@@ -73,7 +73,8 @@ $url = 'http://127.0.0.1:3000/' . $path . ($query ? '?' . $query : '');
 $ch = curl_init();
 curl_setopt($ch, CURLOPT_URL, $url);
 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-curl_setopt($ch, CURLOPT_TIMEOUT, 5);
+$timeout = in_array($path, ['send', 'logout', 'reset'], true) ? 15 : 5;
+curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
 $headers = ['X-Gateway-Token: ' . $gateway_token];
 if ($method === 'POST') {
     curl_setopt($ch, CURLOPT_POST, true);
