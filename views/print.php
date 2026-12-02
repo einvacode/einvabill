@@ -50,18 +50,26 @@ $format = $_GET['format'] ?? 'thermal'; // thermal or a4
 
 // Detect if this invoice was created via the quick-invoice flow:
 // - customer_id absent (0) OR customers.type == 'note' (temporary note customer)
-$is_quick_invoice = false;
+$is_quick_invoice = in_array($invoice['created_via'] ?? '', ['external', 'quick'], true);
 try {
-    $cid = intval($invoice['customer_id'] ?? 0);
-    if ($cid <= 0) {
-        $is_quick_invoice = true;
-    } else {
-        $cust = $db->prepare("SELECT type FROM customers WHERE id = ?");
-        $cust->execute([$cid]);
-        $c = $cust->fetch();
-        if ($c && ($c['type'] === 'note' || $c['type'] === 'temp')) $is_quick_invoice = true;
+    if (!$is_quick_invoice) {
+        $cid = intval($invoice['customer_id'] ?? 0);
+        if ($cid <= 0) {
+            $is_quick_invoice = true;
+        } else {
+            $cust = $db->prepare("SELECT type FROM customers WHERE id = ?");
+            $cust->execute([$cid]);
+            $c = $cust->fetch();
+            if ($c && ($c['type'] === 'note' || $c['type'] === 'temp')) $is_quick_invoice = true;
+        }
     }
-} catch (Exception $e) { $is_quick_invoice = false; }
+} catch (Exception $e) {}
+
+// External / quick invoices are always standalone and never carry arrears from prior invoices.
+if ($is_quick_invoice) {
+    $tunggakan = 0;
+    $tunggakan_bulan = 0;
+}
 
 // Ensure paid_on_invoice is calculated even if print.php was included from customer_portal.php
 if (!isset($paid_on_invoice)) {

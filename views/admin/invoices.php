@@ -539,19 +539,23 @@ if ($action === 'print') {
             $invoice_items = $stmt_items->fetchAll();
         } catch (Exception $e) { $invoice_items = []; }
 
-        // Calculate tunggakan (outstanding arrears from OTHER unpaid invoices, net of partial payments)
+        // Calculate tunggakan (only for regular subscription invoices; external/quick invoices stand alone)
         $tunggakan = 0;
         $tunggakan_bulan = 0;
-        try {
-            $cid = intval($invoice['customer_id'] ?? 0);
-            if ($cid > 0) {
-                $arrears = $db->prepare("SELECT COUNT(*) as cnt, COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) as total FROM invoices i WHERE i.customer_id = ? AND i.id != ? AND i.status = 'Belum Lunas' AND i.tenant_id = ?");
-                $arrears->execute([$cid, $id, $tenant_id]);
-                $ar = $arrears->fetch();
-                $tunggakan = floatval($ar['total'] ?? 0);
-                $tunggakan_bulan = intval($ar['cnt'] ?? 0);
-            }
-        } catch (Exception $e) {}
+        $is_external_inv = in_array($invoice['created_via'] ?? '', ['external', 'quick'], true)
+            || in_array($invoice['type'] ?? '', ['note', 'temp'], true);
+        if (!$is_external_inv) {
+            try {
+                $cid = intval($invoice['customer_id'] ?? 0);
+                if ($cid > 0) {
+                    $arrears = $db->prepare("SELECT COUNT(*) as cnt, COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) as total FROM invoices i WHERE i.customer_id = ? AND i.id != ? AND i.status = 'Belum Lunas' AND i.tenant_id = ? AND (i.created_via IS NULL OR i.created_via NOT IN ('external', 'quick'))");
+                    $arrears->execute([$cid, $id, $tenant_id]);
+                    $ar = $arrears->fetch();
+                    $tunggakan = floatval($ar['total'] ?? 0);
+                    $tunggakan_bulan = intval($ar['cnt'] ?? 0);
+                }
+            } catch (Exception $e) {}
+        }
 
         // Fetch payment info if invoice is paid or partially paid
         $payment_info = null;

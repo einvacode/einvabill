@@ -376,7 +376,7 @@ switch ($page) {
         // Prepare invoice data for print view
         $inv_id = intval($_GET['id'] ?? 0);
         $tenant_id = $_SESSION['tenant_id'] ?? 1;
-        $invoice = $db->query("SELECT i.*, c.name, c.address, c.contact, c.package_name, c.customer_code, c.created_by as customer_owner, c.collector_id FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE i.id = $inv_id AND i.tenant_id = $tenant_id")->fetch();
+        $invoice = $db->query("SELECT i.*, c.name, c.address, c.contact, c.package_name, c.customer_code, c.type as customer_type, c.created_by as customer_owner, c.collector_id FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE i.id = $inv_id AND i.tenant_id = $tenant_id")->fetch();
         if (!$invoice) {
             echo "<div class='glass-panel p-5 text-center'><h1>Invoice Tidak Ditemukan</h1></div>";
         } else {
@@ -412,16 +412,20 @@ switch ($page) {
             // Calculate tunggakan (outstanding arrears from OTHER unpaid invoices)
             $tunggakan = 0;
             $tunggakan_bulan = 0;
+            $is_external_inv = in_array($invoice['created_via'] ?? '', ['external', 'quick'], true)
+                || in_array($invoice['customer_type'] ?? '', ['note', 'temp'], true);
+            if (!$is_external_inv) {
             try {
                 $cid = intval($invoice['customer_id'] ?? 0);
                 if ($cid > 0) {
-                    $arrears = $db->prepare("SELECT COUNT(*) as cnt, COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) as total FROM invoices i WHERE i.customer_id = ? AND i.id != ? AND i.status = 'Belum Lunas' AND i.tenant_id = ?");
+                    $arrears = $db->prepare("SELECT COUNT(*) as cnt, COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) as total FROM invoices i WHERE i.customer_id = ? AND i.id != ? AND i.status = 'Belum Lunas' AND i.tenant_id = ? AND (i.created_via IS NULL OR i.created_via NOT IN ('external', 'quick'))");
                     $arrears->execute([$cid, $inv_id, $tenant_id]);
                     $ar = $arrears->fetch();
                     $tunggakan = floatval($ar['total'] ?? 0);
                     $tunggakan_bulan = intval($ar['cnt'] ?? 0);
                 }
             } catch (Exception $e) {}
+            }
 
             // Fetch payment info if invoice is paid
             $payment_info = null;
