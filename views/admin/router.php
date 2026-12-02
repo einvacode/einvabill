@@ -301,6 +301,7 @@ document.addEventListener('DOMContentLoaded', function() {
         $resources = $client->getResources();
         $active_ppp = $client->getPppActive();
         $all_secrets = $client->getPppSecrets();
+        usort($all_secrets, fn($a, $b) => strnatcasecmp((string)($a['name'] ?? ''), (string)($b['name'] ?? '')));
         $interfaces = $client->getInterfaces();
         $profiles = $client->getPppProfiles();
         $client->disconnect();

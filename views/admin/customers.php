@@ -1436,12 +1436,16 @@ document.addEventListener("DOMContentLoaded", function() {
                     <?php endforeach; ?>
                 </select>
             </label>
-            <label class="block">
-                <span class="mb-1 block text-xs font-medium text-muted-foreground">Akun PPPoE (secret)</span>
-                <select name="pppoe_name" id="sel_pppoe_name" class="form-control" data-prev="<?= htmlspecialchars($c['pppoe_name'] ?? '') ?>">
+            <div class="block">
+                <div class="mb-1 flex items-center justify-between text-xs font-medium text-muted-foreground">
+                    <label for="sel_pppoe_name" class="m-0">Akun PPPoE (secret)</label>
+                    <span id="pppoe_count_badge" class="text-[11px] font-normal text-muted-foreground"></span>
+                </div>
+                <input type="search" id="pppoe_search_input" class="form-control mb-2 text-xs" placeholder="Cari akun PPPoE (ketik nama/profile)..." autocomplete="off" oninput="filterPPPoEOptions()" disabled>
+                <select name="pppoe_name" id="sel_pppoe_name" class="form-control" data-prev="<?= htmlspecialchars($c['pppoe_name'] ?? '') ?>" onchange="this.setAttribute('data-prev', this.value)">
                     <option value="<?= htmlspecialchars($c['pppoe_name'] ?? '') ?>"><?= htmlspecialchars($c['pppoe_name'] ?: '-- Pilih Router --') ?></option>
                 </select>
-            </label>
+            </div>
             <?php if ($u_role === 'admin'): ?>
             <label class="block">
                 <span class="mb-1 block text-xs font-medium text-muted-foreground">Petugas penagih (collector)</span>
@@ -1503,37 +1507,6 @@ document.addEventListener("DOMContentLoaded", function() {
                 </label>
             </div>
         </div>
-
-        <?php if ($u_role === 'admin'): ?>
-        <!-- Infrastruktur Jaringan Section -->
-        <div class="mb-4 rounded-lg border border-solid border-border p-4">
-            <div class="mb-3 text-sm font-semibold">Infrastruktur jaringan</div>
-            <div class="mb-4 grid gap-4 sm:grid-cols-[2fr_1fr]">
-                <div>
-                    <label class="mb-1 block text-xs font-medium text-muted-foreground">Sumber koneksi (ODP/switch/radio)</label>
-                    <select name="odp_id" class="form-control">
-                        <option value="0">-- Pilih sumber --</option>
-                        <?php
-                        $all_assets = $db->query("SELECT id, name, type, total_ports FROM infrastructure_assets ORDER BY type DESC, name ASC")->fetchAll();
-                        foreach($all_assets as $o):
-                            $tenant_id = $_SESSION['tenant_id'] ?? 1;
-                            $used = $db->prepare("SELECT COUNT(*) FROM customers WHERE odp_id = ? AND id != ? AND tenant_id = ?");
-                            $used->execute([$o['id'], $c['id'] ?? 0, $tenant_id]);
-                            $count = $used->fetchColumn();
-                        ?>
-                        <option value="<?= $o['id'] ?>" <?= ($c['odp_id'] ?? 0) == $o['id'] ? 'selected' : '' ?>>
-                            <?= $o['type'] ?>: <?= htmlspecialchars($o['name']) ?> (<?= $count ?>/<?= $o['total_ports'] ?> Port)
-                        </option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                <div>
-                    <label class="mb-1 block text-xs font-medium text-muted-foreground">Port ODP</label>
-                    <input type="number" name="odp_port" class="form-control" value="<?= $c['odp_port'] ?? '' ?>" placeholder="1-16">
-                </div>
-            </div>
-        </div>
-        <?php endif; ?>
 
         <div class="mb-4 grid gap-4 sm:grid-cols-2">
             <label class="block">
@@ -1650,19 +1623,93 @@ function prevArr() {
         d.style.display = 'block';
     } else d.style.display = 'none';
 }
+let _pppoeSecretsCache = [];
+
+function renderPPPoEOptions(filterText = '') {
+    const s = document.getElementById('sel_pppoe_name');
+    const badge = document.getElementById('pppoe_count_badge');
+    if (!s) return;
+
+    const currentVal = s.getAttribute('data-prev') || s.value || '';
+    const q = filterText.trim().toLowerCase();
+    const filtered = q
+        ? _pppoeSecretsCache.filter(item => {
+            const hay = `${item.name || ''} ${item.profile || ''} ${item.comment || ''}`.toLowerCase();
+            return hay.includes(q);
+        })
+        : _pppoeSecretsCache;
+
+    s.innerHTML = '';
+    const defOpt = document.createElement('option');
+    defOpt.value = '';
+    defOpt.textContent = filtered.length === 0 && q ? '-- Tidak ada yang cocok --' : '-- Pilih Akun --';
+    s.appendChild(defOpt);
+
+    // Keep currently selected value selectable even if filtered out
+    let hasCurrent = false;
+    filtered.forEach(item => {
+        const name = String(item.name || '');
+        if (!name) return;
+        const o = document.createElement('option');
+        o.value = name;
+        o.textContent = item.profile ? `${name} (${item.profile})` : name;
+        if (name === currentVal) {
+            o.selected = true;
+            hasCurrent = true;
+        }
+        s.appendChild(o);
+    });
+
+    if (currentVal && !hasCurrent && !q) {
+        const o = document.createElement('option');
+        o.value = currentVal;
+        o.textContent = currentVal;
+        o.selected = true;
+        s.appendChild(o);
+    }
+
+    if (badge) {
+        badge.textContent = q
+            ? `${filtered.length} / ${_pppoeSecretsCache.length} cocok`
+            : `${_pppoeSecretsCache.length} akun (A-Z)`;
+    }
+}
+
+function filterPPPoEOptions() {
+    const inp = document.getElementById('pppoe_search_input');
+    renderPPPoEOptions(inp ? inp.value : '');
+}
+
 function loadPPPoE(rId) {
-    let s = document.getElementById('sel_pppoe_name');
-    if(!rId || rId == 0) { s.innerHTML = '<option value="">-- Manual --</option>'; return; }
-    s.innerHTML = '<option>Memuat...</option>';
-    fetch(`index.php?page=router_data&router_id=${rId}&action=pppoe_secrets`)
-        .then(r => r.json()).then(data => {
-            s.innerHTML = '<option value="">-- Pilih Akun --</option>';
-            let prev = s.getAttribute('data-prev');
-            data.forEach(item => {
-                let o = document.createElement('option'); o.value = item.name; o.textContent = item.name;
-                if(item.name === prev) o.selected = true;
-                s.appendChild(o);
-            });
+    const s = document.getElementById('sel_pppoe_name');
+    const searchInp = document.getElementById('pppoe_search_input');
+    const badge = document.getElementById('pppoe_count_badge');
+    _pppoeSecretsCache = [];
+    if (searchInp) { searchInp.value = ''; searchInp.disabled = true; }
+    if (badge) badge.textContent = '';
+
+    if (!rId || rId == 0) {
+        s.innerHTML = '<option value="">-- Manual --</option>';
+        return;
+    }
+    s.innerHTML = '<option value="">Memuat...</option>';
+    fetch(`index.php?page=router_data&router_id=${encodeURIComponent(rId)}&action=pppoe_secrets`)
+        .then(r => r.json())
+        .then(data => {
+            if (!Array.isArray(data)) {
+                s.innerHTML = '<option value="">Gagal memuat secret router</option>';
+                if (badge) badge.textContent = data?.error || 'Koneksi gagal';
+                return;
+            }
+            _pppoeSecretsCache = data
+                .filter(item => item && item.name)
+                .sort((a, b) => String(a.name).localeCompare(String(b.name), 'id', { numeric: true, sensitivity: 'base' }));
+            if (searchInp) searchInp.disabled = false;
+            renderPPPoEOptions('');
+        })
+        .catch(() => {
+            s.innerHTML = '<option value="">Gagal terhubung ke router</option>';
+            if (badge) badge.textContent = 'Error';
         });
 }
 document.addEventListener("DOMContentLoaded", () => {
