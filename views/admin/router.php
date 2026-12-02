@@ -1,74 +1,94 @@
 <?php
-require_once __DIR__ . '/../../app/routeros_api.class.php';
+require_once __DIR__ . '/../../app/mikrotik_client.php';
 
 $action = $_GET['action'] ?? 'list';
-$u_id = $_SESSION['user_id'];
+$u_id = intval($_SESSION['user_id'] ?? 0);
 $u_role = $_SESSION['user_role'] ?? 'admin';
+$tenant_id = intval($_SESSION['tenant_id'] ?? 1);
 
 if ($action === 'save_router' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    $id = isset($_POST['id']) ? intval($_POST['id']) : null;
-    $name = $_POST['name'];
-    $host = $_POST['host'];
-    $port = $_POST['port'] ?: 8728;
-    $username = $_POST['username'];
-    $password = $_POST['password'];
-    
-    $tenant_id = $_SESSION['tenant_id'] ?? 1;
+    $id = !empty($_POST['id']) ? intval($_POST['id']) : null;
+    $name = trim((string)($_POST['name'] ?? ''));
+    $host = trim((string)($_POST['host'] ?? ''));
+    $api_type = trim((string)($_POST['api_type'] ?? 'api'));
+    if (!in_array($api_type, ['api', 'rest_http', 'rest_https'], true)) {
+        $api_type = 'api';
+    }
+    $default_port = $api_type === 'rest_https' ? 443 : ($api_type === 'rest_http' ? 80 : 8728);
+    $port = intval($_POST['port'] ?? 0) ?: $default_port;
+    $username = trim((string)($_POST['username'] ?? ''));
+    $password = (string)($_POST['password'] ?? '');
+    $verify_ssl = ($api_type === 'rest_https' && !empty($_POST['verify_ssl'])) ? 1 : 0;
+
     if ($id) {
-        // Ownership Check
-        $check = $db->query("SELECT tenant_id FROM routers WHERE id = $id")->fetchColumn();
-        $is_owner = ($u_role === 'admin') ? ($check == $tenant_id) : (/* restricted */ false);
+        $stmt_chk = $db->prepare("SELECT tenant_id, password FROM routers WHERE id = ?");
+        $stmt_chk->execute([$id]);
+        $existing = $stmt_chk->fetch();
+        $is_owner = ($u_role === 'admin' && $existing && intval($existing['tenant_id']) === $tenant_id);
         if ($is_owner) {
-            $db->prepare("UPDATE routers SET name=?, host=?, port=?, username=?, password=? WHERE id=? AND tenant_id=?")->execute([$name, $host, $port, $username, $password, $id, $tenant_id]);
+            // Keep existing password if left blank during edit
+            $final_pass = ($password !== '') ? $password : (string)$existing['password'];
+            $db->prepare("UPDATE routers SET name=?, host=?, port=?, username=?, password=?, api_type=?, verify_ssl=? WHERE id=? AND tenant_id=?")
+               ->execute([$name, $host, $port, $username, $final_pass, $api_type, $verify_ssl, $id, $tenant_id]);
         }
     } else {
-        $db->prepare("INSERT INTO routers (name, host, port, username, password, created_by, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?)")->execute([$name, $host, $port, $username, $password, $u_id, $tenant_id]);
+        $db->prepare("INSERT INTO routers (name, host, port, username, password, api_type, verify_ssl, created_by, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+           ->execute([$name, $host, $port, $username, $password, $api_type, $verify_ssl, $u_id, $tenant_id]);
     }
     header("Location: index.php?page=admin_router");
     exit;
 }
 
 if ($action === 'delete_router') {
-    $id = intval($_GET['id']);
-    $tenant_id = $_SESSION['tenant_id'] ?? 1;
-    // Ownership Check
-    $check = $db->query("SELECT tenant_id FROM routers WHERE id = $id")->fetchColumn();
-    $is_owner = ($u_role === 'admin') ? ($check == $tenant_id) : (/* restricted */ false);
+    $id = intval($_GET['id'] ?? 0);
+    $stmt_chk = $db->prepare("SELECT tenant_id FROM routers WHERE id = ?");
+    $stmt_chk->execute([$id]);
+    $check = $stmt_chk->fetchColumn();
+    $is_owner = ($u_role === 'admin' && intval($check) === $tenant_id);
     if ($is_owner) {
-        $db->exec("DELETE FROM routers WHERE id=$id AND tenant_id=$tenant_id");
+        $db->prepare("DELETE FROM routers WHERE id = ? AND tenant_id = ?")->execute([$id, $tenant_id]);
     }
     header("Location: index.php?page=admin_router");
     exit;
 }
 
-// Scoping Logic
-$tenant_id = $_SESSION['tenant_id'] ?? 1;
-$scope_where = "WHERE tenant_id = $tenant_id";
-
 // Helper formatting inside view
 if (!function_exists('formatBytes')) {
-    function formatBytes($bytes, $precision = 2) { 
-        $units = array('B', 'KB', 'MB', 'GB', 'TB'); 
-        $bytes = max($bytes, 0); 
-        $pow = floor(($bytes ? log($bytes) : 0) / log(1024)); 
-        $pow = min($pow, count($units) - 1); 
+    function formatBytes($bytes, $precision = 2) {
+        $units = ['B', 'KB', 'MB', 'GB', 'TB'];
+        $bytes = max((float)$bytes, 0);
+        $pow = floor(($bytes ? log($bytes) : 0) / log(1024));
+        $pow = min($pow, count($units) - 1);
         $bytes /= pow(1024, $pow);
-        return round($bytes, $precision) . ' ' . $units[$pow]; 
+        return round($bytes, $precision) . ' ' . $units[$pow];
     }
 }
+
+$api_type_badge = function (?string $t): array {
+    switch ($t) {
+        case 'rest_https': return ['REST HTTPS', 'ui-badge-signal'];
+        case 'rest_http':  return ['REST HTTP', 'ui-badge-accent'];
+        default:           return ['Native API', 'ui-badge-muted'];
+    }
+};
 ?>
 
 <?php if ($action === 'list'): ?>
-<?php 
+<?php
     try {
-        $routers = $db->query("SELECT * FROM routers $scope_where")->fetchAll();
-    } catch(Exception $e) { $routers = []; } 
+        $stmt_rt = $db->prepare("SELECT * FROM routers WHERE tenant_id = ? ORDER BY id DESC");
+        $stmt_rt->execute([$tenant_id]);
+        $routers = $stmt_rt->fetchAll();
+    } catch (Exception $e) {
+        $routers = [];
+    }
 ?>
 <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
     <div>
         <h2 class="m-0 text-xl font-bold sm:text-2xl">Manajemen router</h2>
+        <p class="m-0 mt-1 text-sm text-muted-foreground">Mendukung RouterOS v7+ REST API (HTTP/HTTPS) dan Native API (port 8728).</p>
     </div>
-    <button class="ui-btn ui-btn-primary w-full sm:w-auto" onclick="document.getElementById('addRouterModal').style.display='flex'"><i class="fas fa-plus"></i> Tambah router</button>
+    <button type="button" class="ui-btn ui-btn-primary w-full sm:w-auto" onclick="openAddRouterModal()"><i class="fas fa-plus"></i> Tambah router</button>
 </div>
 
 <section class="ui-card overflow-hidden">
@@ -77,32 +97,45 @@ if (!function_exists('formatBytes')) {
             <thead>
                 <tr class="text-left text-[11px] font-semibold text-muted-foreground">
                     <th class="px-4 py-2.5 font-semibold">Label perangkat</th>
+                    <th class="px-4 py-2.5 font-semibold">Tipe koneksi</th>
                     <th class="px-4 py-2.5 font-semibold">IP / host</th>
                     <th class="px-4 py-2.5 font-semibold">Status API</th>
                     <th class="px-4 py-2.5 text-right font-semibold">Aksi</th>
                 </tr>
             </thead>
             <tbody>
-                <?php foreach($routers as $rt): ?>
+                <?php foreach ($routers as $rt):
+                    [$type_lbl, $type_cls] = $api_type_badge($rt['api_type'] ?? 'api');
+                    $rt_safe = [
+                        'id' => intval($rt['id']),
+                        'name' => $rt['name'],
+                        'host' => $rt['host'],
+                        'port' => intval($rt['port']),
+                        'username' => $rt['username'],
+                        'api_type' => $rt['api_type'] ?? 'api',
+                        'verify_ssl' => intval($rt['verify_ssl'] ?? 0),
+                    ];
+                ?>
                 <tr class="border-t border-solid border-border">
                     <td class="px-4 py-3 font-semibold"><?= htmlspecialchars($rt['name']) ?></td>
-                    <td class="px-4 py-3 font-mono text-xs"><?= htmlspecialchars($rt['host']) ?>:<?= htmlspecialchars($rt['port']) ?></td>
+                    <td class="px-4 py-3"><span class="ui-badge <?= $type_cls ?>"><?= $type_lbl ?></span></td>
+                    <td class="px-4 py-3 font-mono text-xs"><?= htmlspecialchars($rt['host']) ?>:<?= intval($rt['port']) ?></td>
                     <td class="px-4 py-3">
-                        <div class="router-status" data-router-id="<?= $rt['id'] ?>">
+                        <div class="router-status" data-router-id="<?= intval($rt['id']) ?>">
                             <i class="fas fa-spinner fa-spin text-muted-foreground"></i>
                         </div>
                     </td>
                     <td class="px-4 py-3 text-right">
                         <div class="inline-flex flex-wrap justify-end gap-1">
-                            <a href="index.php?page=admin_router&action=view&id=<?= $rt['id'] ?>" class="ui-btn ui-btn-sm ui-btn-primary">Dashboard</a>
-                            <a href="#" onclick="editRouter(<?= htmlspecialchars(json_encode($rt)) ?>)" class="ui-btn ui-btn-sm ui-btn-outline">Edit</a>
-                            <a data-method="post" href="index.php?page=admin_router&action=delete_router&id=<?= $rt['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline text-danger" onclick="return confirm('Hapus router ini permanen?')">Hapus</a>
+                            <a href="index.php?page=admin_router&action=view&id=<?= intval($rt['id']) ?>" class="ui-btn ui-btn-sm ui-btn-primary">Dashboard</a>
+                            <button type="button" onclick='editRouter(<?= htmlspecialchars(json_encode($rt_safe), ENT_QUOTES) ?>)' class="ui-btn ui-btn-sm ui-btn-outline">Edit</button>
+                            <a data-method="post" href="index.php?page=admin_router&action=delete_router&id=<?= intval($rt['id']) ?>" class="ui-btn ui-btn-sm ui-btn-outline text-danger" onclick="return confirm('Hapus router ini permanen?')">Hapus</a>
                         </div>
                     </td>
                 </tr>
                 <?php endforeach; ?>
-                <?php if(count($routers) == 0): ?>
-                    <tr class="border-t border-solid border-border"><td colspan="4" class="px-5 py-10 text-center text-sm text-muted-foreground">Belum ada perangkat router yang dimasukkan. <br><div class="mt-1 text-xs">(Jalankan app/migrate8.php jika sebelumnya sudah pernah instal)</div></td></tr>
+                <?php if (count($routers) == 0): ?>
+                    <tr class="border-t border-solid border-border"><td colspan="5" class="px-5 py-10 text-center text-sm text-muted-foreground">Belum ada perangkat router yang dimasukkan. Klik "Tambah router" untuk menghubungkan MikroTik via REST API atau Native API.</td></tr>
                 <?php endif; ?>
             </tbody>
         </table>
@@ -125,12 +158,26 @@ if (!function_exists('formatBytes')) {
                     <input type="text" name="name" id="rt_name" class="form-control" required>
                 </label>
                 <label class="block">
-                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Alamat IP / host API</span>
-                    <input type="text" name="host" id="rt_host" class="form-control" required>
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Tipe koneksi API</span>
+                    <select name="api_type" id="rt_api_type" class="form-control" onchange="onRouterApiTypeChange()">
+                        <option value="rest_https">REST API — HTTPS (RouterOS v7+, port 443)</option>
+                        <option value="rest_http">REST API — HTTP (RouterOS v7+, port 80)</option>
+                        <option value="api">Native API — TCP (RouterOS v6/v7, port 8728)</option>
+                    </select>
                 </label>
-                <label class="block">
-                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Port API (default: 8728)</span>
-                    <input type="number" name="port" id="rt_port" class="form-control" value="8728" required>
+                <div class="grid gap-3 sm:grid-cols-[2fr_1fr]">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Alamat IP / host</span>
+                        <input type="text" name="host" id="rt_host" class="form-control" placeholder="192.168.88.1" required>
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Port</span>
+                        <input type="number" name="port" id="rt_port" class="form-control" value="443" required>
+                    </label>
+                </div>
+                <label id="rt_ssl_wrap" class="inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                    <input type="checkbox" name="verify_ssl" id="rt_verify_ssl" value="1">
+                    <span>Verifikasi sertifikat SSL (matikan untuk sertifikat self-signed MikroTik)</span>
                 </label>
                 <label class="block">
                     <span class="mb-1 block text-xs font-medium text-muted-foreground">Username router</span>
@@ -138,8 +185,11 @@ if (!function_exists('formatBytes')) {
                 </label>
                 <label class="block">
                     <span class="mb-1 block text-xs font-medium text-muted-foreground">Password router</span>
-                    <input type="password" name="password" id="rt_pass" class="form-control">
+                    <input type="password" name="password" id="rt_pass" class="form-control" placeholder="Masukkan password">
                 </label>
+                <div id="rt_rest_hint" class="rounded-md bg-muted p-3 text-xs leading-relaxed text-muted-foreground">
+                    <strong>REST API (ROS v7.1+):</strong> Pastikan service <code class="font-mono">www-ssl</code> atau <code class="font-mono">www</code> aktif di menu <em>IP → Services</em> dan user memiliki izin grup <code class="font-mono">rest</code> / <code class="font-mono">api</code>.
+                </div>
             </div>
             <div class="form-actions-row mt-6 flex justify-end gap-2">
                 <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('addRouterModal').style.display='none'">Batal</button>
@@ -150,100 +200,133 @@ if (!function_exists('formatBytes')) {
 </div>
 
 <script>
-function editRouter(rt) {
-    document.getElementById('rt_id').value = rt.id;
-    document.getElementById('rt_name').value = rt.name;
-    document.getElementById('rt_host').value = rt.host;
-    document.getElementById('rt_port').value = rt.port;
-    document.getElementById('rt_user').value = rt.username;
-    document.getElementById('rt_pass').value = rt.password; // Note: For real environment, pulling plaintext DB password isn't secure, but for localhost it's fine.
-    
-    document.getElementById('modalTitle').innerText = 'Edit Router';
+const DEFAULT_ROUTER_PORTS = { rest_https: 443, rest_http: 80, api: 8728 };
+
+function onRouterApiTypeChange(forcePort = false) {
+    const type = document.getElementById('rt_api_type').value;
+    const portEl = document.getElementById('rt_port');
+    const cur = parseInt(portEl.value, 10);
+    if (forcePort || !cur || [80, 443, 8728, 8729].includes(cur)) {
+        portEl.value = DEFAULT_ROUTER_PORTS[type] || 8728;
+    }
+    document.getElementById('rt_ssl_wrap').style.display = (type === 'rest_https') ? 'inline-flex' : 'none';
+    document.getElementById('rt_rest_hint').style.display = (type === 'api') ? 'none' : 'block';
+}
+
+function openAddRouterModal() {
+    document.getElementById('rt_id').value = '';
+    document.getElementById('rt_name').value = '';
+    document.getElementById('rt_host').value = '';
+    document.getElementById('rt_api_type').value = 'rest_https';
+    document.getElementById('rt_port').value = 443;
+    document.getElementById('rt_verify_ssl').checked = false;
+    document.getElementById('rt_user').value = '';
+    document.getElementById('rt_pass').value = '';
+    document.getElementById('rt_pass').placeholder = 'Masukkan password';
+    document.getElementById('modalTitle').innerText = 'Tambah router baru';
+    onRouterApiTypeChange(true);
     document.getElementById('addRouterModal').style.display = 'flex';
 }
-</script>
 
-<script>
+function editRouter(rt) {
+    document.getElementById('rt_id').value = rt.id;
+    document.getElementById('rt_name').value = rt.name || '';
+    document.getElementById('rt_host').value = rt.host || '';
+    document.getElementById('rt_api_type').value = rt.api_type || 'api';
+    document.getElementById('rt_port').value = rt.port || DEFAULT_ROUTER_PORTS[rt.api_type || 'api'];
+    document.getElementById('rt_verify_ssl').checked = !!parseInt(rt.verify_ssl || 0, 10);
+    document.getElementById('rt_user').value = rt.username || '';
+    document.getElementById('rt_pass').value = '';
+    document.getElementById('rt_pass').placeholder = 'Kosongkan jika password tidak diubah';
+    document.getElementById('modalTitle').innerText = 'Edit Router';
+    onRouterApiTypeChange(false);
+    document.getElementById('addRouterModal').style.display = 'flex';
+}
+
 document.addEventListener('DOMContentLoaded', function() {
     const statusEls = document.querySelectorAll('.router-status[data-router-id]');
-    const ids = [...new Set(Array.from(statusEls).map(el => parseInt(el.getAttribute('data-router-id'))).filter(id => id > 0))];
-    if(ids.length === 0) return;
+    const ids = [...new Set(Array.from(statusEls).map(el => parseInt(el.getAttribute('data-router-id'), 10)).filter(id => id > 0))];
+    if (ids.length === 0) return;
     ids.forEach(id => {
         fetch(`index.php?page=router_data&router_id=${id}&action=status`)
             .then(res => res.json())
             .then(data => {
                 statusEls.forEach(el => {
-                    if (parseInt(el.getAttribute('data-router-id')) !== id) return;
+                    if (parseInt(el.getAttribute('data-router-id'), 10) !== id) return;
                     if (data && data.connected) {
-                        el.innerHTML = '<span class="ui-badge ui-badge-signal">Connected</span>';
+                        const ver = data.version ? ` <span class="text-[11px] text-muted-foreground">v${String(data.version).replace(/</g, '&lt;')}</span>` : '';
+                        el.innerHTML = '<span class="ui-badge ui-badge-signal">Connected</span>' + ver;
                     } else {
-                        el.innerHTML = '<span class="ui-badge ui-badge-danger">Disconnected</span>';
+                        const err = (data && data.error) ? String(data.error).replace(/"/g, '&quot;') : 'Tidak dapat terhubung';
+                        el.innerHTML = `<span class="ui-badge ui-badge-danger" title="${err}">Disconnected</span>`;
                     }
                 });
             })
             .catch(() => {
                 statusEls.forEach(el => {
-                    if (parseInt(el.getAttribute('data-router-id')) !== id) return;
+                    if (parseInt(el.getAttribute('data-router-id'), 10) !== id) return;
                     el.innerHTML = '<span class="ui-badge ui-badge-danger">Disconnected</span>';
                 });
             });
     });
 });
 </script>
-
 <?php endif; ?>
 
 <?php if ($action === 'view'): ?>
 <?php
-    $id = intval($_GET['id']);
-    $tenant_id = $_SESSION['tenant_id'] ?? 1;
-    $router = $db->query("SELECT * FROM routers WHERE id = $id AND tenant_id = $tenant_id")->fetch();
-    
+    $id = intval($_GET['id'] ?? 0);
+    $stmt_rt = $db->prepare("SELECT * FROM routers WHERE id = ? AND tenant_id = ?");
+    $stmt_rt->execute([$id, $tenant_id]);
+    $router = $stmt_rt->fetch();
+
     if (!$router) {
         header("Location: index.php?page=admin_router");
         exit;
     }
 
-    // Ownership Check (already implicitly limited by SELECT)
-    $is_owner = ($router) ? true : false;
-    if (!$is_owner) {
-        header("Location: index.php?page=admin_router");
-        exit;
-    }
+    [$type_lbl, $type_cls] = $api_type_badge($router['api_type'] ?? 'api');
 
     $connected = false;
-    $api = new RouterosAPI();
-    $api->debug = false;
-    $api->port = empty($router['port']) ? 8728 : $router['port'];
-
+    $client = MikrotikClient::fromRow($router, 4);
     $resources = [];
     $active_ppp = [];
     $all_secrets = [];
     $interfaces = [];
-    $error_msg = "";
+    $profiles = [];
+    $error_msg = '';
 
-    if ($api->connect($router['host'], $router['username'], $router['password'])) {
+    if ($client->connect()) {
         $connected = true;
-        $res = $api->comm('/system/resource/print');
-        $resources = $res[0] ?? [];
-        $active_ppp = $api->comm('/ppp/active/print');
-        $all_secrets = $api->comm('/ppp/secret/print');
-        $interfaces = $api->comm('/interface/print');
-        $api->disconnect();
+        $resources = $client->getResources();
+        $active_ppp = $client->getPppActive();
+        $all_secrets = $client->getPppSecrets();
+        $interfaces = $client->getInterfaces();
+        $profiles = $client->getPppProfiles();
+        $client->disconnect();
     } else {
-        $error_msg = "Koneksi ke Router '{$router['name']}' gagal.";
+        $error_msg = $client->getLastError() ?: "Koneksi ke Router '{$router['name']}' gagal.";
     }
 ?>
 <div class="router-dashboard">
     <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
-            <h2 class="m-0 text-xl font-bold sm:text-2xl">Monitoring: <?= htmlspecialchars($router['name']) ?></h2>
-            <?php if($connected): ?><p class="m-0 mt-1 font-mono text-sm text-muted-foreground"><?= htmlspecialchars($router['host']) ?></p><?php endif; ?>
+            <div class="flex flex-wrap items-center gap-2">
+                <h2 class="m-0 text-xl font-bold sm:text-2xl">Monitoring: <?= htmlspecialchars($router['name']) ?></h2>
+                <span class="ui-badge <?= $type_cls ?>"><?= $type_lbl ?></span>
+            </div>
+            <?php if ($connected): ?>
+                <p class="m-0 mt-1 font-mono text-xs text-muted-foreground">
+                    <?= htmlspecialchars($router['host']) ?>:<?= intval($router['port']) ?>
+                    <?php if (!empty($resources['board-name'])): ?> · <?= htmlspecialchars($resources['board-name']) ?><?php endif; ?>
+                    <?php if (!empty($resources['version'])): ?> · RouterOS <?= htmlspecialchars($resources['version']) ?><?php endif; ?>
+                </p>
+            <?php endif; ?>
         </div>
         <a href="index.php?page=admin_router" class="ui-btn ui-btn-outline"><i class="fas fa-arrow-left"></i> Kembali ke list router</a>
     </div>
 
-    <?php if(!$connected): ?>
+    <?php if (!$connected): ?>
         <div class="ui-card mx-auto max-w-xl border-danger/40 p-5 text-sm sm:p-6">
             <span class="font-semibold text-danger">Koneksi router gagal.</span> <?= htmlspecialchars($error_msg) ?>
         </div>
@@ -271,7 +354,8 @@ document.addEventListener('DOMContentLoaded', function() {
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-solid border-border px-4 py-3 sm:px-5">
                 <h3 class="m-0 text-[15px] font-bold">Live traffic</h3>
                 <select id="interfaceSelect" class="form-control w-auto" onchange="changeInterface()">
-                    <?php foreach($interfaces as $iface): ?>
+                    <?php foreach ($interfaces as $iface): ?>
+                        <?php if (!isset($iface['name'])) continue; ?>
                         <option value="<?= htmlspecialchars($iface['name']) ?>"><?= htmlspecialchars($iface['name']) ?></option>
                     <?php endforeach; ?>
                 </select>
@@ -284,21 +368,29 @@ document.addEventListener('DOMContentLoaded', function() {
         </section>
 
         <?php
-            // Cross-reference secrets with active connections
             $active_names = [];
-            foreach($active_ppp as $act) {
-                $active_names[$act['name']] = $act;
+            foreach ($active_ppp as $act) {
+                if (isset($act['name'])) $active_names[$act['name']] = $act;
+            }
+            $disabled_count = 0;
+            foreach ($all_secrets as $s) {
+                $d = $s['disabled'] ?? false;
+                if ($d === true || $d === 'true' || $d === 'yes') $disabled_count++;
             }
         ?>
         <section class="ui-card overflow-hidden">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-solid border-border px-4 py-3 sm:px-5">
                 <div>
                     <h3 class="m-0 text-[15px] font-bold">Registri PPPoE secrets</h3>
-                    <p class="m-0 text-xs text-muted-foreground"><span class="tabular-nums"><?= count($all_secrets) ?></span> total | <span class="tabular-nums"><?= count($active_ppp) ?></span> online</p>
+                    <p class="m-0 text-xs text-muted-foreground">
+                        <span class="tabular-nums"><?= count($all_secrets) ?></span> total ·
+                        <span class="tabular-nums"><?= count($active_ppp) ?></span> online ·
+                        <span class="tabular-nums"><?= $disabled_count ?></span> isolir/nonaktif
+                    </p>
                 </div>
-                <div class="flex gap-2">
-                    <span class="ui-badge ui-badge-signal">Online <?= count($active_ppp) ?></span>
-                    <span class="ui-badge ui-badge-muted">Offline <?= count($all_secrets) - count($active_ppp) ?></span>
+                <div class="flex flex-wrap items-center gap-2">
+                    <input type="text" id="pppoeSearch" class="form-control w-44 text-xs" placeholder="Cari PPPoE..." oninput="filterPppoeRows()">
+                    <button type="button" onclick="document.getElementById('addSecretModal').style.display='flex'" class="ui-btn ui-btn-sm ui-btn-primary"><i class="fas fa-plus"></i> Tambah secret</button>
                 </div>
             </div>
             <div class="overflow-x-auto">
@@ -311,19 +403,25 @@ document.addEventListener('DOMContentLoaded', function() {
                             <th class="px-4 py-2.5 text-center font-semibold">Status</th>
                             <th class="px-4 py-2.5 font-semibold">IP address</th>
                             <th class="px-4 py-2.5 font-semibold">Uptime</th>
+                            <th class="px-4 py-2.5 text-right font-semibold">Aksi</th>
                         </tr>
                     </thead>
-                    <tbody>
-                        <?php if(count($all_secrets) > 0): ?>
-                            <?php $no=1; foreach($all_secrets as $secret):
+                    <tbody id="pppoeTableBody">
+                        <?php if (count($all_secrets) > 0): ?>
+                            <?php $no = 1; foreach ($all_secrets as $secret):
+                                $sid = $secret['.id'] ?? '';
                                 $name = $secret['name'] ?? '';
+                                $isDisabled = (($secret['disabled'] ?? false) === true || ($secret['disabled'] ?? '') === 'true' || ($secret['disabled'] ?? '') === 'yes');
                                 $isOnline = isset($active_names[$name]);
                                 $activeData = $isOnline ? $active_names[$name] : null;
                             ?>
-                                <tr class="border-t border-solid border-border">
+                                <tr class="pppoe-row border-t border-solid border-border" data-search="<?= htmlspecialchars(strtolower($name . ' ' . ($secret['profile'] ?? '') . ' ' . ($secret['comment'] ?? ''))) ?>">
                                     <td class="px-4 py-3 tabular-nums text-muted-foreground"><?= $no++ ?></td>
-                                    <td class="px-4 py-3 font-semibold <?= $isOnline ? 'text-foreground' : 'text-muted-foreground' ?>">
-                                        <?= htmlspecialchars($name) ?>
+                                    <td class="px-4 py-3">
+                                        <div class="font-semibold <?= $isOnline ? 'text-foreground' : 'text-muted-foreground' ?>"><?= htmlspecialchars($name) ?></div>
+                                        <?php if (!empty($secret['comment'])): ?>
+                                            <div class="text-[11px] text-muted-foreground"><?= htmlspecialchars($secret['comment']) ?></div>
+                                        <?php endif; ?>
                                     </td>
                                     <td class="px-4 py-3">
                                         <span class="rounded-md bg-muted px-2 py-0.5 font-mono text-xs">
@@ -331,7 +429,9 @@ document.addEventListener('DOMContentLoaded', function() {
                                         </span>
                                     </td>
                                     <td class="px-4 py-3 text-center">
-                                        <?php if($isOnline): ?>
+                                        <?php if ($isDisabled): ?>
+                                            <span class="ui-badge ui-badge-danger">Isolir</span>
+                                        <?php elseif ($isOnline): ?>
                                             <span class="ui-badge ui-badge-signal">Online</span>
                                         <?php else: ?>
                                             <span class="ui-badge ui-badge-muted">Offline</span>
@@ -343,30 +443,92 @@ document.addEventListener('DOMContentLoaded', function() {
                                     <td class="px-4 py-3 text-xs tabular-nums">
                                         <?= $isOnline ? htmlspecialchars($activeData['uptime'] ?? '-') : '<span class="text-muted-foreground">—</span>' ?>
                                     </td>
+                                    <td class="px-4 py-3 text-right whitespace-nowrap">
+                                        <div class="inline-flex gap-1">
+                                            <?php if ($sid !== ''): ?>
+                                                <button type="button"
+                                                    onclick='togglePppSecret(<?= htmlspecialchars(json_encode($sid), ENT_QUOTES) ?>, <?= htmlspecialchars(json_encode($name), ENT_QUOTES) ?>, <?= $isDisabled ? 'false' : 'true' ?>, this)'
+                                                    class="ui-btn ui-btn-sm ui-btn-outline <?= $isDisabled ? 'text-signal' : 'text-danger' ?>"
+                                                    title="<?= $isDisabled ? 'Aktifkan kembali (buka isolir)' : 'Nonaktifkan / isolir secret & putus sesi' ?>">
+                                                    <i class="fas <?= $isDisabled ? 'fa-unlock' : 'fa-ban' ?>"></i>
+                                                    <span class="hidden sm:inline"><?= $isDisabled ? 'Aktifkan' : 'Isolir' ?></span>
+                                                </button>
+                                            <?php endif; ?>
+                                            <?php if ($isOnline): ?>
+                                                <button type="button"
+                                                    onclick='kickPppActive(<?= htmlspecialchars(json_encode($name), ENT_QUOTES) ?>, this)'
+                                                    class="ui-btn ui-btn-sm ui-btn-outline"
+                                                    title="Putus sesi aktif agar reconnect">
+                                                    <i class="fas fa-plug-circle-xmark"></i>
+                                                </button>
+                                            <?php endif; ?>
+                                        </div>
+                                    </td>
                                 </tr>
                             <?php endforeach; ?>
                         <?php else: ?>
-                            <tr class="border-t border-solid border-border"><td colspan="6" class="px-5 py-10 text-center text-sm text-muted-foreground">Tidak ada PPPoE Secret terdaftar di router ini.</td></tr>
+                            <tr class="border-t border-solid border-border"><td colspan="7" class="px-5 py-10 text-center text-sm text-muted-foreground">Tidak ada PPPoE Secret terdaftar di router ini.</td></tr>
                         <?php endif; ?>
                     </tbody>
                 </table>
             </div>
         </section>
 
+        <!-- Modal Tambah PPPoE Secret -->
+        <div id="addSecretModal" class="fixed inset-0 z-[9999] items-center justify-center bg-black/50 p-4" style="display:none;">
+            <div class="ui-card w-full max-w-md p-5 sm:p-6">
+                <div class="mb-4 flex items-start justify-between gap-4">
+                    <h3 class="m-0 text-lg font-bold">Tambah PPPoE secret</h3>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="document.getElementById('addSecretModal').style.display='none'" aria-label="Tutup">✕</button>
+                </div>
+                <form onsubmit="submitAddSecret(event)">
+                    <div class="grid gap-4">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Username PPPoE</span>
+                            <input type="text" id="sec_name" class="form-control" placeholder="pelanggan01" required>
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Password PPPoE</span>
+                            <input type="text" id="sec_pass" class="form-control" required>
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Profile</span>
+                            <select id="sec_profile" class="form-control">
+                                <?php if (!empty($profiles)): ?>
+                                    <?php foreach ($profiles as $pr): if (!isset($pr['name'])) continue; ?>
+                                        <option value="<?= htmlspecialchars($pr['name']) ?>"><?= htmlspecialchars($pr['name']) ?></option>
+                                    <?php endforeach; ?>
+                                <?php else: ?>
+                                    <option value="default">default</option>
+                                <?php endif; ?>
+                            </select>
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Catatan / comment (opsional)</span>
+                            <input type="text" id="sec_comment" class="form-control" placeholder="Nama pelanggan / alamat">
+                        </label>
+                    </div>
+                    <div class="mt-6 flex justify-end gap-2">
+                        <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('addSecretModal').style.display='none'">Batal</button>
+                        <button type="submit" id="btnSaveSecret" class="ui-btn ui-btn-primary">Simpan ke router</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
         <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
         <script>
             let trafficChart;
             let currentInterface = document.getElementById('interfaceSelect') ? document.getElementById('interfaceSelect').value : null;
             const maxPoints = 20;
-            const routerId = <?= $id ?>;
-            
-            // Empty data array
+            const routerId = <?= intval($id) ?>;
+
             let chartLabels = Array(maxPoints).fill('');
             let rxData = Array(maxPoints).fill(0);
             let txData = Array(maxPoints).fill(0);
 
             function initChart() {
-                if(!document.getElementById('trafficChart')) return;
+                if (!document.getElementById('trafficChart')) return;
                 const ctx = document.getElementById('trafficChart').getContext('2d');
                 trafficChart = new Chart(ctx, {
                     type: 'line',
@@ -423,7 +585,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
 
             function changeInterface() {
-                if(!document.getElementById('interfaceSelect')) return;
+                if (!document.getElementById('interfaceSelect')) return;
                 currentInterface = document.getElementById('interfaceSelect').value;
                 chartLabels = Array(maxPoints).fill('');
                 rxData = Array(maxPoints).fill(0);
@@ -434,34 +596,105 @@ document.addEventListener('DOMContentLoaded', function() {
                 trafficChart.update();
             }
 
+            let isFetchingTraffic = false;
             function updateTrafficData() {
-                if(!currentInterface) return;
+                if (!currentInterface || isFetchingTraffic || document.hidden) return;
+                isFetchingTraffic = true;
                 fetch(`index.php?page=router_data&router_id=${routerId}&action=traffic&interface=${encodeURIComponent(currentInterface)}`)
                     .then(response => response.json())
                     .then(data => {
                         if (!data.error) {
-                            const rx = data.rx;
-                            const tx = data.tx;
                             const timeLabel = new Date().toLocaleTimeString('id-ID', { hour12: false, hour: "numeric", minute: "numeric", second: "numeric" });
-
-                            chartLabels.push(timeLabel);
-                            chartLabels.shift();
-
-                            rxData.push(rx);
-                            rxData.shift();
-
-                            txData.push(tx);
-                            txData.shift();
-
+                            chartLabels.push(timeLabel); chartLabels.shift();
+                            rxData.push(data.rx || 0); rxData.shift();
+                            txData.push(data.tx || 0); txData.shift();
                             trafficChart.update();
                         }
                     })
-                    .catch(err => console.error('Traffic update error:', err));
+                    .catch(err => console.error('Traffic update error:', err))
+                    .finally(() => { isFetchingTraffic = false; });
+            }
+
+            function filterPppoeRows() {
+                const q = (document.getElementById('pppoeSearch')?.value || '').trim().toLowerCase();
+                document.querySelectorAll('#pppoeTableBody .pppoe-row').forEach(tr => {
+                    tr.style.display = (!q || (tr.dataset.search || '').includes(q)) ? '' : 'none';
+                });
+            }
+
+            async function togglePppSecret(secretId, name, disable, btn) {
+                const label = disable ? `Isolir / nonaktifkan PPPoE "${name}"? Koneksi aktifnya juga akan diputus.` : `Aktifkan kembali PPPoE "${name}"?`;
+                if (!confirm(label)) return;
+                const old = btn.innerHTML;
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+                try {
+                    const r = await fetch(`index.php?page=router_data&router_id=${routerId}&action=toggle_secret`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ secret_id: secretId, name, disable })
+                    });
+                    const d = await r.json();
+                    if (!d.ok) throw new Error(d.error || 'Gagal memperbarui secret');
+                    location.reload();
+                } catch (e) {
+                    alert('Error: ' + e.message);
+                    btn.disabled = false;
+                    btn.innerHTML = old;
+                }
+            }
+
+            async function kickPppActive(name, btn) {
+                if (!confirm(`Putus koneksi aktif PPPoE "${name}" sekarang?`)) return;
+                const old = btn.innerHTML;
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+                try {
+                    const r = await fetch(`index.php?page=router_data&router_id=${routerId}&action=kick_active`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ name })
+                    });
+                    const d = await r.json();
+                    if (!d.ok) throw new Error(d.error || 'Gagal memutus sesi');
+                    location.reload();
+                } catch (e) {
+                    alert('Error: ' + e.message);
+                    btn.disabled = false;
+                    btn.innerHTML = old;
+                }
+            }
+
+            async function submitAddSecret(ev) {
+                ev.preventDefault();
+                const btn = document.getElementById('btnSaveSecret');
+                const old = btn.innerHTML;
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Menyimpan...';
+                try {
+                    const r = await fetch(`index.php?page=router_data&router_id=${routerId}&action=add_secret`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            name: document.getElementById('sec_name').value.trim(),
+                            password: document.getElementById('sec_pass').value,
+                            profile: document.getElementById('sec_profile').value,
+                            comment: document.getElementById('sec_comment').value.trim()
+                        })
+                    });
+                    const d = await r.json();
+                    if (!d.ok) throw new Error(d.error || 'Gagal menambah PPPoE secret');
+                    location.reload();
+                } catch (e) {
+                    alert('Error: ' + e.message);
+                    btn.disabled = false;
+                    btn.innerHTML = old;
+                }
             }
 
             document.addEventListener("DOMContentLoaded", function() {
                 initChart();
-                if(currentInterface) {
+                if (currentInterface) {
                     setInterval(updateTrafficData, 2000);
                 }
             });

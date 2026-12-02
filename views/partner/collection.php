@@ -998,7 +998,7 @@ $isp_packages_coll = $db->query("SELECT * FROM packages WHERE tenant_id = $tenan
             <button type="button" onclick="document.getElementById('editCustomerModalColl').style.display='none'" class="ui-btn ui-btn-sm ui-btn-ghost" aria-label="Tutup">&times;</button>
         </div>
 
-        <form action="index.php?page=partner&action=edit_customer" method="POST" class="min-h-0 overflow-y-auto p-5" onsubmit="return confirm('Simpan perubahan data pelanggan ini?')">
+        <form action="index.php?page=partner&action=edit_customer" method="POST" class="min-h-0 overflow-y-auto p-5">
 <?= csrf_field() ?>
             <input type="hidden" name="id" id="edit_cust_id">
 
@@ -1021,11 +1021,11 @@ $isp_packages_coll = $db->query("SELECT * FROM packages WHERE tenant_id = $tenan
             <div class="mb-5">
                 <div class="mb-3 text-sm font-bold">Paket & lokasi</div>
                 <div class="grid gap-4 sm:grid-cols-2">
-                    <label class="block">
-                        <span class="mb-1 flex items-center justify-between text-xs font-medium text-muted-foreground">
-                            <span>Paket internet</span>
+                    <div class="block">
+                        <div class="mb-1 flex items-center justify-between text-xs font-medium text-muted-foreground">
+                            <label for="edit_package_name" class="m-0">Paket internet</label>
                             <a href="index.php?page=admin_packages" class="font-semibold text-primary no-underline hover:underline">Kelola paket</a>
-                        </span>
+                        </div>
                         <select name="package_name" id="edit_package_name" class="form-control w-full" onchange="PartnerPage.syncEditPrice(this)">
                             <option value="">-- Custom --</option>
                             <?php if (!empty($my_packages_coll)): ?>
@@ -1043,10 +1043,10 @@ $isp_packages_coll = $db->query("SELECT * FROM packages WHERE tenant_id = $tenan
                                 </optgroup>
                             <?php endif; ?>
                         </select>
-                    </label>
+                    </div>
                     <label class="block">
                         <span class="mb-1 block text-xs font-medium text-muted-foreground">Biaya bulanan (Rp)</span>
-                        <input type="number" name="monthly_fee" id="edit_monthly_fee" class="form-control w-full font-semibold tabular-nums" required>
+                        <input type="number" name="monthly_fee" id="edit_monthly_fee" class="form-control w-full font-semibold tabular-nums" min="0" step="any" required>
                     </label>
                     <label class="block">
                         <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal tagih</span>

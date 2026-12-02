@@ -35,18 +35,23 @@ $my_bank_info = !empty($me['brand_bank']) ? ($me['brand_bank'] . " " . $me['bran
 
 // Handle Add Customer by partner (MOVE TO TOP for fresh stats)
 if (isset($_GET['action']) && $_GET['action'] === 'add_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    $name = $_POST['name'];
-    $address = $_POST['address'];
-    $contact = $_POST['contact'];
-    $package_name = $_POST['package_name'];
-    $monthly_fee = $_POST['monthly_fee'];
-    $type = 'customer'; 
-    $registration_date = $_POST['registration_date'] ?: date('Y-m-d');
-    $billing_date = intval($_POST['billing_date'] ?: 1);
-    $area = $_POST['area'] ?? '';
+    $name = trim((string)($_POST['name'] ?? ''));
+    $address = trim((string)($_POST['address'] ?? ''));
+    $contact = trim((string)($_POST['contact'] ?? ''));
+    $package_name = trim((string)($_POST['package_name'] ?? ''));
+    $monthly_fee = floatval(preg_replace('/[^0-9.]/', '', str_replace(',', '.', (string)($_POST['monthly_fee'] ?? 0))));
+    $type = 'customer';
+    $registration_date = !empty($_POST['registration_date']) ? $_POST['registration_date'] : date('Y-m-d');
+    $billing_date = max(1, min(28, intval($_POST['billing_date'] ?? 1)));
+    $area = trim((string)($_POST['area'] ?? ''));
     $ppn_active = isset($_POST['ppn_active']) ? 1 : 0;
     $bhp_active = isset($_POST['bhp_active']) ? 1 : 0;
     $uso_active = isset($_POST['uso_active']) ? 1 : 0;
+
+    if ($name === '') {
+        header("Location: index.php?page=partner&msg=error&err=" . urlencode('Nama pelanggan wajib diisi.'));
+        exit;
+    }
     
     // Auto-generate unique random customer code
     $stmt_check = $db->prepare("SELECT COUNT(*) FROM customers WHERE customer_code = ? AND tenant_id = ?");
@@ -99,12 +104,17 @@ if (isset($_GET['action']) && $_GET['action'] === 'edit_customer' && $_SERVER['R
         exit;
     }
     
-    $stmt = $db->prepare("UPDATE customers SET name=?, address=?, contact=?, package_name=?, monthly_fee=?, billing_date=?, area=?, ppn_active=?, bhp_active=?, uso_active=? WHERE id=? AND created_by=? AND tenant_id=?");
-    $stmt->execute([$name, $address, $contact, $package_name, $monthly_fee, $billing_date, $area, $ppn_active, $bhp_active, $uso_active, $id, $user_id, $tenant_id]);
-    $invoice_total = compute_customer_invoice_total_from_amount($monthly_fee, $ppn_active, $bhp_active, $uso_active)['total'];
-    
-    // Sync existing unpaid invoices with the new total amount, where the entered monthly fee already includes active taxes
-    $db->prepare("UPDATE invoices SET amount = ? WHERE customer_id = ? AND status = 'Belum Lunas' AND tenant_id = ?")->execute([$invoice_total, $id, $tenant_id]);
+    try {
+        $stmt = $db->prepare("UPDATE customers SET name=?, address=?, contact=?, package_name=?, monthly_fee=?, billing_date=?, area=?, ppn_active=?, bhp_active=?, uso_active=? WHERE id=? AND created_by=? AND tenant_id=?");
+        $stmt->execute([$name, $address, $contact, $package_name, $monthly_fee, $billing_date, $area, $ppn_active, $bhp_active, $uso_active, $id, $user_id, $tenant_id]);
+        $invoice_total = compute_customer_invoice_total_from_amount($monthly_fee, $ppn_active, $bhp_active, $uso_active)['total'];
+
+        // Sync existing unpaid invoices with the new total amount, where the entered monthly fee already includes active taxes
+        $db->prepare("UPDATE invoices SET amount = ? WHERE customer_id = ? AND status = 'Belum Lunas' AND tenant_id = ?")->execute([$invoice_total, $id, $tenant_id]);
+    } catch (Exception $e) {
+        header("Location: index.php?page=partner&msg=error&err=" . urlencode($e->getMessage()));
+        exit;
+    }
     
     header("Location: index.php?page=partner&msg=updated&t=" . time());
     exit;
@@ -1181,7 +1191,7 @@ window.PartnerPage = (function(){
             <button type="button" onclick="document.getElementById('addCustomerModal').style.display='none'" class="ui-btn ui-btn-sm ui-btn-ghost" aria-label="Tutup">&times;</button>
         </div>
 
-        <form action="index.php?page=partner&action=add_customer" method="POST" class="min-h-0 overflow-y-auto p-5" onsubmit="return confirm('Daftarkan pelanggan baru ini?')">
+        <form action="index.php?page=partner&action=add_customer" method="POST" class="min-h-0 overflow-y-auto p-5">
 <?= csrf_field() ?>
             <!-- Section 1: Data Diri -->
             <div class="mb-5">
@@ -1202,12 +1212,12 @@ window.PartnerPage = (function(){
             <div class="mb-5">
                 <div class="mb-3 text-sm font-bold">Paket & lokasi</div>
                 <div class="grid gap-4 sm:grid-cols-2">
-                    <label class="block">
-                        <span class="mb-1 flex items-center justify-between text-xs font-medium text-muted-foreground">
-                            <span>Paket internet</span>
+                    <div class="block">
+                        <div class="mb-1 flex items-center justify-between text-xs font-medium text-muted-foreground">
+                            <label for="add_package_name" class="m-0">Paket internet</label>
                             <a href="index.php?page=admin_packages" class="font-semibold text-primary no-underline hover:underline">Kelola paket</a>
-                        </span>
-                        <select name="package_name" class="form-control w-full" onchange="PartnerPage.syncAddPrice(this)" required>
+                        </div>
+                        <select id="add_package_name" name="package_name" class="form-control w-full" onchange="PartnerPage.syncAddPrice(this)" required>
                             <option value="">-- Pilih paket --</option>
                             <?php if (!empty($my_packages)): ?>
                                 <optgroup label="Paket Saya">
@@ -1224,10 +1234,10 @@ window.PartnerPage = (function(){
                                 </optgroup>
                             <?php endif; ?>
                         </select>
-                    </label>
+                    </div>
                     <label class="block">
                         <span class="mb-1 block text-xs font-medium text-muted-foreground">Biaya bulanan (Rp)</span>
-                        <input type="number" name="monthly_fee" id="add_monthly_fee" class="form-control w-full font-semibold tabular-nums" required>
+                        <input type="number" name="monthly_fee" id="add_monthly_fee" class="form-control w-full font-semibold tabular-nums" min="0" step="any" required>
                     </label>
                     <label class="block">
                         <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal tagih</span>
@@ -1286,7 +1296,7 @@ window.PartnerPage = (function(){
             <button type="button" onclick="document.getElementById('editCustomerModal').style.display='none'" class="ui-btn ui-btn-sm ui-btn-ghost" aria-label="Tutup">&times;</button>
         </div>
 
-        <form action="index.php?page=partner&action=edit_customer" method="POST" class="min-h-0 overflow-y-auto p-5" onsubmit="return confirm('Simpan perubahan data pelanggan ini?')">
+        <form action="index.php?page=partner&action=edit_customer" method="POST" class="min-h-0 overflow-y-auto p-5">
 <?= csrf_field() ?>
             <input type="hidden" name="id" id="edit_cust_id">
 
@@ -1309,11 +1319,11 @@ window.PartnerPage = (function(){
             <div class="mb-5">
                 <div class="mb-3 text-sm font-bold">Paket & lokasi</div>
                 <div class="grid gap-4 sm:grid-cols-2">
-                    <label class="block">
-                        <span class="mb-1 flex items-center justify-between text-xs font-medium text-muted-foreground">
-                            <span>Paket internet</span>
+                    <div class="block">
+                        <div class="mb-1 flex items-center justify-between text-xs font-medium text-muted-foreground">
+                            <label for="edit_package_name" class="m-0">Paket internet</label>
                             <a href="index.php?page=admin_packages" class="font-semibold text-primary no-underline hover:underline">Kelola paket</a>
-                        </span>
+                        </div>
                         <select name="package_name" id="edit_package_name" class="form-control w-full" onchange="PartnerPage.syncEditPrice(this)">
                             <option value="">-- Custom --</option>
                             <?php if (!empty($my_packages)): ?>
@@ -1331,10 +1341,10 @@ window.PartnerPage = (function(){
                                 </optgroup>
                             <?php endif; ?>
                         </select>
-                    </label>
+                    </div>
                     <label class="block">
                         <span class="mb-1 block text-xs font-medium text-muted-foreground">Biaya bulanan (Rp)</span>
-                        <input type="number" name="monthly_fee" id="edit_monthly_fee" class="form-control w-full font-semibold tabular-nums" required>
+                        <input type="number" name="monthly_fee" id="edit_monthly_fee" class="form-control w-full font-semibold tabular-nums" min="0" step="any" required>
                     </label>
                     <label class="block">
                         <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal tagih</span>
