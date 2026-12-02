@@ -212,7 +212,7 @@ $post_only_actions = [
     'admin_users'     => ['delete'],
     'admin_temp_customers' => ['delete'],
     'cleanup_orphans' => ['delete_invoices'],
-    'partner'         => ['delete_customer'],
+    'partner'         => ['delete_customer', 'bulk_delete_customers', 'delete_all_customers'],
 ];
 $__action = (string) ($_GET['action'] ?? '');
 if ($__action !== '' && isset($post_only_actions[$page]) && in_array($__action, $post_only_actions[$page], true)

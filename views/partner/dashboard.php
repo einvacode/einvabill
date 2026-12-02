@@ -131,6 +131,95 @@ if (isset($_GET['action']) && $_GET['action'] === 'delete_customer' && isset($_G
     exit;
 }
 
+// Handle Bulk Delete Selected Customers by partner
+if ($action === 'bulk_delete_customers' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $raw_ids = array_values(array_unique(array_filter(array_map('intval', $_POST['ids'] ?? []), fn($v) => $v > 0)));
+    if (empty($raw_ids)) {
+        header("Location: index.php?page=partner");
+        exit;
+    }
+
+    $ph = implode(',', array_fill(0, count($raw_ids), '?'));
+    $stmt_own = $db->prepare("SELECT id FROM customers WHERE id IN ($ph) AND created_by = ? AND tenant_id = ? AND type = 'customer'");
+    $stmt_own->execute(array_merge($raw_ids, [$user_id, $tenant_id]));
+    $owned_ids = array_map('intval', $stmt_own->fetchAll(PDO::FETCH_COLUMN));
+
+    if (empty($owned_ids)) {
+        header("Location: index.php?page=partner&msg=forbidden");
+        exit;
+    }
+
+    $db->beginTransaction();
+    try {
+        foreach (array_chunk($owned_ids, 200) as $chunk) {
+            $cph = implode(',', array_fill(0, count($chunk), '?'));
+            $db->prepare("DELETE FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE customer_id IN ($cph) AND tenant_id = ?) AND tenant_id = ?")
+               ->execute(array_merge($chunk, [$tenant_id, $tenant_id]));
+            $db->prepare("DELETE FROM invoice_items WHERE invoice_id IN (SELECT id FROM invoices WHERE customer_id IN ($cph) AND tenant_id = ?)")
+               ->execute(array_merge($chunk, [$tenant_id]));
+            $db->prepare("DELETE FROM invoices WHERE customer_id IN ($cph) AND tenant_id = ?")
+               ->execute(array_merge($chunk, [$tenant_id]));
+            $db->prepare("DELETE FROM customers WHERE id IN ($cph) AND created_by = ? AND tenant_id = ? AND type = 'customer'")
+               ->execute(array_merge($chunk, [$user_id, $tenant_id]));
+        }
+        $db->commit();
+        if (function_exists('audit_log')) {
+            audit_log($db, 'customer_delete', 'customers', null, 'Mitra menghapus ' . count($owned_ids) . ' pelanggan terpilih beserta seluruh tagihannya', ['count' => count($owned_ids)]);
+        }
+    } catch (Exception $e) {
+        $db->rollBack();
+        header("Location: index.php?page=partner&msg=error&err=" . urlencode($e->getMessage()));
+        exit;
+    }
+
+    header("Location: index.php?page=partner&msg=bulk_deleted&count=" . count($owned_ids) . "&t=" . time());
+    exit;
+}
+
+// Handle Delete ALL Own Customers by partner (requires typing HAPUS)
+if ($action === 'delete_all_customers' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $confirm_text = strtoupper(trim((string)($_POST['confirm_text'] ?? '')));
+    if ($confirm_text !== 'HAPUS') {
+        header("Location: index.php?page=partner&msg=confirm_failed");
+        exit;
+    }
+
+    $stmt_all = $db->prepare("SELECT id FROM customers WHERE created_by = ? AND tenant_id = ? AND type = 'customer'");
+    $stmt_all->execute([$user_id, $tenant_id]);
+    $owned_ids = array_map('intval', $stmt_all->fetchAll(PDO::FETCH_COLUMN));
+
+    if (empty($owned_ids)) {
+        header("Location: index.php?page=partner");
+        exit;
+    }
+
+    $db->beginTransaction();
+    try {
+        foreach (array_chunk($owned_ids, 200) as $chunk) {
+            $cph = implode(',', array_fill(0, count($chunk), '?'));
+            $db->prepare("DELETE FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE customer_id IN ($cph) AND tenant_id = ?) AND tenant_id = ?")
+               ->execute(array_merge($chunk, [$tenant_id, $tenant_id]));
+            $db->prepare("DELETE FROM invoice_items WHERE invoice_id IN (SELECT id FROM invoices WHERE customer_id IN ($cph) AND tenant_id = ?)")
+               ->execute(array_merge($chunk, [$tenant_id]));
+            $db->prepare("DELETE FROM invoices WHERE customer_id IN ($cph) AND tenant_id = ?")
+               ->execute(array_merge($chunk, [$tenant_id]));
+            $db->prepare("DELETE FROM customers WHERE id IN ($cph) AND created_by = ? AND tenant_id = ? AND type = 'customer'")
+               ->execute(array_merge($chunk, [$user_id, $tenant_id]));
+        }
+        $db->commit();
+        if (function_exists('audit_log')) {
+            audit_log($db, 'customer_delete', 'customers', null, 'Mitra menghapus seluruh pelanggannya (' . count($owned_ids) . ' pelanggan) beserta tagihan & pembayaran', ['count' => count($owned_ids)]);
+        }
+    } catch (Exception $e) {
+        $db->rollBack();
+        header("Location: index.php?page=partner&msg=error&err=" . urlencode($e->getMessage()));
+        exit;
+    }
+
+    header("Location: index.php?page=partner&msg=all_deleted&count=" . count($owned_ids) . "&t=" . time());
+    exit;
+}
+
 // ACTION: Import Actions (Adapted from Admin)
 if ($action === 'import_file' && $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['csv_file'])) {
     $file = $_FILES['csv_file']['tmp_name'];
@@ -503,13 +592,17 @@ $packages_all = array_merge($my_packages, $isp_packages);
 <?php endif; ?>
 
 <?php if (isset($_GET['msg'])): ?>
-    <div class="ui-card mb-5 p-4 text-sm <?= $_GET['msg'] == 'forbidden' ? 'border-danger/40' : '' ?>">
+    <div class="ui-card mb-5 p-4 text-sm <?= in_array($_GET['msg'], ['forbidden', 'confirm_failed', 'error']) ? 'border-danger/40' : '' ?>">
         <?php
             if($_GET['msg'] == 'added') echo '<span class="font-semibold text-signal">Berhasil.</span> Pelanggan baru berhasil didaftarkan.';
             if($_GET['msg'] == 'updated') echo '<span class="font-semibold text-signal">Tersimpan.</span> Data pelanggan berhasil diperbarui.';
             if($_GET['msg'] == 'deleted') echo '<span class="font-semibold text-signal">Terhapus.</span> Pelanggan berhasil dihapus beserta seluruh tagihan dan pembayarannya.';
+            if($_GET['msg'] == 'bulk_deleted') echo '<span class="font-semibold text-signal">Terhapus.</span> ' . intval($_GET['count'] ?? 0) . ' pelanggan terpilih berhasil dihapus beserta seluruh tagihan dan pembayarannya.';
+            if($_GET['msg'] == 'all_deleted') echo '<span class="font-semibold text-signal">Terhapus.</span> Seluruh pelanggan Anda (' . intval($_GET['count'] ?? 0) . ' pelanggan) berhasil dihapus.';
             if($_GET['msg'] == 'import_success') echo '<span class="font-semibold text-signal">Berhasil.</span> Berhasil mengimpor ' . intval($_GET['count'] ?? 0) . ' data pelanggan ke akun Anda.';
             if($_GET['msg'] == 'forbidden') echo '<span class="font-semibold text-danger">Akses ditolak.</span> Anda hanya bisa mengelola pelanggan milik Anda sendiri.';
+            if($_GET['msg'] == 'confirm_failed') echo '<span class="font-semibold text-danger">Dibatalkan.</span> Konfirmasi tidak sesuai. Ketik <strong>HAPUS</strong> untuk menghapus semua pelanggan.';
+            if($_GET['msg'] == 'error') echo '<span class="font-semibold text-danger">Gagal.</span> ' . htmlspecialchars($_GET['err'] ?? 'Terjadi kesalahan.');
         ?>
     </div>
 <?php endif; ?>
@@ -708,19 +801,28 @@ function switchImportTab(t){
 
         <!-- 1. MY CUSTOMERS LIST -->
         <section class="ui-card overflow-hidden">
-            <div class="flex items-center justify-between gap-3 border-b border-solid border-border px-4 py-3 sm:px-5">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-solid border-border px-4 py-3 sm:px-5">
                 <div>
                     <h3 class="m-0 text-[15px] font-bold">Daftar pelanggan saya</h3>
                     <p class="m-0 text-xs text-muted-foreground">Pelanggan yang Anda kelola beserta tunggakannya</p>
                 </div>
-                <span class="ui-badge ui-badge-muted"><?= count($my_customers) ?> pelanggan</span>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="ui-badge ui-badge-muted"><?= count($my_customers) ?> pelanggan</span>
+                    <?php if(!empty($my_customers)): ?>
+                        <button type="button" id="btnPartnerBulkDelete" onclick="PartnerPage.submitBulkDelete()" class="ui-btn ui-btn-sm ui-btn-outline text-danger" style="display:none;"><i class="fas fa-trash"></i> Hapus terpilih (<span id="partnerSelectedCount">0</span>)</button>
+                        <button type="button" onclick="PartnerPage.showDeleteAllModal()" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus semua pelanggan milik Anda"><i class="fas fa-trash-alt"></i> Hapus semua</button>
+                    <?php endif; ?>
+                </div>
             </div>
 
+            <form id="partnerBulkDeleteForm" action="index.php?page=partner&action=bulk_delete_customers" method="POST">
+            <?= csrf_field() ?>
             <div class="overflow-x-auto">
                 <table class="w-full border-collapse text-sm">
                     <thead>
                         <tr class="text-left text-[11px] font-semibold text-muted-foreground">
-                            <th class="px-4 py-2.5 font-semibold sm:px-5">Pelanggan</th>
+                            <th class="w-10 px-3 py-2.5 text-center font-semibold"><input type="checkbox" id="partnerCheckAll" class="h-4 w-4 cursor-pointer align-middle" title="Pilih semua"></th>
+                            <th class="px-3 py-2.5 font-semibold">Pelanggan</th>
                             <th class="px-3 py-2.5 font-semibold">Layanan</th>
                             <th class="hidden px-3 py-2.5 font-semibold md:table-cell">Kontak</th>
                             <th class="px-3 py-2.5 font-semibold">Tunggakan</th>
@@ -729,11 +831,14 @@ function switchImportTab(t){
                     </thead>
                     <tbody>
                         <?php if(empty($my_customers)): ?>
-                            <tr><td colspan="5" class="px-5 py-10 text-center text-sm text-muted-foreground">Belum ada pelanggan. Klik "Tambah pelanggan" untuk memulai.</td></tr>
+                            <tr><td colspan="6" class="px-5 py-10 text-center text-sm text-muted-foreground">Belum ada pelanggan. Klik "Tambah pelanggan" untuk memulai.</td></tr>
                         <?php endif; ?>
                         <?php foreach($my_customers as $cust): ?>
                             <tr class="border-t border-solid border-border">
-                                <td class="px-4 py-3 sm:px-5">
+                                <td class="px-3 py-3 text-center">
+                                    <input type="checkbox" name="ids[]" value="<?= intval($cust['id']) ?>" class="partner-cust-cb h-4 w-4 cursor-pointer align-middle">
+                                </td>
+                                <td class="px-3 py-3">
                                     <div class="font-semibold"><?= htmlspecialchars($cust['name']) ?></div>
                                     <div class="text-xs text-muted-foreground"><?= $cust['customer_code'] ?></div>
                                 </td>
@@ -800,6 +905,7 @@ function switchImportTab(t){
                     </tbody>
                 </table>
             </div>
+            </form>
         </section>
 
         <!-- 2. MY BILLS TO ISP -->
@@ -994,9 +1100,74 @@ window.PartnerPage = (function(){
         }
     }
 
-    return { quickPay, setQuickPayMode, updateQuickPayCalc, showAddCustomerModal, syncAddPrice, editCustomer, syncEditPrice, deleteCustomer };
+    function updateBulkDeleteUI() {
+        const checked = document.querySelectorAll('.partner-cust-cb:checked').length;
+        const countEl = document.getElementById('partnerSelectedCount');
+        const btn = document.getElementById('btnPartnerBulkDelete');
+        if (countEl) countEl.textContent = checked;
+        if (btn) btn.style.display = checked > 0 ? 'inline-flex' : 'none';
+    }
+
+    const checkAllEl = document.getElementById('partnerCheckAll');
+    if (checkAllEl) {
+        checkAllEl.addEventListener('change', function() {
+            document.querySelectorAll('.partner-cust-cb').forEach(cb => { cb.checked = this.checked; });
+            updateBulkDeleteUI();
+        });
+    }
+    document.querySelectorAll('.partner-cust-cb').forEach(cb => {
+        cb.addEventListener('change', function() {
+            if (checkAllEl && !this.checked) checkAllEl.checked = false;
+            updateBulkDeleteUI();
+        });
+    });
+
+    function submitBulkDelete() {
+        const checked = document.querySelectorAll('.partner-cust-cb:checked').length;
+        if (checked === 0) return;
+        if (confirm(`HAPUS ${checked} PELANGGAN TERPILIH?\n\nSeluruh data tagihan dan pembayaran pelanggan yang dipilih akan dihapus permanen.\n\nTindakan ini TIDAK BISA dibatalkan!`)) {
+            document.getElementById('partnerBulkDeleteForm').submit();
+        }
+    }
+
+    function showDeleteAllModal() {
+        const inp = document.getElementById('deleteAllConfirmInput');
+        if (inp) inp.value = '';
+        const m = document.getElementById('deleteAllPartnerCustModal');
+        if (m) m.style.display = 'flex';
+        if (inp) inp.focus();
+    }
+
+    return { quickPay, setQuickPayMode, updateQuickPayCalc, showAddCustomerModal, syncAddPrice, editCustomer, syncEditPrice, deleteCustomer, submitBulkDelete, showDeleteAllModal };
 })();
 </script>
+
+<!-- Modal Konfirmasi Hapus Semua Pelanggan Mitra -->
+<div id="deleteAllPartnerCustModal" class="fixed inset-0 z-[1000] items-center justify-center bg-black/50 p-4" style="display:none;">
+    <div class="ui-card w-full max-w-md p-5 sm:p-6">
+        <div class="mb-4 flex items-start justify-between gap-4">
+            <div>
+                <h3 class="m-0 text-lg font-bold text-danger">Hapus semua pelanggan saya</h3>
+                <p class="m-0 mt-1 text-xs text-muted-foreground">Total <?= count($my_customers) ?> pelanggan milik akun Anda akan dihapus permanen.</p>
+            </div>
+            <button type="button" onclick="document.getElementById('deleteAllPartnerCustModal').style.display='none'" class="ui-btn ui-btn-sm ui-btn-ghost" aria-label="Tutup">&times;</button>
+        </div>
+        <div class="mb-4 rounded-md border border-solid border-danger/40 bg-danger-soft p-3 text-xs leading-relaxed text-danger">
+            <strong>Peringatan:</strong> Seluruh data pelanggan milik Anda beserta riwayat tagihan dan pembayarannya akan dihapus permanen dan tidak bisa dikembalikan. Pelanggan milik ISP pusat atau mitra lain tidak akan terpengaruh.
+        </div>
+        <form action="index.php?page=partner&action=delete_all_customers" method="POST">
+<?= csrf_field() ?>
+            <label class="block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Ketik <strong>HAPUS</strong> untuk konfirmasi</span>
+                <input type="text" name="confirm_text" id="deleteAllConfirmInput" class="form-control w-full" placeholder="Ketik HAPUS" autocomplete="off" required>
+            </label>
+            <div class="mt-5 flex justify-end gap-2">
+                <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('deleteAllPartnerCustModal').style.display='none'">Batal</button>
+                <button type="submit" class="ui-btn ui-btn-primary" style="background:#dc2626; border-color:#dc2626;"><i class="fas fa-trash-alt"></i> Hapus semua</button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <!-- Modal Tambah Pelanggan Baru -->
 <div id="addCustomerModal" class="fixed inset-0 z-[1000] items-center justify-center bg-black/50 p-4" style="display:none;">
