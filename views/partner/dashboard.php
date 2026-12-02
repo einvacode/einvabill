@@ -1041,14 +1041,14 @@ window.PartnerPage = (function(){
                             <?php if (!empty($my_packages)): ?>
                                 <optgroup label="Paket Saya">
                                     <?php foreach($my_packages as $pkg): ?>
-                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
+                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?></option>
                                     <?php endforeach; ?>
                                 </optgroup>
                             <?php endif; ?>
                             <?php if (!empty($isp_packages)): ?>
                                 <optgroup label="Paket ISP Pusat">
                                     <?php foreach($isp_packages as $pkg): ?>
-                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
+                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?></option>
                                     <?php endforeach; ?>
                                 </optgroup>
                             <?php endif; ?>
@@ -1148,14 +1148,14 @@ window.PartnerPage = (function(){
                             <?php if (!empty($my_packages)): ?>
                                 <optgroup label="Paket Saya">
                                     <?php foreach($my_packages as $pkg): ?>
-                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
+                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?></option>
                                     <?php endforeach; ?>
                                 </optgroup>
                             <?php endif; ?>
                             <?php if (!empty($isp_packages)): ?>
                                 <optgroup label="Paket ISP Pusat">
                                     <?php foreach($isp_packages as $pkg): ?>
-                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
+                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?></option>
                                     <?php endforeach; ?>
                                 </optgroup>
                             <?php endif; ?>
