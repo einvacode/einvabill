@@ -1505,9 +1505,9 @@ document.addEventListener("DOMContentLoaded", function() {
         </div>
 
         <?php if ($u_role === 'admin'): ?>
-        <!-- NEW: Infra & GIS Section -->
+        <!-- Infrastruktur Jaringan Section -->
         <div class="mb-4 rounded-lg border border-solid border-border p-4">
-            <div class="mb-3 text-sm font-semibold">Infra & GIS jaringan</div>
+            <div class="mb-3 text-sm font-semibold">Infrastruktur jaringan</div>
             <div class="mb-4 grid gap-4 sm:grid-cols-[2fr_1fr]">
                 <div>
                     <label class="mb-1 block text-xs font-medium text-muted-foreground">Sumber koneksi (ODP/switch/radio)</label>
@@ -1531,19 +1531,6 @@ document.addEventListener("DOMContentLoaded", function() {
                     <label class="mb-1 block text-xs font-medium text-muted-foreground">Port ODP</label>
                     <input type="number" name="odp_port" class="form-control" value="<?= $c['odp_port'] ?? '' ?>" placeholder="1-16">
                 </div>
-            </div>
-            <div class="grid gap-4 sm:grid-cols-2">
-                <div>
-                    <label class="mb-1 block text-xs font-medium text-muted-foreground">Latitude</label>
-                    <input type="text" name="lat" class="form-control" value="<?= htmlspecialchars($c['lat'] ?? '') ?>" placeholder="-6.xxx">
-                </div>
-                <div>
-                    <label class="mb-1 block text-xs font-medium text-muted-foreground">Longitude</label>
-                    <input type="text" name="lng" class="form-control" value="<?= htmlspecialchars($c['lng'] ?? '') ?>" placeholder="106.xxx">
-                </div>
-            </div>
-            <div class="mt-2 text-xs text-muted-foreground">
-                Tip: gunakan Google Maps (klik kanan di lokasi > ambil koordinat) atau buka <a href="index.php?page=admin_map" target="_blank" class="font-semibold text-primary">Peta jaringan</a> untuk referensi.
             </div>
         </div>
         <?php endif; ?>

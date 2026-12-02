@@ -149,9 +149,9 @@ $permissions = [
     // Bendahara: seluruh sisi keuangan, tanpa pengaturan sistem, pengguna, dan backup.
     'bendahara' => ['admin_dashboard', 'admin_cash', 'admin_expenses', 'admin_receivables', 'admin_reports', 'admin_report_assets',
         'admin_invoices', 'admin_create_invoice', 'admin_edit_quick_invoice', 'admin_customers', 'admin_new_customers',
-        'admin_partner_dashboard', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_map', 'admin_audit',
+        'admin_partner_dashboard', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_audit',
         'invoice_print', 'admin_wa_gateway', 'change_password', 'change_password_post'],
-    'collector' => ['collector', 'admin_customers', 'admin_invoices', 'invoice_print', 'router_data', 'admin_areas', 'admin_map', 'admin_wa_gateway', 'collector_settings', 'change_password', 'change_password_post'],
+    'collector' => ['collector', 'admin_customers', 'admin_invoices', 'invoice_print', 'router_data', 'admin_areas', 'admin_wa_gateway', 'collector_settings', 'change_password', 'change_password_post'],
     'partner' => ['partner', 'partner_collection', 'partner_settings', 'partner_isp_invoices', 'partner_reports', 'admin_expenses', 'admin_packages', 'invoice_print', 'admin_invoices', 'partner_wa_device', 'change_password', 'change_password_post']
 ];
 
@@ -330,9 +330,6 @@ switch ($page) {
         break;
     case 'admin_temp_customers':
         require __DIR__ . '/views/admin/temp_customers.php';
-        break;
-    case 'admin_map':
-        require __DIR__ . '/views/admin/map.php';
         break;
     case 'admin_backup':
         require __DIR__ . '/views/admin/backup.php';

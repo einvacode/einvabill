@@ -417,7 +417,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (!$invoice) { header("Location: index.php?page=admin_create_invoice&msg=notfound"); exit; }
 
-        // check created_via if column exists — allow editing for 'quick' and 'external' types
+        // check created_via if column exists Ã¢â‚¬â€ allow editing for 'quick' and 'external' types
         try {
             $cols = $db->query("PRAGMA table_info(invoices)")->fetchAll(PDO::FETCH_COLUMN,1);
         } catch (Exception $e) { $cols = []; }
@@ -793,9 +793,6 @@ $active_assets = $db->query("SELECT COUNT(*) FROM infrastructure_assets a WHERE 
             echo '</div>';
 
             echo '<div class="flex gap-1">';
-            if($item['lat'] && $item['lng']) {
-                echo '<a href="index.php?page=admin_map&lat=' . $item['lat'] . '&lng=' . $item['lng'] . '" class="ui-btn ui-btn-sm ui-btn-outline" title="Lihat di Peta"><i class="fas fa-location-dot"></i></a>';
-            }
             echo '<button class="ui-btn ui-btn-sm ui-btn-outline" title="Edit" onclick=\'editAsset(' . json_encode($item) . ')\'><i class="fas fa-edit"></i></button>';
             echo '</div>';
             echo '</div>';
@@ -839,7 +836,7 @@ $active_assets = $db->query("SELECT COUNT(*) FROM infrastructure_assets a WHERE 
     <div class="ui-card mx-auto w-full max-w-2xl p-5 sm:p-6">
         <div class="mb-4 flex items-start justify-between gap-4">
             <h3 id="modalTitle" class="m-0 text-lg font-bold">Tambah aset baru</h3>
-            <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="closeAssetModal()" aria-label="Tutup">✕</button>
+            <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="closeAssetModal()" aria-label="Tutup">Ã¢Å“â€¢</button>
         </div>
         <form method="POST" id="assetForm">
 <?= csrf_field() ?>
@@ -913,16 +910,6 @@ $active_assets = $db->query("SELECT COUNT(*) FROM infrastructure_assets a WHERE 
                     <span class="mb-1 block text-xs font-medium text-muted-foreground">Keterangan / lokasi</span>
                     <textarea name="description" id="asset_description" class="form-control" rows="3" placeholder="Contoh: Ruang Administrasi, cabang Jakarta, catatan pemakaian"></textarea>
                 </label>
-                <div class="grid gap-4 sm:grid-cols-2">
-                    <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Latitude (opsional)</span>
-                        <input type="text" name="lat" id="asset_lat" class="form-control">
-                    </label>
-                    <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Longitude (opsional)</span>
-                        <input type="text" name="lng" id="asset_lng" class="form-control">
-                    </label>
-                </div>
             </div>
             <div class="form-actions-row mt-6 flex justify-end gap-2">
                 <button type="button" class="ui-btn ui-btn-outline" onclick="closeAssetModal()">Batal</button>
@@ -937,7 +924,7 @@ $active_assets = $db->query("SELECT COUNT(*) FROM infrastructure_assets a WHERE 
     <div class="ui-card mx-auto w-full max-w-lg p-5 sm:p-6">
         <div class="mb-4 flex items-start justify-between gap-4">
             <h3 class="m-0 text-lg font-bold">Buat nota penjualan aset</h3>
-            <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="closeInvoiceModal()" aria-label="Tutup">✕</button>
+            <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="closeInvoiceModal()" aria-label="Tutup">Ã¢Å“â€¢</button>
         </div>
         <form method="POST" id="invoiceForm" action="index.php?page=admin_assets&action=invoice_create">
 <?= csrf_field() ?>
@@ -1067,8 +1054,6 @@ function editAsset(a) {
     document.getElementById('asset_type').value = a.type || 'Peralatan Kantor';
     document.getElementById('asset_parent').value = a.parent_id || 0;
     document.getElementById('asset_brand').value = a.brand || '';
-    document.getElementById('asset_lat').value = a.lat || '';
-    document.getElementById('asset_lng').value = a.lng || '';
     document.getElementById('asset_price').value = a.price || 0;
     document.getElementById('asset_status').value = a.status || 'Aktif';
     document.getElementById('asset_date').value = a.installation_date || '<?= date('Y-m-d') ?>';

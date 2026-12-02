@@ -28,7 +28,7 @@ $page_titles = [
     'admin_customers' => 'Manajemen Pelanggan',
     'admin_new_customers' => 'Pelanggan Baru',
     'admin_assets' => 'Manajemen Aset (OLT/ODP)',
-    'admin_map' => 'Peta Sebaran Jaringan',
+
     'admin_invoices' => 'Manajemen Tagihan',
     'admin_partner_dashboard' => 'Dashboard Mitra',
     'admin_create_invoice' => 'Invoice Eksternal',
@@ -255,7 +255,7 @@ function nav_heading(string $text): string {
                 <?= nav_heading('Infrastruktur') ?>
                 <?= nav_item('index.php?page=admin_router', 'fas fa-network-wired', 'Router', $page == 'admin_router') ?>
                 <?= nav_item('index.php?page=admin_assets', 'fas fa-boxes', 'Aset Perusahaan', $page == 'admin_assets') ?>
-                <?= nav_item('index.php?page=admin_map', 'fas fa-map-location-dot', 'Peta Aset', $page == 'admin_map') ?>
+
 
                 <?= nav_heading('Data master') ?>
                 <?= nav_item('index.php?page=admin_packages', 'fas fa-box', 'Manajemen Paket', $page == 'admin_packages') ?>
@@ -304,7 +304,7 @@ function nav_heading(string $text): string {
                 <?= nav_heading('Utility') ?>
                 <?= nav_item('index.php?page=admin_wa_gateway', 'fab fa-whatsapp', 'WhatsApp Perangkat', $page == 'admin_wa_gateway', '<span class="wa-status-sidebar-badge ml-auto"></span>') ?>
                 <?= nav_item('index.php?page=collector_settings', 'fas fa-user-cog', 'Profil & WhatsApp', $page == 'collector_settings') ?>
-                <?= nav_item('index.php?page=admin_map', 'fas fa-map-location-dot', 'Peta Lokasi', $page == 'admin_map') ?>
+
 
             <?php elseif ($role === 'partner'): ?>
                 <?= nav_heading('Dashboard mitra') ?>
@@ -378,10 +378,10 @@ function nav_heading(string $text): string {
 <!-- Mobile Bottom Navigation -->
 <nav class="fixed inset-x-0 bottom-0 z-30 border-t border-solid border-border bg-card lg:hidden" style="padding-bottom: env(safe-area-inset-bottom);">
     <?php if ($role === 'admin'): ?>
-    <div class="grid grid-cols-7">
+    <div class="grid grid-cols-6">
         <a href="index.php?page=admin_dashboard" class="bottom-nav-item <?= $page == 'admin_dashboard' ? 'active' : '' ?>"><i class="fas fa-home"></i><span>Home</span></a>
         <a href="index.php?page=admin_customers" class="bottom-nav-item <?= $page == 'admin_customers' ? 'active' : '' ?>"><i class="fas fa-users"></i><span>Pelanggan</span></a>
-        <a href="index.php?page=admin_map" class="bottom-nav-item <?= $page == 'admin_map' ? 'active' : '' ?>"><i class="fas fa-map-location-dot"></i><span>Peta</span></a>
+
         <a href="index.php?page=admin_invoices" class="bottom-nav-item <?= $page == 'admin_invoices' ? 'active' : '' ?>"><i class="fas fa-file-invoice-dollar"></i><span>Tagihan</span></a>
         <a href="index.php?page=admin_reports" class="bottom-nav-item <?= $page == 'admin_reports' ? 'active' : '' ?>"><i class="fas fa-chart-line"></i><span>Keuangan</span></a>
         <a href="index.php?page=admin_report_assets" class="bottom-nav-item <?= $page == 'admin_report_assets' ? 'active' : '' ?>"><i class="fas fa-file-contract"></i><span>Aset</span></a>
