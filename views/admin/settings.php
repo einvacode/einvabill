@@ -17,18 +17,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $bank_account = $_POST['bank_account'] ?? '';
     $company_logo = $_POST['company_logo'] ?? '';
     $company_qris = $_POST['company_qris'] ?? '';
-    
-    // Router Config
-    $router_ip = $_POST['router_ip'] ?? '';
-    $router_user = $_POST['router_user'] ?? '';
-    $router_pass = $_POST['router_pass'] ?? '';
-    $router_port = $_POST['router_port'] ?? '8728';
 
-    // ACS Config
-    $acs_url = $_POST['acs_url'] ?? '';
-    $acs_user = $_POST['acs_user'] ?? '';
-    $acs_pass = $_POST['acs_pass'] ?? '';
-    
     // Stored paths may only point at our own upload folder.
     foreach (['company_logo', 'company_qris'] as $__pv) {
         if ($$__pv !== '' && !preg_match('~^public/uploads/[A-Za-z0-9_./-]+$~', $$__pv)) { $$__pv = ''; }
@@ -56,8 +45,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $tenant_id = $_SESSION['tenant_id'] ?? 1;
-    $stmt = $db->prepare("UPDATE settings SET company_name=?, company_tagline=?, company_contact=?, company_address=?, site_url=?, company_logo=?, company_qris=?, wa_template=?, wa_template_paid=?, bank_account=?, router_ip=?, router_user=?, router_pass=?, router_port=?, acs_url=?, acs_user=?, acs_pass=? WHERE tenant_id=?");
-    $stmt->execute([$company_name, $company_tagline, $company_contact, $company_address, $site_url, $company_logo, $company_qris, $wa_template, $wa_template_paid, $bank_account, $router_ip, $router_user, $router_pass, $router_port, $acs_url, $acs_user, $acs_pass, $tenant_id]);
+    $stmt = $db->prepare("UPDATE settings SET company_name=?, company_tagline=?, company_contact=?, company_address=?, site_url=?, company_logo=?, company_qris=?, wa_template=?, wa_template_paid=?, bank_account=? WHERE tenant_id=?");
+    $stmt->execute([$company_name, $company_tagline, $company_contact, $company_address, $site_url, $company_logo, $company_qris, $wa_template, $wa_template_paid, $bank_account, $tenant_id]);
 
     // Laporan keuangan (neraca & laba rugi): saldo awal dan parameter pajak
     $fin_num = fn($k) => (float)preg_replace('/[^0-9.\-]/', '', (string)($_POST[$k] ?? '0'));
@@ -66,7 +55,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $db->prepare("UPDATE settings SET fin_opening_date=?, fin_opening_cash=?, fin_paid_capital=?, fin_liabilities=?, fin_asset_life_years=?, fin_tax_rate=? WHERE tenant_id=?")
            ->execute([$fin_opening_date, $fin_num('fin_opening_cash'), $fin_num('fin_paid_capital'), $fin_num('fin_liabilities'), max(1, (int)$fin_num('fin_asset_life_years')), max(0, $fin_num('fin_tax_rate')), $tenant_id]);
     } catch (Exception $e) {}
-    
+
     $success = "Pengaturan berhasil disimpan.";
 }
 
@@ -83,7 +72,7 @@ if (!$settings) {
     <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
             <h2 class="m-0 text-xl font-bold sm:text-2xl">Pengaturan aplikasi</h2>
-            <p class="m-0 mt-1 text-sm text-muted-foreground">Profil perusahaan, template WhatsApp, integrasi router, dan sistem.</p>
+            <p class="m-0 mt-1 text-sm text-muted-foreground">Profil perusahaan, template WhatsApp, dan sistem.</p>
         </div>
     </div>
 
@@ -97,7 +86,6 @@ if (!$settings) {
     <div class="settings-tabs mb-5 flex w-fit max-w-full flex-wrap gap-1 rounded-md border border-solid border-border bg-card p-1">
         <button type="button" class="settings-tab active cursor-pointer whitespace-nowrap rounded-sm border-0 bg-transparent px-3 py-1.5 text-sm font-medium text-muted-foreground" onclick="switchTab(this, 'profil')">Profil</button>
         <button type="button" class="settings-tab cursor-pointer whitespace-nowrap rounded-sm border-0 bg-transparent px-3 py-1.5 text-sm font-medium text-muted-foreground" onclick="switchTab(this, 'whatsapp')">Template WhatsApp</button>
-        <button type="button" class="settings-tab cursor-pointer whitespace-nowrap rounded-sm border-0 bg-transparent px-3 py-1.5 text-sm font-medium text-muted-foreground" onclick="switchTab(this, 'router')">Integrasi router</button>
         <button type="button" class="settings-tab cursor-pointer whitespace-nowrap rounded-sm border-0 bg-transparent px-3 py-1.5 text-sm font-medium text-muted-foreground" onclick="switchTab(this, 'system')">Sistem</button>
     </div>
 
@@ -209,30 +197,6 @@ if (!$settings) {
             </div>
         </div>
 
-        <!-- ROUTER SECTION -->
-        <div id="router" class="settings-section" style="display:none;">
-            <div class="grid gap-4">
-                <label class="block">
-                    <span class="mb-1 block text-xs font-medium text-muted-foreground">IP Mikrotik / host</span>
-                    <input type="text" name="router_ip" class="form-control" value="<?= htmlspecialchars($settings['router_ip'] ?? '') ?>">
-                </label>
-                <div class="grid gap-4 sm:grid-cols-2">
-                    <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Username API</span>
-                        <input type="text" name="router_user" class="form-control" value="<?= htmlspecialchars($settings['router_user'] ?? '') ?>">
-                    </label>
-                    <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Port (default 8728)</span>
-                        <input type="text" name="router_port" class="form-control" value="<?= htmlspecialchars($settings['router_port'] ?? '8728') ?>">
-                    </label>
-                </div>
-                <label class="block">
-                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Password API</span>
-                    <input type="password" name="router_pass" class="form-control" value="<?= htmlspecialchars($settings['router_pass'] ?? '') ?>">
-                </label>
-            </div>
-        </div>
-
         <!-- SYSTEM SECTION -->
         <div id="system" class="settings-section" style="display:none;">
             <div class="flex flex-col gap-3 rounded-md border border-solid border-border bg-background p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -243,28 +207,7 @@ if (!$settings) {
                 <a href="index.php?page=admin_updater" class="ui-btn ui-btn-outline w-full sm:w-auto">Buka pengelola update</a>
             </div>
 
-            <div class="mt-4 rounded-md border border-solid border-border bg-background p-4">
-                <div class="mb-3 text-sm font-semibold">Konfigurasi TR-069 (GenieACS)</div>
-                <div class="grid gap-4">
-                    <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">GenieACS API URL</span>
-                        <input type="text" name="acs_url" class="form-control" value="<?= htmlspecialchars($settings['acs_url'] ?? '') ?>" placeholder="http://1.2.3.4:7557">
-                        <span class="mt-1 block text-xs text-muted-foreground">Gunakan port default GenieACS (7557).</span>
-                    </label>
-                    <div class="grid gap-4 sm:grid-cols-2">
-                        <label class="block">
-                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Username API (opsional)</span>
-                            <input type="text" name="acs_user" class="form-control" value="<?= htmlspecialchars($settings['acs_user'] ?? '') ?>">
-                        </label>
-                        <label class="block">
-                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Password API (opsional)</span>
-                            <input type="password" name="acs_pass" class="form-control" value="<?= htmlspecialchars($settings['acs_pass'] ?? '') ?>">
-                        </label>
-                    </div>
-                </div>
-            </div>
-
-            <p class="m-0 mt-4 text-xs text-muted-foreground">Versi saat ini: v1.5.0-Stable · Lisensi: <?= LICENSE_ST ?></p>
+            <p class="m-0 mt-4 text-xs text-muted-foreground">Versi saat ini: <?= htmlspecialchars(defined('APP_VERSION') ? 'v' . APP_VERSION : 'v1.5.0-Stable') ?> · Lisensi: <?= LICENSE_ST ?></p>
         </div>
 
         <div class="mt-6 flex justify-end gap-2 border-t border-solid border-border pt-4">
@@ -281,7 +224,7 @@ function switchTab(btn, id) {
         b.style.color = 'var(--text-secondary)';
     });
     document.querySelectorAll('.settings-section').forEach(s => s.style.display = 'none');
-    
+
     btn.classList.add('active');
     btn.style.background = 'var(--primary)';
     btn.style.color = 'white';
@@ -291,7 +234,7 @@ function switchTab(btn, id) {
 // Set initial active state correctly
 document.addEventListener("DOMContentLoaded", () => {
     let activeBtn = document.querySelector('.settings-tab.active');
-    if(activeBtn) {
+    if (activeBtn) {
         activeBtn.style.background = 'var(--primary)';
         activeBtn.style.color = 'white';
     }
