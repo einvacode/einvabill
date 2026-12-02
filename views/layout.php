@@ -68,6 +68,12 @@ $page_titles = [
     'partner_wa_device' => 'Perangkat WhatsApp',
 ];
 $topbar_title = $page_titles[$page] ?? '';
+if ($page === 'admin_settings') {
+    $__st = $_GET['tab'] ?? 'profil';
+    if ($__st === 'whatsapp') $topbar_title = 'Template WhatsApp';
+    elseif ($__st === 'system') $topbar_title = 'Sistem & Update';
+    else $topbar_title = 'Profil Perusahaan';
+}
 
 /** Sidebar link helper: $active is a boolean computed by the caller. */
 function nav_item(string $href, string $icon, string $label, bool $active, string $extra = ''): string {
@@ -263,13 +269,15 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=admin_users', 'fas fa-user-shield', 'Akses Pengguna', $page == 'admin_users') ?>
 
                 <?= nav_heading('Pengaturan') ?>
-                <?= nav_item('index.php?page=admin_settings', 'fas fa-cog', 'Profil & Aplikasi', $page == 'admin_settings') ?>
+                <?= nav_item('index.php?page=admin_settings&tab=profil', 'fas fa-building', 'Profil Perusahaan', $page == 'admin_settings' && ($_GET['tab'] ?? 'profil') == 'profil') ?>
+                <?= nav_item('index.php?page=admin_settings&tab=whatsapp', 'fas fa-comment-dots', 'Template WhatsApp', $page == 'admin_settings' && ($_GET['tab'] ?? '') == 'whatsapp') ?>
                 <?= nav_item('index.php?page=admin_wa_gateway', 'fab fa-whatsapp', 'WA Perangkat', $page == 'admin_wa_gateway', '<span class="wa-status-sidebar-badge ml-auto"></span>') ?>
                 <?= nav_item('index.php?page=admin_auto_invoice', 'fas fa-magic', 'Auto Tagihan', $page == 'admin_auto_invoice') ?>
                 <?= nav_item('index.php?page=admin_landing', 'fas fa-globe', 'Web Profil', $page == 'admin_landing') ?>
                 <?= nav_item('index.php?page=admin_banners', 'fas fa-scroll', 'Banner Informasi', $page == 'admin_banners') ?>
                 <?= nav_item('index.php?page=admin_backup', 'fas fa-shield-alt', 'Backup & Restore', $page == 'admin_backup') ?>
                 <?= nav_item('index.php?page=admin_audit', 'fas fa-clipboard-list', 'Jejak Audit', $page == 'admin_audit') ?>
+                <?= nav_item('index.php?page=admin_settings&tab=system', 'fas fa-sliders-h', 'Sistem & Update', ($page == 'admin_settings' && ($_GET['tab'] ?? '') == 'system') || $page == 'admin_updater' || $page == 'admin_updater_run') ?>
 
             <?php elseif ($role === 'bendahara'): ?>
                 <?= nav_heading('Keuangan') ?>
@@ -444,10 +452,12 @@ function nav_heading(string $text): string {
                 <a href="index.php?page=admin_wa_gateway" class="sheet-item <?= $page == 'admin_wa_gateway' ? 'active' : '' ?>"><i class="fab fa-whatsapp"></i>WA Perangkat</a>
                 <a href="index.php?page=admin_auto_invoice" class="sheet-item <?= $page == 'admin_auto_invoice' ? 'active' : '' ?>"><i class="fas fa-magic"></i>Auto Tagihan</a>
                 <a href="index.php?page=admin_landing" class="sheet-item <?= $page == 'admin_landing' ? 'active' : '' ?>"><i class="fas fa-globe"></i>Web Profil</a>
-                <a href="index.php?page=admin_settings" class="sheet-item <?= $page == 'admin_settings' ? 'active' : '' ?>"><i class="fas fa-cog"></i>Profil &amp; Aplikasi</a>
+                <a href="index.php?page=admin_settings&tab=profil" class="sheet-item <?= $page == 'admin_settings' && ($_GET['tab'] ?? 'profil') == 'profil' ? 'active' : '' ?>"><i class="fas fa-building"></i>Profil</a>
+                <a href="index.php?page=admin_settings&tab=whatsapp" class="sheet-item <?= $page == 'admin_settings' && ($_GET['tab'] ?? '') == 'whatsapp' ? 'active' : '' ?>"><i class="fas fa-comment-dots"></i>Template WA</a>
+                <a href="index.php?page=admin_settings&tab=system" class="sheet-item <?= ($page == 'admin_settings' && ($_GET['tab'] ?? '') == 'system') || $page == 'admin_updater' ? 'active' : '' ?>"><i class="fas fa-sliders-h"></i>Sistem</a>
                 <a href="index.php?page=admin_banners" class="sheet-item <?= $page == 'admin_banners' ? 'active' : '' ?>"><i class="fas fa-scroll"></i>Banner</a>
                 <a href="index.php?page=admin_backup" class="sheet-item <?= $page == 'admin_backup' ? 'active' : '' ?>"><i class="fas fa-shield-alt"></i>Backup</a>
-                <a href="index.php?page=admin_wa_gateway" class="sheet-item <?= $page == 'admin_wa_gateway' ? 'active' : '' ?>"><i class="fab fa-whatsapp" style="color:#1DA851"></i>WA Perangkat</a>
+
                 <a href="index.php?page=admin_license" class="sheet-item <?= $page == 'admin_license' ? 'active' : '' ?>"><i class="fas fa-key"></i>Lisensi</a>
                 <a href="index.php?page=change_password" class="sheet-item"><i class="fas fa-user-lock"></i>Ganti Password</a>
                 <a href="index.php?page=logout" class="sheet-item text-danger"><i class="fas fa-sign-out-alt" style="color:#B42318"></i>Keluar</a>
