@@ -152,7 +152,7 @@ $permissions = [
         'admin_partner_dashboard', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_map', 'admin_audit',
         'invoice_print', 'admin_wa_gateway', 'change_password', 'change_password_post'],
     'collector' => ['collector', 'admin_customers', 'admin_invoices', 'invoice_print', 'router_data', 'admin_areas', 'admin_map', 'admin_wa_gateway', 'collector_settings', 'change_password', 'change_password_post'],
-    'partner' => ['partner', 'partner_collection', 'partner_settings', 'partner_isp_invoices', 'partner_reports', 'admin_expenses', 'invoice_print', 'admin_invoices', 'partner_wa_device', 'change_password', 'change_password_post']
+    'partner' => ['partner', 'partner_collection', 'partner_settings', 'partner_isp_invoices', 'partner_reports', 'admin_expenses', 'admin_packages', 'invoice_print', 'admin_invoices', 'partner_wa_device', 'change_password', 'change_password_post']
 ];
 
 $user_role = $_SESSION['user_role'] ?? 'guest';

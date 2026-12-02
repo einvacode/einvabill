@@ -1,7 +1,9 @@
 <?php
 // Fetch all packages for dropdowns
 $tenant_id = $_SESSION['tenant_id'] ?? 1;
-$packages_all = $db->query("SELECT * FROM packages WHERE tenant_id = $tenant_id ORDER BY name ASC")->fetchAll();
+$partner_ids_map = array_map('intval', $db->query("SELECT id FROM users WHERE role = 'partner' AND tenant_id = " . intval($tenant_id))->fetchAll(PDO::FETCH_COLUMN));
+$partner_list_map = !empty($partner_ids_map) ? implode(',', $partner_ids_map) : '0';
+$packages_all = $db->query("SELECT * FROM packages WHERE tenant_id = " . intval($tenant_id) . " AND (created_by NOT IN ($partner_list_map) OR created_by = 0 OR created_by IS NULL) ORDER BY name ASC")->fetchAll();
 
 // Handle Quick Actions from Map
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['quick_action'])) {

@@ -198,8 +198,10 @@ if ($action === 'import_confirm' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $map = $_SESSION['pending_mapping_partner'] ?? ['type' => 0, 'name' => 1, 'address' => 2, 'contact' => 3, 'package' => 4, 'fee' => 5, 'ip' => 6, 'reg_date' => 7, 'bill_date' => 8, 'area' => 9];
     if (empty($pending)) { header("Location: index.php?page=partner"); exit; }
 
-    $stmt = $db->prepare("INSERT INTO customers (name, address, contact, package_name, monthly_fee, ip_address, type, registration_date, billing_date, area, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-    $stmt_chk = $db->prepare("SELECT COUNT(*) FROM customers WHERE customer_code = ?");
+    $stmt = $db->prepare("INSERT INTO customers (name, address, contact, package_name, monthly_fee, ip_address, type, registration_date, billing_date, area, created_by, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    $stmt_chk = $db->prepare("SELECT COUNT(*) FROM customers WHERE customer_code = ? AND tenant_id = ?");
+    $stmt_pkg_chk = $db->prepare("SELECT id FROM packages WHERE name = ? AND created_by = ? AND tenant_id = ?");
+    $stmt_pkg_ins = $db->prepare("INSERT INTO packages (name, fee, created_by, tenant_id) VALUES (?, ?, ?, ?)");
     $count = 0;
     $db->beginTransaction();
     try {
@@ -208,24 +210,31 @@ if ($action === 'import_confirm' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             if (empty($name)) continue;
             $pkg_name = trim($row[$map['package']] ?? 'Standar');
             $pkg_fee = (float)preg_replace('/[^0-9]/', '', $row[$map['fee']] ?? 0);
+
+            if ($pkg_name !== '') {
+                $stmt_pkg_chk->execute([$pkg_name, $user_id, $tenant_id]);
+                if (!$stmt_pkg_chk->fetch()) {
+                    $stmt_pkg_ins->execute([$pkg_name, $pkg_fee, $user_id, $tenant_id]);
+                }
+            }
             
             $stmt->execute([
                 $name, trim($row[$map['address']] ?? ''), trim($row[$map['contact']] ?? ''), $pkg_name, $pkg_fee,
                 trim($row[$map['ip']] ?? ''), 'customer', 
-                trim($row[$map['reg_date']] ?? date('Y-m-d')), (int)trim($row[$map['bill_date']] ?? 1), trim($row[$map['area']] ?? ''), $user_id
+                trim($row[$map['reg_date']] ?? date('Y-m-d')), (int)trim($row[$map['bill_date']] ?? 1), trim($row[$map['area']] ?? ''), $user_id, $tenant_id
             ]);
             $count++;
             $imp_id = $db->lastInsertId();
             do {
                 $imp_code = 'CUST-' . str_pad(mt_rand(100000, 999999), 6, '0', STR_PAD_LEFT);
-                $stmt_chk->execute([$imp_code]);
+                $stmt_chk->execute([$imp_code, $tenant_id]);
             } while ($stmt_chk->fetchColumn() > 0);
             $db->prepare("UPDATE customers SET customer_code = ? WHERE id = ?")->execute([$imp_code, $imp_id]);
             
             // Initial Invoice
             if ($pkg_fee > 0) {
-                $db->prepare("INSERT INTO invoices (customer_id, amount, due_date, status, created_at) VALUES (?, ?, ?, 'Belum Lunas', ?)")
-                   ->execute([$imp_id, $pkg_fee, trim($row[$map['reg_date']] ?? date('Y-m-d')), date('Y-m-d H:i:s')]);
+                $db->prepare("INSERT INTO invoices (customer_id, amount, due_date, status, created_at, tenant_id) VALUES (?, ?, ?, 'Belum Lunas', ?, ?)")
+                   ->execute([$imp_id, $pkg_fee, trim($row[$map['reg_date']] ?? date('Y-m-d')), date('Y-m-d H:i:s'), $tenant_id]);
             }
         }
         $db->commit();
@@ -461,8 +470,12 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
 }
 
 
-// Fetch Packages & Areas (Scoped for Partner)
-$packages_all = $db->query("SELECT * FROM packages WHERE created_by = $user_id OR created_by = 0 OR created_by IS NULL ORDER BY name ASC")->fetchAll();
+// Fetch Packages (Scoped for Partner: paket sendiri + paket standar ISP pusat)
+$partner_ids_all = array_map('intval', $db->query("SELECT id FROM users WHERE role = 'partner' AND tenant_id = $tenant_id")->fetchAll(PDO::FETCH_COLUMN));
+$partner_list_sql = !empty($partner_ids_all) ? implode(',', $partner_ids_all) : '0';
+$my_packages = $db->query("SELECT * FROM packages WHERE tenant_id = $tenant_id AND created_by = $user_id ORDER BY fee ASC, name ASC")->fetchAll();
+$isp_packages = $db->query("SELECT * FROM packages WHERE tenant_id = $tenant_id AND (created_by NOT IN ($partner_list_sql) OR created_by = 0 OR created_by IS NULL) ORDER BY fee ASC, name ASC")->fetchAll();
+$packages_all = array_merge($my_packages, $isp_packages);
 ?>
 
 <?php if($success_data): ?>
@@ -935,7 +948,17 @@ window.PartnerPage = (function(){
         document.getElementById('edit_name').value = data.name || '';
         document.getElementById('edit_address').value = data.address || '';
         document.getElementById('edit_contact').value = data.contact || '';
-        document.getElementById('edit_package_name').value = data.package_name || '';
+        const pkgSel = document.getElementById('edit_package_name');
+        const pkgVal = data.package_name || '';
+        pkgSel.querySelectorAll('option[data-custom-temp="1"]').forEach(o => o.remove());
+        if (pkgVal && !Array.from(pkgSel.options).some(o => o.value === pkgVal)) {
+            const opt = document.createElement('option');
+            opt.value = pkgVal;
+            opt.textContent = pkgVal;
+            opt.setAttribute('data-custom-temp', '1');
+            pkgSel.appendChild(opt);
+        }
+        pkgSel.value = pkgVal;
         document.getElementById('edit_monthly_fee').value = data.monthly_fee || 0;
         document.getElementById('edit_billing_date').value = data.billing_date || 1;
         document.getElementById('edit_area').value = data.area || '';
@@ -990,12 +1013,26 @@ window.PartnerPage = (function(){
                 <div class="mb-3 text-sm font-bold">Paket & lokasi</div>
                 <div class="grid gap-4 sm:grid-cols-2">
                     <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Paket internet</span>
-                        <select name="package_name" class="form-control w-full" onchange="syncAddPrice(this)" required>
+                        <span class="mb-1 flex items-center justify-between text-xs font-medium text-muted-foreground">
+                            <span>Paket internet</span>
+                            <a href="index.php?page=admin_packages" class="font-semibold text-primary no-underline hover:underline">Kelola paket</a>
+                        </span>
+                        <select name="package_name" class="form-control w-full" onchange="PartnerPage.syncAddPrice(this)" required>
                             <option value="">-- Pilih paket --</option>
-                            <?php foreach($packages_all as $pkg): ?>
-                                <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
-                            <?php endforeach; ?>
+                            <?php if (!empty($my_packages)): ?>
+                                <optgroup label="Paket Saya">
+                                    <?php foreach($my_packages as $pkg): ?>
+                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
+                                    <?php endforeach; ?>
+                                </optgroup>
+                            <?php endif; ?>
+                            <?php if (!empty($isp_packages)): ?>
+                                <optgroup label="Paket ISP Pusat">
+                                    <?php foreach($isp_packages as $pkg): ?>
+                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
+                                    <?php endforeach; ?>
+                                </optgroup>
+                            <?php endif; ?>
                         </select>
                     </label>
                     <label class="block">
@@ -1083,12 +1120,26 @@ window.PartnerPage = (function(){
                 <div class="mb-3 text-sm font-bold">Paket & lokasi</div>
                 <div class="grid gap-4 sm:grid-cols-2">
                     <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Paket internet</span>
+                        <span class="mb-1 flex items-center justify-between text-xs font-medium text-muted-foreground">
+                            <span>Paket internet</span>
+                            <a href="index.php?page=admin_packages" class="font-semibold text-primary no-underline hover:underline">Kelola paket</a>
+                        </span>
                         <select name="package_name" id="edit_package_name" class="form-control w-full" onchange="PartnerPage.syncEditPrice(this)">
                             <option value="">-- Custom --</option>
-                            <?php foreach($packages_all as $pkg): ?>
-                                <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
-                            <?php endforeach; ?>
+                            <?php if (!empty($my_packages)): ?>
+                                <optgroup label="Paket Saya">
+                                    <?php foreach($my_packages as $pkg): ?>
+                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
+                                    <?php endforeach; ?>
+                                </optgroup>
+                            <?php endif; ?>
+                            <?php if (!empty($isp_packages)): ?>
+                                <optgroup label="Paket ISP Pusat">
+                                    <?php foreach($isp_packages as $pkg): ?>
+                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
+                                    <?php endforeach; ?>
+                                </optgroup>
+                            <?php endif; ?>
                         </select>
                     </label>
                     <label class="block">

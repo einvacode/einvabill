@@ -308,6 +308,7 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=partner', 'fas fa-home', 'Ringkasan Utama', $page == 'partner') ?>
                 <?= nav_item('index.php?page=partner_collection', 'fas fa-motorcycle', 'Penagihan Lapangan', $page == 'partner_collection' && ($_GET['tab'] ?? '') != 'pelanggan') ?>
                 <?= nav_item('index.php?page=partner_collection&tab=pelanggan', 'fas fa-users', 'Pelanggan Saya', $page == 'partner_collection' && ($_GET['tab'] ?? '') == 'pelanggan') ?>
+                <?= nav_item('index.php?page=admin_packages', 'fas fa-box', 'Paket Layanan', $page == 'admin_packages') ?>
 
                 <?= nav_heading('Keuangan & tools') ?>
                 <div class="nav-group <?= in_array($page, ['partner_isp_invoices', 'partner_reports', 'admin_expenses']) ? 'open' : '' ?>">

@@ -835,7 +835,17 @@ if (!window.PartnerPage) window.PartnerPage = {};
         document.getElementById('edit_name').value = data.name || '';
         document.getElementById('edit_address').value = data.address || '';
         document.getElementById('edit_contact').value = data.contact || '';
-        document.getElementById('edit_package_name').value = data.package_name || '';
+        const pkgSel = document.getElementById('edit_package_name');
+        const pkgVal = data.package_name || '';
+        pkgSel.querySelectorAll('option[data-custom-temp="1"]').forEach(o => o.remove());
+        if (pkgVal && !Array.from(pkgSel.options).some(o => o.value === pkgVal)) {
+            const opt = document.createElement('option');
+            opt.value = pkgVal;
+            opt.textContent = pkgVal;
+            opt.setAttribute('data-custom-temp', '1');
+            pkgSel.appendChild(opt);
+        }
+        pkgSel.value = pkgVal;
         document.getElementById('edit_monthly_fee').value = data.monthly_fee || 0;
         document.getElementById('edit_billing_date').value = data.billing_date || 1;
         document.getElementById('edit_area').value = data.area || '';
@@ -949,8 +959,11 @@ function openFilterModal() {
 </script>
 
 <?php
-// Fetch packages for the edit modal
-$packages_coll = $db->query("SELECT * FROM packages WHERE created_by = $user_id OR created_by = 0 OR created_by IS NULL ORDER BY name ASC")->fetchAll();
+// Fetch packages for the edit modal (paket sendiri + paket standar ISP pusat)
+$partner_ids_coll = array_map('intval', $db->query("SELECT id FROM users WHERE role = 'partner' AND tenant_id = $tenant_id")->fetchAll(PDO::FETCH_COLUMN));
+$partner_list_coll = !empty($partner_ids_coll) ? implode(',', $partner_ids_coll) : '0';
+$my_packages_coll = $db->query("SELECT * FROM packages WHERE tenant_id = $tenant_id AND created_by = $user_id ORDER BY fee ASC, name ASC")->fetchAll();
+$isp_packages_coll = $db->query("SELECT * FROM packages WHERE tenant_id = $tenant_id AND (created_by NOT IN ($partner_list_coll) OR created_by = 0 OR created_by IS NULL) ORDER BY fee ASC, name ASC")->fetchAll();
 ?>
 
 <!-- Modal Edit Pelanggan (Collection Page) -->
@@ -989,12 +1002,26 @@ $packages_coll = $db->query("SELECT * FROM packages WHERE created_by = $user_id 
                 <div class="mb-3 text-sm font-bold">Paket & lokasi</div>
                 <div class="grid gap-4 sm:grid-cols-2">
                     <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Paket internet</span>
+                        <span class="mb-1 flex items-center justify-between text-xs font-medium text-muted-foreground">
+                            <span>Paket internet</span>
+                            <a href="index.php?page=admin_packages" class="font-semibold text-primary no-underline hover:underline">Kelola paket</a>
+                        </span>
                         <select name="package_name" id="edit_package_name" class="form-control w-full" onchange="PartnerPage.syncEditPrice(this)">
                             <option value="">-- Custom --</option>
-                            <?php foreach($packages_coll as $pkg): ?>
-                                <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
-                            <?php endforeach; ?>
+                            <?php if (!empty($my_packages_coll)): ?>
+                                <optgroup label="Paket Saya">
+                                    <?php foreach($my_packages_coll as $pkg): ?>
+                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
+                                    <?php endforeach; ?>
+                                </optgroup>
+                            <?php endif; ?>
+                            <?php if (!empty($isp_packages_coll)): ?>
+                                <optgroup label="Paket ISP Pusat">
+                                    <?php foreach($isp_packages_coll as $pkg): ?>
+                                        <option value="<?= htmlspecialchars($pkg['name']) ?>" data-fee="<?= $pkg['fee'] ?>"><?= htmlspecialchars($pkg['name']) ?> (Rp <?= number_format($pkg['fee'],0,',','.') ?>)</option>
+                                    <?php endforeach; ?>
+                                </optgroup>
+                            <?php endif; ?>
                         </select>
                     </label>
                     <label class="block">
