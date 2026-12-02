@@ -96,10 +96,13 @@ function nav_heading(string $text): string {
 <?= pwa_head_tags() ?>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preload" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" as="style" onload="this.onload=null;this.rel='stylesheet'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"></noscript>
     <link rel="stylesheet" href="<?= asset_url('public/style.css') ?>">
     <link rel="stylesheet" href="<?= asset_url('public/ui.css') ?>">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <link rel="preload" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+    <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css"></noscript>
     <link rel="stylesheet" href="<?= asset_url('public/tw-app.css') ?>">
     <script>
         // Global WhatsApp API Constants (Available to all sub-views)
@@ -219,7 +222,7 @@ function nav_heading(string $text): string {
                       // logo instead of boxing it into a square. Stacked and centred, with the legal
                       // name underneath. ?>
                 <span class="inline-flex max-w-full items-center justify-center rounded-md bg-white p-1">
-                    <img src="<?= htmlspecialchars($logo_src) ?>" alt="<?= htmlspecialchars($company_name) ?>" class="h-7 w-auto max-w-[172px] object-contain">
+                    <img src="<?= htmlspecialchars($logo_src) ?>" alt="<?= htmlspecialchars($company_name) ?>" decoding="async" class="h-7 w-auto max-w-[172px] object-contain">
                 </span>
             <?php else: ?>
                 <span class="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-white/10"><i class="fas fa-wifi text-[15px]"></i></span>
@@ -344,7 +347,7 @@ function nav_heading(string $text): string {
     <!-- Main column -->
     <div class="flex min-h-screen min-w-0 flex-col">
         <?php if ($page !== 'collector'): ?>
-        <header class="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-solid border-border bg-background/90 px-4 backdrop-blur lg:px-8">
+        <header class="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-solid border-border bg-background px-4 lg:px-8">
             <button type="button" class="grid h-9 w-9 place-items-center rounded-md border border-solid border-border bg-card text-foreground lg:hidden" onclick="toggleSidebar()" aria-label="Buka menu"><i class="fas fa-bars"></i></button>
             <div class="min-w-0 flex-1">
                 <div class="truncate text-[15px] font-bold leading-tight lg:text-base"><?= htmlspecialchars($topbar_title ?: $company_name) ?></div>
@@ -467,8 +470,21 @@ function nav_heading(string $text): string {
 
 <script>
 /** WA GATEWAY STATUS POLLING */
-async function checkWAStatus() {
-    if (!['admin', 'partner', 'collector'].some(p => window.location.search.includes('page=' + p))) return;
+const WA_STATUS_CACHE_KEY = 'eb_wa_status_' + WAGatewayCID;
+const WA_STATUS_TTL_MS = 30000;
+async function checkWAStatus(force = false) {
+    const qs = window.location.search;
+    if (!['admin', 'partner', 'collector'].some(p => qs.includes('page=' + p))) return;
+    if (qs.includes('page=partner_wa_device') || qs.includes('page=admin_wa_gateway')) return;
+    if (!force) {
+        try {
+            const cached = JSON.parse(sessionStorage.getItem(WA_STATUS_CACHE_KEY) || 'null');
+            if (cached && (Date.now() - cached.ts) < WA_STATUS_TTL_MS) {
+                updateWAIndicators(!!cached.connected, false);
+                return;
+            }
+        } catch (e) {}
+    }
     try {
         const r = await fetch(WAApiProxy + 'status&cid=' + WAGatewayCID);
         const data = await r.json();
@@ -477,7 +493,10 @@ async function checkWAStatus() {
     } catch (e) { console.warn('WA Status check skipped'); }
 }
 
-function updateWAIndicators(c) {
+function updateWAIndicators(c, saveCache = true) {
+    if (saveCache) {
+        try { sessionStorage.setItem(WA_STATUS_CACHE_KEY, JSON.stringify({ connected: !!c, ts: Date.now() })); } catch (e) {}
+    }
     const statusHtml = c
         ? '<span class="ui-badge ui-badge-signal"><span class="inline-block h-1.5 w-1.5 rounded-full bg-signal"></span> WA terhubung</span>'
         : '<span class="ui-badge ui-badge-danger"><span class="inline-block h-1.5 w-1.5 rounded-full bg-danger"></span> WA offline</span>';
@@ -558,7 +577,7 @@ window.addEventListener('DOMContentLoaded', () => {
         window.history.replaceState({}, '', window.location.href.replace(/[&?]msg=(bulk_paid|paid)/, ''));
     }
     let waInterval = null;
-    const startPoll = () => { if (!waInterval) { checkWAStatus(); waInterval = setInterval(checkWAStatus, 60000); } };
+    const startPoll = () => { if (!waInterval) { checkWAStatus(false); waInterval = setInterval(() => checkWAStatus(true), 60000); } };
     const stopPoll = () => { if (waInterval) { clearInterval(waInterval); waInterval = null; } };
     document.addEventListener('visibilitychange', () => document.hidden ? stopPoll() : startPoll());
     startPoll();

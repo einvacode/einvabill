@@ -197,7 +197,6 @@ $db->exec("PRAGMA temp_store = MEMORY;");
 $db->exec("PRAGMA mmap_size = 30000000000;"); // Use memory mapping for faster reads
 $db->exec("PRAGMA count_changes = OFF;");
 $db->exec("PRAGMA wal_autocheckpoint=1000;");
-$db->exec("PRAGMA optimize;");
 $db->exec("PRAGMA threads = 4;");
 
 // --- VERSIONED SCHEMA MANAGEMENT ---

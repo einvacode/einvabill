@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap');
+/* Font loaded non-blocking via <link> in views/layout.php (avoid CSS @import waterfall) */
 
 /* ===== CORPORATE THEME (light + dark) =====
    Single source for the variables the pre-Tailwind pages read (login, penagih,
@@ -94,7 +94,7 @@
 }
 
 body {
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   background: var(--bg-color);
   background-image: 
     radial-gradient(at 0% 0%, var(--bg-gradient-1) 0, transparent 50%), 
