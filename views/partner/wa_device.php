@@ -25,7 +25,7 @@ if ($_SESSION['user_role'] !== 'partner') {
 <div class="grid gap-5 lg:grid-cols-2">
     <!-- QR Code Section -->
     <section class="ui-card p-5 text-center">
-        <div id="qr-container" class="mb-4 inline-block min-h-[240px] min-w-[240px] rounded-md border border-solid border-border bg-white p-5">
+        <div id="qr-container" class="mb-4 inline-block min-h-[240px] min-w-[220px] max-w-full rounded-md border border-solid border-border bg-white p-5">
             <div id="qrcode" class="flex h-[200px] items-center justify-center">
                 <div class="text-sm text-muted-foreground"><i class="fas fa-spinner fa-spin"></i> Memuat QR code...</div>
             </div>

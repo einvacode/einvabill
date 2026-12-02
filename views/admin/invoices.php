@@ -1577,10 +1577,10 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
     function addManualItem() {
         const container = document.getElementById('itemizedList');
         const row = document.createElement('div');
-        row.style.display = 'grid';
-        row.style.gridTemplateColumns = '1fr 140px 40px';
-        row.style.gap = '10px';
-        row.style.marginBottom = '10px';
+        row.className = 'mb-2.5 grid grid-cols-[minmax(0,1fr)_105px_34px] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_140px_40px]';
+
+
+
         row.innerHTML = `
             <input type="text" name="item_desc[]" class="form-control" placeholder="Deskripsi" required>
             <input type="number" name="item_amount[]" class="form-control" placeholder="Rp" required style="font-weight:700;">
@@ -1743,7 +1743,7 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
 
             <div class="mb-1 mt-4 text-xs font-medium text-muted-foreground">Rincian item</div>
             <div id="itemizedList">
-                <div class="mb-2.5 grid grid-cols-[1fr_140px_40px] gap-2.5">
+                <div class="mb-2.5 grid grid-cols-[minmax(0,1fr)_105px_34px] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_140px_40px]">
                     <input type="text" name="item_desc[]" class="form-control" placeholder="Deskripsi (mis. paket internet)" required>
                     <input type="number" name="item_amount[]" class="form-control tabular-nums" placeholder="Rp" required>
                     <div class="w-10"></div>

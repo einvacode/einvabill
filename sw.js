@@ -13,7 +13,7 @@
  * Bump VERSION whenever the shell files change; old caches are dropped on
  * activate.
  */
-const VERSION = 'einvabill-shell-v3';
+const VERSION = 'einvabill-shell-v4';
 const CDN_CACHE = 'einvabill-cdn-v1';
 const ALLOWED_CACHES = new Set([VERSION, CDN_CACHE]);
 const ALLOWED_CDN_HOSTS = new Set([

@@ -98,7 +98,7 @@ $fmt_date = fn($d) => $d ? date('d/m/Y', strtotime($d)) : '-';
                 <input type="hidden" name="<?= $has_account ? 'id' : 'cid' ?>" value="<?= $has_account ? $pid : intval($partner['customer_id']) ?>">
                 <?php if ($search !== ''): ?><input type="hidden" name="search" value="<?= htmlspecialchars($search) ?>"><?php endif; ?>
                 <?php if ($status_filter): ?><input type="hidden" name="status" value="<?= $status_filter ?>"><?php endif; ?>
-                <select name="period" class="form-control h-10 w-[200px]" onchange="this.form.submit()" aria-label="Periode">
+                <select name="period" class="form-control h-10 w-full sm:w-[200px]" onchange="this.form.submit()" aria-label="Periode">
                     <option value="all" <?= $period === 'all' ? 'selected' : '' ?>>Semua periode</option>
                     <?php foreach ($months as $m): ?>
                         <option value="<?= $m ?>" <?= $period === $m ? 'selected' : '' ?>><?= $month_label($m) ?></option>
@@ -143,8 +143,8 @@ $fmt_date = fn($d) => $d ? date('d/m/Y', strtotime($d)) : '-';
                     <input type="hidden" name="action" value="detail">
                     <input type="hidden" name="<?= $has_account ? 'id' : 'cid' ?>" value="<?= $has_account ? $pid : intval($partner['customer_id']) ?>">
                     <input type="hidden" name="period" value="<?= htmlspecialchars($period) ?>">
-                    <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" class="form-control h-9 w-[180px] text-sm" placeholder="Nama, kode, atau HP">
-                    <select name="status" class="form-control h-9 w-[150px] text-sm" onchange="this.form.submit()">
+                    <input type="text" name="search" value="<?= htmlspecialchars($search) ?>" class="form-control h-9 w-full text-sm sm:w-[180px]" placeholder="Nama, kode, atau HP">
+                    <select name="status" class="form-control h-9 w-full text-sm sm:w-[150px]" onchange="this.form.submit()">
                         <option value="">Semua status</option>
                         <option value="lunas" <?= $status_filter === 'lunas' ? 'selected' : '' ?>>Sudah bayar</option>
                         <option value="belum" <?= $status_filter === 'belum' ? 'selected' : '' ?>>Belum bayar</option>
@@ -214,6 +214,7 @@ $fmt_date = fn($d) => $d ? date('d/m/Y', strtotime($d)) : '-';
                 <?php if (empty($pop_invoices)): ?>
                     <div class="px-5 py-8 text-center text-sm text-muted-foreground"><?= empty($partner['customer_id']) ? 'Akun mitra belum dihubungkan ke data POP.' : 'Tidak ada tagihan kolektif pada periode ini.' ?></div>
                 <?php else: ?>
+                    <div class="overflow-x-auto">
                     <table class="w-full border-collapse text-sm">
                         <tbody>
                             <?php foreach ($pop_invoices as $inv):
@@ -238,6 +239,7 @@ $fmt_date = fn($d) => $d ? date('d/m/Y', strtotime($d)) : '-';
                             <?php endforeach; ?>
                         </tbody>
                     </table>
+                    </div>
                 <?php endif; ?>
             </section>
 

@@ -1064,7 +1064,7 @@ if ($action === 'bulk_pay' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     <?php endif; ?>
 
     <!-- Bulk Action Bar -->
-    <div id="bulk-bar" class="ui-card fixed bottom-4 left-1/2 z-[1000] w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 flex-wrap items-center justify-between gap-3 border-primary/40 p-3 shadow-md sm:px-5" style="display:none;">
+    <div id="bulk-bar" class="ui-card fixed bottom-[66px] left-1/2 z-[1000] w-[calc(100%-1.5rem)] max-w-3xl -translate-x-1/2 flex-wrap items-center justify-between gap-2.5 border-primary/40 p-3 shadow-md sm:px-5 lg:bottom-4" style="display:none;">
         <div class="flex items-center gap-3">
             <button class="ui-btn ui-btn-sm ui-btn-ghost" onclick="cancelBulkSelection()" title="Batalkan seleksi"><i class="fas fa-times"></i></button>
             <div class="flex items-center gap-2 text-sm font-semibold">
@@ -2184,7 +2184,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 </label>
 
                 <div id="itemsContainer">
-                    <div class="mb-2.5 grid grid-cols-[1fr_140px_40px] items-center gap-2.5">
+                    <div class="mb-2.5 grid grid-cols-[minmax(0,1fr)_105px_34px] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_140px_40px]">
                         <input type="text" name="item_desc[]" class="form-control" value="Biaya Langganan Bulanan" placeholder="Deskripsi" required>
                         <input type="number" name="item_amount[]" class="form-control item-amount" value="<?= $c['monthly_fee'] ?>" placeholder="Nominal" required>
                         <span></span>
@@ -2225,11 +2225,7 @@ window.CustomersPage = (function(){
     function addItemRow() {
         const container = document.getElementById('itemsContainer');
         const div = document.createElement('div');
-        div.style.display = 'grid';
-        div.style.gridTemplateColumns = '1fr 140px 40px';
-        div.style.gap = '10px';
-        div.style.marginBottom = '10px';
-        div.style.alignItems = 'center';
+        div.className = 'mb-2.5 grid grid-cols-[minmax(0,1fr)_105px_34px] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_140px_40px]';
         div.innerHTML = `
             <input type="text" name="item_desc[]" class="form-control" placeholder="Biaya Lainnya..." required>
             <input type="number" name="item_amount[]" class="form-control item-amount" value="0" placeholder="Nominal" required>

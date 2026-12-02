@@ -20,7 +20,7 @@ if (!isset($_SESSION['user_id'])) {
 <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
     <!-- QR Code Section -->
     <div class="ui-card p-5 text-center sm:p-6">
-        <div id="qr-container" class="mb-4 inline-block min-h-[240px] min-w-[240px] rounded-md border border-solid border-border bg-white p-4">
+        <div id="qr-container" class="mb-4 inline-block min-h-[240px] min-w-[220px] max-w-full rounded-md border border-solid border-border bg-white p-4">
             <div id="qrcode" style="display:flex; justify-content:center; align-items:center; height:200px;">
                 <div class="text-[13px] text-muted-foreground"><i class="fas fa-spinner fa-spin"></i> Memuat QR code...</div>
             </div>

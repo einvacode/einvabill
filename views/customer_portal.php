@@ -70,7 +70,18 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
     <link rel="stylesheet" href="<?= asset_url('public/style.css') ?>">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" rel="stylesheet">
     <style>
-        .portal-container { max-width: 700px; margin: 0 auto; padding: 20px; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; }
+        html, body { overflow-x: clip; max-width: 100%; }
+        .portal-container { width: 100%; max-width: 700px; margin: 0 auto; padding: 16px; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; }
+        .portal-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; font-size: 14px; color: var(--text-secondary); }
+        .portal-info-grid > div { min-width: 0; overflow-wrap: break-word; }
+        .portal-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 20px; }
+        .portal-summary-grid > div { min-width: 0; overflow-wrap: anywhere; }
+        @media (max-width: 520px) {
+            .portal-info-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; font-size: 13px; }
+            .portal-summary-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+            .invoice-card { flex-wrap: wrap; gap: 10px; }
+            .banner-item { flex-direction: column; align-items: flex-start !important; }
+        }
         .portal-header { text-align: center; margin-bottom: 30px; }
         .portal-header h1 { font-size: 28px; font-weight: 700; background: linear-gradient(to right, var(--gradient-text-from), var(--gradient-text-to)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 8px; }
         .invoice-card { padding: 16px; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; background: var(--hover-bg); transition: all 0.2s; }
@@ -147,7 +158,7 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
                     </div>
                     <span class="badge badge-success" style="font-size:13px; padding:6px 14px;"><i class="fas fa-check-circle"></i> Aktif</span>
                 </div>
-                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; font-size:14px; color:var(--text-secondary);">
+                <div class="portal-info-grid">
                     <div><i class="fas fa-box" style="width:20px;"></i> <?= htmlspecialchars($customer['package_name']) ?></div>
                     <div><i class="fas fa-money-bill" style="width:20px;"></i> Rp <?= number_format($customer['monthly_fee'], 0, ',', '.') ?>/bulan</div>
                     <div><i class="fas fa-map-marker-alt" style="width:20px;"></i> <?= htmlspecialchars($customer['address'] ?: '-') ?></div>
@@ -173,7 +184,7 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
                 $total_lunas_amt = array_sum(array_map(fn($i) => $i['status'] === 'Lunas' ? floatval($i['amount'] - ($i['discount'] ?? 0)) : floatval($i['paid_amount'] ?? 0), $invoices));
                 $total_belum = array_sum(array_map(fn($i) => max(0, floatval($i['amount'] - ($i['discount'] ?? 0)) - floatval($i['paid_amount'] ?? 0)), $belum));
             ?>
-            <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:12px; margin-bottom:20px;">
+            <div class="portal-summary-grid">
                 <div class="glass-panel" style="padding:16px; text-align:center;">
                     <div style="font-size:16px; font-weight:800; color:var(--stat-value-color);">Rp <?= number_format($total_all_amt, 0, ',', '.') ?></div>
                     <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Total Tagihan (<?= $total_inv ?>)</div>

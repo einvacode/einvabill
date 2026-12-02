@@ -99,7 +99,7 @@
 }
 
 @layer base {
-  html { -webkit-font-smoothing: antialiased; }
+  html { -webkit-font-smoothing: antialiased; overflow-x: clip; max-width: 100%; }
   /* .nav-item and friends set display, which would otherwise defeat the
      browser default for [hidden]. */
   [hidden] { display: none !important; }
@@ -107,7 +107,7 @@
      without it `border-t border-solid` leaves the other three sides at the
      browser default "medium" (3px). Zero specificity so every utility wins. */
   :where(body.ui-shell) *, :where(body.ui-shell) ::before, :where(body.ui-shell) ::after { border-width: 0; border-style: solid; border-color: theme('colors.border'); }
-  body { @apply bg-background text-foreground font-sans; background-image: none !important; }
+  body { @apply bg-background text-foreground font-sans; background-image: none !important; overflow-x: clip; max-width: 100%; }
   :focus-visible { @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background; }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 }
@@ -130,10 +130,11 @@
   .nav-group-body { display: none; }
   .nav-group.open .nav-group-body { display: block; }
   .nav-group.open .nav-chevron { transform: rotate(180deg); }
-  .bottom-nav-item { @apply flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-medium text-muted-foreground no-underline; }
+  .bottom-nav-item { @apply flex min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-center text-[10px] font-medium leading-tight text-muted-foreground no-underline; }
+  .bottom-nav-item span { @apply block max-w-full truncate; }
   .bottom-nav-item.active { @apply text-primary; }
   .bottom-nav-item i { @apply text-[16px]; }
-  .sheet-item { @apply flex flex-col items-center gap-1 rounded-md bg-muted px-2 py-2.5 text-[11.5px] font-medium text-foreground no-underline hover:bg-primary-soft; }
+  .sheet-item { @apply flex min-w-0 flex-col items-center justify-center gap-1 rounded-md bg-muted px-1.5 py-2.5 text-center text-[11px] font-medium leading-tight text-foreground no-underline hover:bg-primary-soft; }
   .sheet-item i { @apply text-lg text-primary; }
   .sheet-item.active { @apply bg-primary-soft; }
 
@@ -205,6 +206,40 @@
 /* Compact density inside the app shell: tighter cards, columns, tables, and headings */
 .ui-shell .app-main {
   font-size: 13.5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
+}
+/* Prevent CSS grid items without an explicit mobile grid-cols-1 from stretching
+   past the phone screen when a child holds a wide table or long string.
+   :where() keeps specificity at 0 so Tailwind grid-cols-* utilities always win. */
+:where(.ui-shell .app-main .grid:not(.place-items-center)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+:where(.ui-shell .app-main .grid:not(.place-items-center) > *) {
+  min-width: 0;
+}
+.ui-shell .ui-card,
+.ui-shell .glass-panel {
+  min-width: 0;
+  max-width: 100%;
+}
+.ui-shell .app-main img,
+.ui-shell .app-main svg,
+.ui-shell .app-main canvas {
+  max-width: 100%;
+}
+.ui-shell .app-main .overflow-x-auto,
+.ui-shell .app-main .table-container {
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+/* Keep every modal dialog scrollable and strictly inside the mobile viewport */
+.ui-shell .fixed.inset-0 > .ui-card {
+  max-height: calc(100dvh - 2rem);
+  max-width: calc(100vw - 1.5rem);
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .ui-shell .app-main .ui-card.p-4,
 .ui-shell .app-main .ui-card.p-5 {
@@ -246,9 +281,22 @@
   padding: 0.5rem 0.65rem;
 }
 @media (max-width: 640px) {
+  .ui-shell .app-main .ui-card {
+    overflow-wrap: break-word;
+  }
   .ui-shell .app-main .ui-card.p-4,
   .ui-shell .app-main .ui-card.p-5 {
-    padding: 0.65rem 0.75rem;
+    padding: 0.625rem 0.75rem;
+  }
+  .ui-shell .app-main .ui-card .text-2xl,
+  .ui-shell .app-main .ui-card .sm\:text-2xl,
+  .ui-shell .app-main .ui-card .text-xl {
+    font-size: clamp(0.95rem, 4.1vw, 1.125rem);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .ui-shell .app-main .ui-btn {
+    max-width: 100%;
   }
   .ui-shell .app-main table th,
   .ui-shell .app-main table td {
