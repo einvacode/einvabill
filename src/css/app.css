@@ -113,28 +113,28 @@
 }
 
 @layer components {
-  .ui-btn { @apply inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md border border-solid border-transparent text-sm font-semibold transition-colors h-10 px-4 cursor-pointer no-underline; }
-  .ui-btn-sm { @apply h-8 px-3 text-xs; }
+  .ui-btn { @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-solid border-transparent text-[13px] font-semibold transition-colors h-[34px] px-3 cursor-pointer no-underline; }
+  .ui-btn-sm { @apply h-7 px-2.5 text-xs; }
   .ui-btn-primary { @apply bg-primary text-primary-foreground hover:bg-primary-deep; }
   .ui-btn-outline { @apply border-border bg-card text-foreground hover:bg-muted; }
   .ui-btn-ghost { @apply text-foreground hover:bg-muted; }
   .ui-btn-wa { @apply bg-wa text-white hover:bg-wa-hover; }
   .ui-card { @apply rounded-lg border border-solid border-border bg-card shadow-card; }
-  .ui-badge { @apply inline-flex items-center gap-1 rounded-md border border-solid border-border bg-card px-2 py-0.5 text-[11px] font-semibold leading-5; }
+  .ui-badge { @apply inline-flex items-center gap-1 rounded-md border border-solid border-border bg-card px-1.5 py-0 text-[11px] font-semibold leading-[18px]; }
   .ui-badge-signal { @apply border-transparent bg-signal-soft text-signal; }
   .ui-badge-danger { @apply border-transparent bg-danger-soft text-danger; }
   .ui-badge-accent { @apply border-transparent bg-accent-soft text-accent-ink; }
   .ui-badge-muted { @apply border-transparent bg-muted text-muted-foreground; }
 
-  .nav-item { @apply flex items-center gap-3 rounded-md px-3 py-2 text-[13.5px] font-medium no-underline transition-colors; }
+  .nav-item { @apply flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium no-underline transition-colors; }
   .nav-group-body { display: none; }
   .nav-group.open .nav-group-body { display: block; }
   .nav-group.open .nav-chevron { transform: rotate(180deg); }
-  .bottom-nav-item { @apply flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-medium text-muted-foreground no-underline; }
+  .bottom-nav-item { @apply flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-medium text-muted-foreground no-underline; }
   .bottom-nav-item.active { @apply text-primary; }
-  .bottom-nav-item i { @apply text-[18px]; }
-  .sheet-item { @apply flex flex-col items-center gap-1.5 rounded-md bg-muted px-2 py-3 text-xs font-medium text-foreground no-underline hover:bg-primary-soft; }
-  .sheet-item i { @apply text-xl text-primary; }
+  .bottom-nav-item i { @apply text-[16px]; }
+  .sheet-item { @apply flex flex-col items-center gap-1 rounded-md bg-muted px-2 py-2.5 text-[11.5px] font-medium text-foreground no-underline hover:bg-primary-soft; }
+  .sheet-item i { @apply text-lg text-primary; }
   .sheet-item.active { @apply bg-primary-soft; }
 
   /* A scroll container must be positioned, otherwise an absolutely positioned
@@ -196,9 +196,63 @@
     .floating-broadcast-bar .fbb-actions .ui-btn { height: 38px; }
     .floating-broadcast-bar .fbb-actions #btnMassWa { flex: 1 1 auto; }
   }
-  /* Centre over the content column, not the 256px sidebar */
+  /* Centre over the content column, not the 232px sidebar */
   @media (min-width: 1024px) {
-    .floating-broadcast-bar { left: calc(50% + 128px); }
+    .floating-broadcast-bar { left: calc(50% + 116px); }
+  }
+}
+
+/* Compact density inside the app shell: tighter cards, columns, tables, and headings */
+.ui-shell .app-main {
+  font-size: 13.5px;
+}
+.ui-shell .app-main .ui-card.p-4,
+.ui-shell .app-main .ui-card.p-5 {
+  padding: 0.75rem 0.875rem;
+}
+.ui-shell .app-main .ui-card.p-6 {
+  padding: 1rem 1.125rem;
+}
+@media (min-width: 640px) {
+  .ui-shell .app-main .ui-card.sm\:p-5 { padding: 0.875rem 1rem; }
+  .ui-shell .app-main .ui-card.sm\:p-6 { padding: 1rem 1.125rem; }
+}
+.ui-shell .app-main h2.text-xl,
+.ui-shell .app-main h2.sm\:text-2xl {
+  font-size: 1.125rem;
+  line-height: 1.3;
+}
+.ui-shell .app-main .ui-card .text-2xl,
+.ui-shell .app-main .ui-card .sm\:text-2xl {
+  font-size: 1.175rem;
+  line-height: 1.25;
+}
+.ui-shell .app-main .ui-card .text-xl {
+  font-size: 1.075rem;
+  line-height: 1.3;
+}
+.ui-shell .app-main .mb-6 { margin-bottom: 0.875rem; }
+.ui-shell .app-main .mb-5 { margin-bottom: 0.75rem; }
+.ui-shell .app-main .gap-5 { gap: 0.75rem; }
+.ui-shell .app-main .gap-4 { gap: 0.625rem; }
+.ui-shell .app-main table {
+  font-size: 12.75px;
+}
+.ui-shell .app-main table th {
+  padding: 0.45rem 0.65rem;
+  font-size: 11px;
+}
+.ui-shell .app-main table td {
+  padding: 0.5rem 0.65rem;
+}
+@media (max-width: 640px) {
+  .ui-shell .app-main .ui-card.p-4,
+  .ui-shell .app-main .ui-card.p-5 {
+    padding: 0.65rem 0.75rem;
+  }
+  .ui-shell .app-main table th,
+  .ui-shell .app-main table td {
+    padding: 0.45rem 0.55rem;
   }
 }
 

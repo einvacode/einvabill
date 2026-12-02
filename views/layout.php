@@ -84,7 +84,7 @@ function nav_item(string $href, string $icon, string $label, bool $active, strin
         . '<i class="' . $icon . ' w-5 text-center text-[15px]"></i><span class="truncate">' . $label . '</span>' . $extra . '</a>';
 }
 function nav_heading(string $text): string {
-    return '<div class="mt-5 mb-1.5 px-3 text-[11px] font-semibold text-white/40">' . $text . '</div>';
+    return '<div class="mt-3.5 mb-1 px-2.5 text-[10.5px] font-semibold text-white/40">' . $text . '</div>';
 }
 ?>
 <!DOCTYPE html>
@@ -217,11 +217,11 @@ function nav_heading(string $text): string {
 </head>
 <body class="ui-shell min-h-screen">
 
-<div class="lg:grid lg:grid-cols-[256px_minmax(0,1fr)] min-h-screen">
+<div class="lg:grid lg:grid-cols-[232px_minmax(0,1fr)] min-h-screen">
 
     <!-- Sidebar: fixed drawer on small screens, static column from lg -->
     <div id="sidebarOverlay" class="fixed inset-0 z-40 bg-black/50 hidden lg:hidden" onclick="closeSidebar()"></div>
-    <aside id="appSidebar" class="fixed inset-y-0 left-0 z-50 flex w-[256px] -translate-x-full flex-col bg-sidebar text-white transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0">
+    <aside id="appSidebar" class="fixed inset-y-0 left-0 z-50 flex w-[232px] -translate-x-full flex-col bg-sidebar text-white transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0">
         <div class="relative flex shrink-0 flex-col items-center gap-2 border-b border-solid border-white/10 px-4 py-3">
             <?php if ($logo_src): ?>
                 <?php // Company logos are wide banners (this one is 4,9:1), so the plate follows the
@@ -355,7 +355,7 @@ function nav_heading(string $text): string {
     <!-- Main column -->
     <div class="flex min-h-screen min-w-0 flex-col">
         <?php if ($page !== 'collector'): ?>
-        <header class="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-solid border-border bg-background px-4 lg:px-8">
+        <header class="sticky top-0 z-30 flex h-12 items-center gap-2.5 border-b border-solid border-border bg-background px-3 lg:px-5">
             <button type="button" class="grid h-9 w-9 place-items-center rounded-md border border-solid border-border bg-card text-foreground lg:hidden" onclick="toggleSidebar()" aria-label="Buka menu"><i class="fas fa-bars"></i></button>
             <div class="min-w-0 flex-1">
                 <div class="truncate text-[15px] font-bold leading-tight lg:text-base"><?= htmlspecialchars($topbar_title ?: $company_name) ?></div>
@@ -377,7 +377,7 @@ function nav_heading(string $text): string {
         </header>
         <?php endif; ?>
 
-        <main class="app-main flex-1 px-4 pb-24 pt-5 lg:px-8 lg:pb-10 lg:pt-6">
+        <main class="app-main flex-1 px-3 pb-20 pt-3.5 lg:px-5 lg:pb-8 lg:pt-4">
             <?= $content ?? '' ?>
         </main>
     </div>

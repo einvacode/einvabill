@@ -3,8 +3,8 @@
    Loaded after public/style.css inside the admin shell (views/layout.php).
    Restyles the legacy components every page uses (.glass-panel, .btn,
    .badge, .form-control, tables, tabs, filters, stat cards) to the same
-   shadcn-style language as the new dashboard, without touching the
-   pages' markup or JavaScript. All selectors are scoped to body.ui-shell.
+   compact shadcn-style language, without touching the pages' markup or JS.
+   All selectors are scoped to body.ui-shell.
    ========================================================================== */
 
 /* ---------- Panels ---------- */
@@ -13,17 +13,17 @@
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   border: 1px solid rgb(var(--c-border));
-  border-radius: 12px;
+  border-radius: 10px;
   box-shadow: 0 1px 2px rgb(var(--c-foreground) / .05), 0 1px 0 rgb(var(--c-foreground) / .02);
 }
 .ui-shell .filter-panel {
   background: rgb(var(--c-muted));
   border: 1px solid rgb(var(--c-border));
-  border-radius: 10px;
+  border-radius: 8px;
 }
 .ui-shell .glass-stat-mini {
   border: 1px solid rgb(var(--c-border));
-  border-radius: 10px;
+  border-radius: 8px;
   background: rgb(var(--c-card));
   box-shadow: none;
 }
@@ -40,21 +40,21 @@
 
 /* ---------- Buttons ---------- */
 .ui-shell .btn {
-  height: 38px;
-  padding: 0 14px;
-  border-radius: 8px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 7px;
   border: 1px solid transparent;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1;
-  gap: 8px;
+  gap: 6px;
   box-shadow: none;
   transition: background-color .15s ease, border-color .15s ease, color .15s ease;
 }
 .ui-shell .btn:hover,
 .ui-shell .btn:active { transform: none; box-shadow: none; filter: none; }
-.ui-shell .btn-sm { height: 32px; padding: 0 12px; font-size: 12.5px; border-radius: 7px; }
-.ui-shell .btn-xs { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
+.ui-shell .btn-sm { height: 28px; padding: 0 9px; font-size: 12px; border-radius: 6px; }
+.ui-shell .btn-xs { height: 25px; padding: 0 8px; font-size: 11.5px; border-radius: 5px; }
 .ui-shell .btn-block { width: 100%; }
 
 .ui-shell .btn-primary { background: rgb(var(--c-primary)); color: #fff; }
@@ -74,9 +74,9 @@
   background: rgb(var(--c-primary-soft));
   color: rgb(var(--c-primary-ink));
   border-color: transparent;
-  border-radius: 8px;
-  padding: 0 14px;
-  font-size: 13.5px;
+  border-radius: 7px;
+  padding: 0 11px;
+  font-size: 13px;
 }
 .ui-shell .btn-info:hover { background: rgb(var(--c-primary)); color: #fff; }
 
@@ -84,9 +84,9 @@
   background: rgb(var(--c-card));
   color: rgb(var(--c-danger));
   border-color: rgb(var(--c-danger) / .45);
-  border-radius: 8px;
-  padding: 0 14px;
-  font-size: 13.5px;
+  border-radius: 7px;
+  padding: 0 11px;
+  font-size: 13px;
 }
 .ui-shell .btn-danger i { color: inherit; }
 .ui-shell .btn-danger:hover { background: rgb(var(--c-danger)); color: #fff; border-color: rgb(var(--c-danger)); }
@@ -96,25 +96,25 @@
   background: rgb(var(--c-accent-soft));
   color: rgb(var(--c-accent-ink));
   border-color: transparent;
-  border-radius: 8px;
-  padding: 0 14px;
-  font-size: 13.5px;
+  border-radius: 7px;
+  padding: 0 11px;
+  font-size: 13px;
 }
 .ui-shell .btn-warning:hover { background: rgb(var(--c-accent)); color: rgb(var(--c-accent-foreground)); }
 
-.ui-shell .btn-sm.btn-info, .ui-shell .btn-sm.btn-danger, .ui-shell .btn-sm.btn-warning { height: 32px; padding: 0 12px; font-size: 12.5px; }
-.ui-shell .btn-xs.btn-info, .ui-shell .btn-xs.btn-danger, .ui-shell .btn-xs.btn-warning { height: 28px; padding: 0 10px; font-size: 12px; }
+.ui-shell .btn-sm.btn-info, .ui-shell .btn-sm.btn-danger, .ui-shell .btn-sm.btn-warning { height: 28px; padding: 0 9px; font-size: 12px; }
+.ui-shell .btn-xs.btn-info, .ui-shell .btn-xs.btn-danger, .ui-shell .btn-xs.btn-warning { height: 25px; padding: 0 8px; font-size: 11.5px; }
 
 /* ---------- Badges ---------- */
 .ui-shell .badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 6px;
+  padding: 1px 7px;
+  border-radius: 5px;
   font-size: 11px;
   font-weight: 600;
-  line-height: 18px;
+  line-height: 17px;
   border: 1px solid rgb(var(--c-border));
   background: rgb(var(--c-card));
   color: rgb(var(--c-foreground));
@@ -124,37 +124,37 @@
 .ui-shell .badge-warning { background: rgb(var(--c-accent-soft)); color: rgb(var(--c-accent-ink)); border-color: transparent; }
 
 /* ---------- Forms ---------- */
-.ui-shell .form-group { margin-bottom: 16px; }
+.ui-shell .form-group { margin-bottom: 11px; }
 .ui-shell .form-group label {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: rgb(var(--c-foreground));
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 .ui-shell .form-control {
-  padding: 9px 12px;
-  border-radius: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
   border: 1px solid rgb(var(--c-border));
   background: rgb(var(--c-card));
   color: rgb(var(--c-foreground));
-  font-size: 14px;
-  line-height: 1.4;
+  font-size: 13px;
+  line-height: 1.35;
 }
 .ui-shell .form-control::placeholder { color: rgb(var(--c-muted-foreground) / .8); }
 .ui-shell .form-control:focus {
   border-color: rgb(var(--c-primary));
-  box-shadow: 0 0 0 3px rgb(var(--c-primary) / .18);
+  box-shadow: 0 0 0 2px rgb(var(--c-primary) / .16);
 }
-.ui-shell select.form-control { padding-right: 32px; }
-.ui-shell textarea.form-control { min-height: 84px; }
-.ui-shell .filter-control { height: 38px; padding: 6px 12px; font-size: 13px; }
+.ui-shell select.form-control { padding-right: 28px; }
+.ui-shell textarea.form-control { min-height: 62px; }
+.ui-shell .filter-control { height: 33px; padding: 4px 10px; font-size: 12.5px; }
 
 /* ---------- Tables ---------- */
-.ui-shell .table-container { border-radius: 10px; }
-.ui-shell table { font-size: 14px; }
-.ui-shell th, .ui-shell td { padding: 12px 14px; border-bottom: 1px solid rgb(var(--c-border)); vertical-align: middle; }
+.ui-shell .table-container { border-radius: 8px; }
+.ui-shell table { font-size: 12.75px; }
+.ui-shell th, .ui-shell td { padding: 7px 10px; border-bottom: 1px solid rgb(var(--c-border)); vertical-align: middle; }
 .ui-shell th {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   color: rgb(var(--c-muted-foreground));
   background: rgb(var(--c-muted));
@@ -163,11 +163,11 @@
 .ui-shell tbody tr:hover { background: rgb(var(--c-background)); }
 
 /* ---------- Tabs / source nav ---------- */
-.ui-shell .source-nav { gap: 6px; margin: 12px 0 16px; }
+.ui-shell .source-nav { gap: 5px; margin: 8px 0 12px; }
 .ui-shell .source-nav-link {
-  padding: 7px 12px;
-  border-radius: 8px;
-  font-size: 12.5px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 12px;
   font-weight: 600;
   color: rgb(var(--c-foreground));
   background: rgb(var(--c-muted));
@@ -177,18 +177,17 @@
 .ui-shell .source-nav-link.active { background: rgb(var(--c-primary)); color: #fff; }
 
 /* ---------- Stat cards ---------- */
-.ui-shell .stats-grid { gap: 14px; margin-bottom: 22px; }
-.ui-shell .stat-card { padding: 18px; }
-.ui-shell .stat-title { font-size: 12.5px; font-weight: 500; color: rgb(var(--c-muted-foreground)); }
-.ui-shell .stat-value { font-size: 24px; font-weight: 800; letter-spacing: -0.01em; }
+.ui-shell .stats-grid { gap: 10px; margin-bottom: 14px; }
+.ui-shell .stat-card { padding: 11px 13px; }
+.ui-shell .stat-title { font-size: 11.5px; font-weight: 500; color: rgb(var(--c-muted-foreground)); }
+.ui-shell .stat-value { font-size: 18px; font-weight: 800; letter-spacing: -0.01em; }
 
 /* ---------- Misc ---------- */
-.ui-shell .grid-header { margin-bottom: 18px; }
-.ui-shell .pagination-nav a, .ui-shell .pagination-nav button { border-radius: 8px; }
+.ui-shell .grid-header { margin-bottom: 12px; }
+.ui-shell .pagination-nav a, .ui-shell .pagination-nav button { border-radius: 7px; }
 .ui-shell hr { border: 0; border-top: 1px solid rgb(var(--c-border)); }
 .ui-shell ::selection { background: rgb(var(--c-primary-soft)); }
 
-/* Legacy inline "glass" tints often use rgba(59,130,246,...) blue; keep them readable */
 /* Brand-coloured text, not a brand surface: needs the lighter petrol in dark. */
 .ui-shell .text-primary { color: rgb(var(--c-primary-ink)) !important; }
 .ui-shell .text-danger { color: rgb(var(--c-danger)) !important; }
@@ -196,15 +195,12 @@
 .ui-shell .text-warning { color: rgb(var(--c-accent-ink)) !important; }
 
 @media (max-width: 640px) {
-  .ui-shell .btn { height: 36px; }
-  .ui-shell th, .ui-shell td { padding: 10px 12px; }
-  .ui-shell .stat-value { font-size: 20px; }
+  .ui-shell .btn { height: 32px; }
+  .ui-shell th, .ui-shell td { padding: 6px 8px; }
+  .ui-shell .stat-value { font-size: 17px; }
 }
 
 /* ---------- Accent bars ---------- */
-/* Legacy cards signal their category with a 4-5px coloured bar on the left
-   (inline styles all over the views). Flatten them to the normal 1px card
-   border; the label colours and badges inside already carry the meaning. */
 .ui-shell [style*="border-left:4px"], .ui-shell [style*="border-left: 4px"],
 .ui-shell [style*="border-left:5px"], .ui-shell [style*="border-left: 5px"],
 .ui-shell [style*="border-left:3px"], .ui-shell [style*="border-left: 3px"] {
@@ -212,32 +208,25 @@
   border-left-color: rgb(var(--c-border)) !important;
   border-left-style: solid !important;
 }
-/* Those cards usually also carry a strong tinted background; soften it. */
 .ui-shell .glass-panel[style*="border-left"] { background-color: rgb(var(--c-card)) !important; }
 
 /* ---------- Global de-cluttering for legacy inline styles ---------- */
-/* Tracked uppercase micro-labels read as template chrome; keep them readable. */
 .ui-shell .stat-title, .ui-shell .summary-label, .ui-shell label, .ui-shell th,
 .ui-shell [style*="text-transform:uppercase"], .ui-shell [style*="text-transform: uppercase"] {
   text-transform: none !important;
   letter-spacing: 0 !important;
 }
-/* Gradient text (background-clip:text) becomes plain ink. */
 .ui-shell [style*="background-clip"], .ui-shell [style*="-webkit-background-clip"] {
   background: none !important;
   -webkit-text-fill-color: rgb(var(--c-foreground)) !important;
   color: rgb(var(--c-foreground)) !important;
 }
-/* Oversized radii on inline-styled panels. */
 .ui-shell .glass-panel[style*="border-radius:20px"], .ui-shell .glass-panel[style*="border-radius: 20px"],
 .ui-shell .glass-panel[style*="border-radius:16px"], .ui-shell .glass-panel[style*="border-radius: 16px"] {
-  border-radius: 12px !important;
+  border-radius: 10px !important;
 }
-/* Hover lifts on inline-styled cards. */
 .ui-shell [style*="transition"]:hover { transform: none !important; }
-/* Legacy modals: neutral overlay and card. */
 .ui-shell .modal-overlay, .ui-shell .image-modal { background: rgb(var(--c-foreground) / .55) !important; backdrop-filter: none !important; }
-.ui-shell .modal-content, .ui-shell .modal-box { border-radius: 12px !important; box-shadow: 0 12px 32px -12px rgb(var(--c-primary) / .35) !important; }
-/* Icon-only action groups in tables */
+.ui-shell .modal-content, .ui-shell .modal-box { border-radius: 10px !important; box-shadow: 0 12px 32px -12px rgb(var(--c-primary) / .35) !important; }
 .ui-shell .btn-group { display: inline-flex; gap: 4px; }
-.ui-shell .btn-group .btn { min-width: 32px; }
+.ui-shell .btn-group .btn { min-width: 28px; }
