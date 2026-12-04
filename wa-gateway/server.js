@@ -146,6 +146,8 @@ const clients = new Map();
 const logsByCid = new Map();
 const lastErrorByCid = new Map();
 const destroyingByCid = new Map();
+const authRecoveryCountByCid = new Map();
+const AUTH_STALL_RECOVER_MS = parseInt(process.env.WA_AUTH_RECOVER_MS || String(45 * 1000), 10); // 45s stuck after auth -> auto soft-reconnect once
 
 function pushLog(cid, msg) {
     const timestamp = new Date().toLocaleString('id-ID');
@@ -177,6 +179,7 @@ async function destroyInstance(cid, opts = {}) {
             clients.delete(cid);
             if (instance.initTimer) clearTimeout(instance.initTimer);
             if (instance.qrWatchdog) clearInterval(instance.qrWatchdog);
+            if (instance.authProbe) clearInterval(instance.authProbe);
             instance.destroying = true;
             if (reason) pushLog(cid, reason);
 
@@ -221,7 +224,8 @@ function getClientInstance(cid) {
     clearStaleLocks(cid);
     markSessionUnpaired(cid);
 
-    const client = new Client({
+    const webCacheMode = String(process.env.WA_WEB_CACHE || 'none').toLowerCase();
+    const clientOptions = {
         authStrategy: new LocalAuth({ clientId: cid, dataPath: AUTH_DIR }),
         puppeteer: {
             headless: true,
@@ -239,7 +243,12 @@ function getClientInstance(cid) {
                 '--mute-audio'
             ]
         }
-    });
+    };
+    // Avoid stale .wwebjs_cache HTML mismatches that cause authenticated -> ready hangs
+    if (webCacheMode === 'none') {
+        clientOptions.webVersionCache = { type: 'none' };
+    }
+    const client = new Client(clientOptions);
 
     const now = Date.now();
     const instance = {
@@ -253,14 +262,48 @@ function getClientInstance(cid) {
         loadingPercent: null,
         loadingMsg: null,
         startedAt: now,
+        authenticatedAt: null,
+        lastProgressAt: now,
         qrShownAt: null,
         lastPollAt: now,
         destroying: false,
         browserWatchAttached: false,
+        pageWatchAttached: false,
+        pageErrorsLogged: 0,
+        injectHintLogged: false,
         initTimer: null,
         qrWatchdog: null,
+        authProbe: null,
         addLog: (msg) => pushLog(cid, msg)
     };
+
+    function markInstanceReady(extra = {}) {
+        if (instance.destroying || instance.isReady) return;
+        markSessionPaired(cid);
+        authRecoveryCountByCid.delete(cid);
+        if (instance.initTimer) {
+            clearTimeout(instance.initTimer);
+            instance.initTimer = null;
+        }
+        if (instance.qrWatchdog) {
+            clearInterval(instance.qrWatchdog);
+            instance.qrWatchdog = null;
+        }
+        if (instance.authProbe) {
+            clearInterval(instance.authProbe);
+            instance.authProbe = null;
+        }
+        instance.state = 'ready';
+        instance.isReady = true;
+        instance.lastQR = null;
+        instance.loadingPercent = 100;
+        instance.phone = extra.phone || client.info?.wid?.user || null;
+        instance.pushname = extra.pushname || client.info?.pushname || null;
+        lastErrorByCid.delete(cid);
+        const label = instance.phone ? ` (${instance.phone})` : '';
+        const via = extra.via ? ` [${extra.via}]` : '';
+        instance.addLog(`GATEWAY READY: Berhasil Terhubung${label}!${via}`);
+    }
 
     function armInitTimeout(ms, authStage = false) {
         if (instance.initTimer) clearTimeout(instance.initTimer);
@@ -268,7 +311,7 @@ function getClientInstance(cid) {
             if (clients.get(cid) !== instance || instance.destroying || instance.isReady) return;
             if (instance.state === 'initializing' || instance.state === 'authenticated') {
                 const detail = authStage || instance.state === 'authenticated'
-                    ? 'Timeout menunggu WhatsApp Web siap setelah autentikasi. Klik Reset Sesi untuk scan ulang.'
+                    ? 'Timeout menunggu WhatsApp Web siap setelah autentikasi. Pastikan whatsapp-web.js sudah v1.34.8 (jalankan "npm install" di wa-gateway) lalu coba Reset Sesi.'
                     : 'Timeout inisialisasi perangkat (Chromium/WA Web terlalu lama merespons). Klik Reset Sesi untuk mencoba lagi.';
                 lastErrorByCid.set(cid, detail);
                 destroyInstance(cid, {
@@ -280,16 +323,84 @@ function getClientInstance(cid) {
     }
 
     function attachBrowserCrashListener() {
-        if (instance.browserWatchAttached) return;
-        const browser = client.pupBrowser;
-        if (!browser) return;
-        instance.browserWatchAttached = true;
-        browser.on('disconnected', () => {
-            if (clients.get(cid) !== instance || instance.destroying) return;
-            const detail = 'Browser WhatsApp berhenti mendadak (kemungkinan RAM server penuh). Klik Muat Ulang / Reset Sesi.';
-            lastErrorByCid.set(cid, detail);
-            destroyInstance(cid, { reason: detail });
-        });
+        if (!instance.browserWatchAttached && client.pupBrowser) {
+            instance.browserWatchAttached = true;
+            client.pupBrowser.on('disconnected', () => {
+                if (clients.get(cid) !== instance || instance.destroying) return;
+                const detail = 'Browser WhatsApp berhenti mendadak (kemungkinan RAM server penuh). Klik Muat Ulang / Reset Sesi.';
+                lastErrorByCid.set(cid, detail);
+                destroyInstance(cid, { reason: detail });
+            });
+        }
+        if (!instance.pageWatchAttached && client.pupPage) {
+            instance.pageWatchAttached = true;
+            client.pupPage.on('pageerror', (err) => {
+                if (instance.destroying || instance.pageErrorsLogged >= 3) return;
+                instance.pageErrorsLogged++;
+                const msg = String(err?.message || err || '').slice(0, 140);
+                if (msg) instance.addLog(`WA Web error: ${msg}`);
+            });
+        }
+    }
+
+    function startPostAuthProbe() {
+        if (instance.authProbe) clearInterval(instance.authProbe);
+        instance.authProbe = setInterval(async () => {
+            if (clients.get(cid) !== instance || instance.destroying || instance.isReady) {
+                if (instance.authProbe) { clearInterval(instance.authProbe); instance.authProbe = null; }
+                return;
+            }
+            if (instance.state !== 'authenticated') return;
+
+            attachBrowserCrashListener();
+            const authElapsed = Date.now() - (instance.authenticatedAt || now);
+            const idleProgress = Date.now() - (instance.lastProgressAt || now);
+
+            // Inspect live WA Web state inside Puppeteer
+            let diag = null;
+            try {
+                if (client.pupPage && !client.pupPage.isClosed()) {
+                    diag = await Promise.race([
+                        client.pupPage.evaluate(() => {
+                            const hasStore = typeof window.Store !== 'undefined' && !!window.Store;
+                            const hasWWebJS = typeof window.WWebJS !== 'undefined' && !!window.WWebJS;
+                            const appState = hasStore && window.Store.AppState ? window.Store.AppState.state : null;
+                            const hasSend = hasStore && !!(window.Store.SendMessage || window.Store.Msg);
+                            const hasChatUI = !!document.querySelector('#pane-side, [data-testid="chat-list"]');
+                            const wid = hasStore && window.Store.Conn && window.Store.Conn.wid ? window.Store.Conn.wid.user : null;
+                            const pushname = hasStore && window.Store.Conn ? window.Store.Conn.pushname : null;
+                            return { hasStore, hasWWebJS, appState, hasSend, hasChatUI, wid, pushname };
+                        }),
+                        new Promise((_, rej) => setTimeout(() => rej(new Error('probe timeout')), 3000))
+                    ]);
+                }
+            } catch (_) {}
+
+            if (clients.get(cid) !== instance || instance.destroying || instance.isReady) return;
+
+            // Case 1: WA Web is already CONNECTED & WWebJS bridge is loaded, but ready event was missed
+            if (diag && diag.hasWWebJS && diag.hasSend && (diag.appState === 'CONNECTED' || (diag.hasChatUI && authElapsed >= 15000))) {
+                markInstanceReady({ phone: diag.wid, pushname: diag.pushname, via: 'auto-sync' });
+                return;
+            }
+
+            // Case 2: Stuck after fresh QR scan (SPA reload race) -> soft-reconnect once WITHOUT losing saved session
+            if (authElapsed >= AUTH_STALL_RECOVER_MS && idleProgress >= 20000) {
+                const tries = authRecoveryCountByCid.get(cid) || 0;
+                if (tries < 1) {
+                    authRecoveryCountByCid.set(cid, tries + 1);
+                    if (instance.authProbe) { clearInterval(instance.authProbe); instance.authProbe = null; }
+                    instance.addLog('Sinkronisasi sesi tertahan, menyambung ulang otomatis (tanpa scan QR ulang)...');
+                    await destroyInstance(cid, { removeSession: false });
+                    getClientInstance(cid);
+                    return;
+                }
+                if (diag && diag.hasChatUI && !diag.hasWWebJS && !instance.injectHintLogged) {
+                    instance.injectHintLogged = true;
+                    instance.addLog('WA Web sudah login tetapi modul injeksi tertahan. Jalankan "npm install" di wa-gateway lalu restart server.');
+                }
+            }
+        }, 5000);
     }
 
     clients.set(cid, instance);
@@ -318,6 +429,9 @@ function getClientInstance(cid) {
         const progressed = instance.loadingPercent === null || pct > instance.loadingPercent;
         instance.loadingPercent = pct;
         instance.loadingMsg = message || '';
+        if (progressed) {
+            instance.lastProgressAt = Date.now();
+        }
         // Give active loading screens fresh breathing room instead of killing mid-sync
         if (progressed && (instance.state === 'initializing' || instance.state === 'authenticated')) {
             armInitTimeout(instance.state === 'authenticated' ? AUTH_TIMEOUT_MS : INIT_TIMEOUT_MS, instance.state === 'authenticated');
@@ -337,6 +451,7 @@ function getClientInstance(cid) {
         instance.state = 'qr';
         instance.lastQR = qr;
         instance.isReady = false;
+        authRecoveryCountByCid.delete(cid);
         if (!instance.qrShownAt) instance.qrShownAt = Date.now();
         instance.addLog('QR Code diperbarui, silakan scan...');
     });
@@ -346,15 +461,19 @@ function getClientInstance(cid) {
         attachBrowserCrashListener();
         markSessionPaired(cid);
         instance.state = 'authenticated';
+        instance.authenticatedAt = Date.now();
+        instance.lastProgressAt = Date.now();
         instance.lastQR = null;
         instance.qrShownAt = null;
         instance.addLog('WhatsApp Terautentikasi, menyiapkan sesi...');
-        // Start a fresh watchdog in case ready never fires after auth
+        // Start a fresh watchdog + post-auth probe in case ready event stalls after pairing
         armInitTimeout(AUTH_TIMEOUT_MS, true);
+        startPostAuthProbe();
     });
 
     client.on('auth_failure', (msg) => {
         if (instance.destroying) return;
+        authRecoveryCountByCid.delete(cid);
         const detail = `Autentikasi gagal (${msg || 'sesi kedaluwarsa'}). Silakan scan QR ulang.`;
         lastErrorByCid.set(cid, detail);
         destroyInstance(cid, { removeSession: true, reason: detail });
@@ -363,24 +482,7 @@ function getClientInstance(cid) {
     client.on('ready', () => {
         if (instance.destroying) return;
         attachBrowserCrashListener();
-        markSessionPaired(cid);
-        if (instance.initTimer) {
-            clearTimeout(instance.initTimer);
-            instance.initTimer = null;
-        }
-        if (instance.qrWatchdog) {
-            clearInterval(instance.qrWatchdog);
-            instance.qrWatchdog = null;
-        }
-        instance.state = 'ready';
-        instance.isReady = true;
-        instance.lastQR = null;
-        instance.loadingPercent = 100;
-        instance.phone = client.info?.wid?.user || null;
-        instance.pushname = client.info?.pushname || null;
-        lastErrorByCid.delete(cid);
-        const label = instance.phone ? ` (${instance.phone})` : '';
-        instance.addLog(`GATEWAY READY: Berhasil Terhubung${label}!`);
+        markInstanceReady();
     });
 
     client.on('disconnected', (reason) => {
@@ -543,8 +645,9 @@ app.post('/send', async (req, res) => {
         let target = formattedPhone + '@c.us';
         try {
             const numberId = await instance.client.getNumberId(formattedPhone);
-            if (numberId && numberId._serialized) {
-                target = numberId._serialized;
+            const serialized = numberId && (numberId._serialized || numberId.$1);
+            if (serialized) {
+                target = serialized;
             }
         } catch (_) {
             // Fall back to formattedPhone@c.us if getNumberId is unavailable
@@ -563,6 +666,7 @@ app.post('/logout', async (req, res) => {
     const clientId = safeCid(req.body.cid);
     const instance = clients.get(clientId);
     lastErrorByCid.delete(clientId);
+    authRecoveryCountByCid.delete(clientId);
 
     try {
         if (instance && instance.isReady) {
@@ -586,6 +690,7 @@ app.post('/reset', async (req, res) => {
     const clientId = safeCid(req.body.cid);
     const removeSession = req.body.clear_session !== false;
     lastErrorByCid.delete(clientId);
+    authRecoveryCountByCid.delete(clientId);
 
     try {
         await destroyInstance(clientId, {
