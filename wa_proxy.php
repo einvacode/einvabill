@@ -42,6 +42,12 @@ $session_cid = ($_SESSION['user_role'] === 'admin')
     ? 'admin_' . intval($_SESSION['tenant_id'] ?? 1)
     : 'u_' . intval($_SESSION['user_id']);
 
+// Release PHP's exclusive session file lock before talking to Node so polling
+// (/status, /qr, /logs) and page navigation never queue behind slow gateway calls.
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
+
 $params = $_GET;
 unset($params['path']);
 $params['cid'] = $session_cid;
@@ -63,8 +69,8 @@ if ($gateway_token === '') {
     echo json_encode([
         'error' => true,
         'connected' => false,
-        'message' => 'Gateway belum dijalankan',
-        'debug' => ['hint' => 'Jalankan "node server.js" di folder wa-gateway; file .gateway_token dibuat otomatis saat pertama kali start.']
+        'message' => 'Gateway belum dijalankan atau .gateway_token tidak terbaca',
+        'debug' => ['hint' => 'Jalankan "node server.js" di folder wa-gateway dan pastikan file .gateway_token dapat dibaca oleh web server.']
     ]);
     exit;
 }
@@ -73,7 +79,8 @@ $url = 'http://127.0.0.1:3000/' . $path . ($query ? '?' . $query : '');
 $ch = curl_init();
 curl_setopt($ch, CURLOPT_URL, $url);
 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-$timeout = in_array($path, ['send', 'logout', 'reset'], true) ? 15 : 5;
+curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
+$timeout = in_array($path, ['send', 'logout', 'reset'], true) ? 25 : 10;
 curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
 $headers = ['X-Gateway-Token: ' . $gateway_token];
 if ($method === 'POST') {

@@ -114,6 +114,8 @@ function nav_heading(string $text): string {
         // Global WhatsApp API Constants (Available to all sub-views)
         window.WAGatewayCID = '<?= ($_SESSION["user_role"] === "admin") ? "admin_" . ($_SESSION["tenant_id"] ?? 1) : "u_" . ($_SESSION["user_id"] ?? "guest") ?>';
         window.WAApiProxy = 'wa_proxy.php?path=';
+        window.APP_PAGE = <?= json_encode($page ?? '') ?>;
+        window.APP_ROLE = <?= json_encode($role ?? 'guest') ?>;
 
         /** CSRF: every state-changing request carries the session token. */
         window.CSRF_TOKEN = '<?= htmlspecialchars(csrf_token(), ENT_QUOTES) ?>';
@@ -483,9 +485,8 @@ function nav_heading(string $text): string {
 const WA_STATUS_CACHE_KEY = 'eb_wa_status_' + WAGatewayCID;
 const WA_STATUS_TTL_MS = 30000;
 async function checkWAStatus(force = false) {
-    const qs = window.location.search;
-    if (!['admin', 'partner', 'collector'].some(p => qs.includes('page=' + p))) return;
-    if (qs.includes('page=partner_wa_device') || qs.includes('page=admin_wa_gateway')) return;
+    if (!['admin', 'bendahara', 'partner', 'collector'].includes(window.APP_ROLE || '')) return;
+    if (window.APP_PAGE === 'partner_wa_device' || window.APP_PAGE === 'admin_wa_gateway') return;
     if (!force) {
         try {
             const cached = JSON.parse(sessionStorage.getItem(WA_STATUS_CACHE_KEY) || 'null');

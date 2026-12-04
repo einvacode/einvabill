@@ -20,8 +20,8 @@ if (!isset($_SESSION['user_id'])) {
 <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
     <!-- QR Code Section -->
     <div class="ui-card p-5 text-center sm:p-6">
-        <div id="qr-container" class="mb-4 inline-block min-h-[240px] min-w-[220px] max-w-full rounded-md border border-solid border-border bg-white p-4">
-            <div id="qrcode" style="display:flex; justify-content:center; align-items:center; height:200px;">
+        <div id="qr-container" class="mb-4 inline-block min-h-[252px] min-w-[240px] max-w-full rounded-md border border-solid border-border bg-white p-4">
+            <div id="qrcode" style="display:flex; justify-content:center; align-items:center; min-height:220px;">
                 <div class="text-[13px] text-muted-foreground"><i class="fas fa-spinner fa-spin"></i> Memuat QR code...</div>
             </div>
         </div>
@@ -33,6 +33,7 @@ if (!isset($_SESSION['user_id'])) {
 
         <div id="wa-connected-box" class="p-5" style="display:none;">
             <div class="text-lg font-bold text-signal">Terhubung</div>
+            <div id="wa-connected-info" class="mt-1 text-xs font-medium text-foreground"></div>
             <p class="m-0 mt-1 text-[13px] text-muted-foreground">Sistem siap mengirim tagihan otomatis.</p>
             <button type="button" onclick="logoutWA()" class="ui-btn ui-btn-sm ui-btn-outline text-danger mt-5"><i class="fas fa-sign-out-alt"></i> Putuskan koneksi</button>
         </div>
@@ -75,6 +76,47 @@ function escapeWaHtml(str) {
     }[ch]));
 }
 
+async function parseWaJson(response) {
+    const text = await response.text();
+    try {
+        return JSON.parse(text);
+    } catch (_) {
+        if (response.status === 404) {
+            return { error: true, message: 'Endpoint tidak ditemukan. Restart layanan Node.js wa-gateway setelah update.' };
+        }
+        return { error: true, message: `Respon tidak valid dari gateway (HTTP ${response.status}).` };
+    }
+}
+
+function renderWaQrCode(qrcodeEl, qrText) {
+    qrcodeEl.innerHTML = '';
+    qrcodeObj = null;
+    if (typeof QRCode !== 'undefined') {
+        try {
+            // CorrectLevel.L avoids qrcodejs 1.0.0 "code length overflow" on ~200+ char WhatsApp QR payloads
+            qrcodeObj = new QRCode(qrcodeEl, {
+                text: qrText,
+                width: 220,
+                height: 220,
+                colorDark: "#000000",
+                colorLight: "#ffffff",
+                correctLevel: QRCode.CorrectLevel.L
+            });
+            return;
+        } catch (err) {
+            console.warn('qrcodejs render failed, falling back to QR image:', err);
+            qrcodeEl.innerHTML = '';
+        }
+    }
+    const img = document.createElement('img');
+    img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=220x220&ecc=L&margin=4&data=' + encodeURIComponent(qrText);
+    img.alt = 'WhatsApp QR Code';
+    img.width = 220;
+    img.height = 220;
+    img.style.display = 'block';
+    qrcodeEl.appendChild(img);
+}
+
 /**
  * REFRESH GATEWAY STATUS
  * Standardized to use the WAApiProxy (wa_proxy.php)
@@ -88,13 +130,14 @@ async function refreshGateway(retry = false) {
     const tipEl = document.getElementById('wa-connection-tip');
     const qrCont = document.getElementById('qr-container');
     const connBox = document.getElementById('wa-connected-box');
+    const connInfo = document.getElementById('wa-connected-info');
     const statusEl = document.getElementById('admin-wa-status');
 
     try {
         // 1. Fetch Status (with init=1 because user is on the WA Gateway page)
         const statusUrl = WAApiProxy + 'status&init=1' + (retry ? '&retry=1' : '') + '&cid=' + encodeURIComponent(WAGatewayCID);
-        const response = await fetch(statusUrl);
-        const data = await response.json();
+        const response = await fetch(statusUrl, { cache: 'no-store' });
+        const data = await parseWaJson(response);
 
         if (data.error) {
             currentQR = "";
@@ -114,6 +157,10 @@ async function refreshGateway(retry = false) {
             qrCont.style.display = 'none';
             tipEl.style.display = 'none';
             connBox.style.display = 'block';
+            if (connInfo) {
+                const label = [data.pushname, data.phone ? ('+' + data.phone) : ''].filter(Boolean).join(' · ');
+                connInfo.textContent = label;
+            }
             statusEl.innerHTML = '<i class="fas fa-check-circle" style="color:#10b981;"></i> <span style="color:#10b981;">Terhubung</span>';
         } else if (data.state === 'error') {
             currentQR = "";
@@ -134,20 +181,12 @@ async function refreshGateway(retry = false) {
             connBox.style.display = 'none';
 
             if (data.qr_available) {
-                const qrResp = await fetch(WAApiProxy + 'qr&cid=' + encodeURIComponent(WAGatewayCID));
-                const qrData = await qrResp.json();
+                const qrResp = await fetch(WAApiProxy + 'qr&cid=' + encodeURIComponent(WAGatewayCID), { cache: 'no-store' });
+                const qrData = await parseWaJson(qrResp);
 
                 if (qrData.qr && qrData.qr !== currentQR) {
                     currentQR = qrData.qr;
-                    qrcodeEl.innerHTML = "";
-                    qrcodeObj = new QRCode(qrcodeEl, {
-                        text: currentQR,
-                        width: 200,
-                        height: 200,
-                        colorDark: "#000000",
-                        colorLight: "#ffffff",
-                        correctLevel: QRCode.CorrectLevel.H
-                    });
+                    renderWaQrCode(qrcodeEl, currentQR);
                 }
                 if (currentQR) {
                     statusEl.innerHTML = '<i class="fas fa-clock" style="color:#f59e0b;"></i> <span style="color:#f59e0b;">Menunggu Scan QR</span>';
@@ -161,14 +200,18 @@ async function refreshGateway(retry = false) {
             }
         }
 
-        // 3. Fetch Logs
-        const logResp = await fetch(WAApiProxy + 'logs&cid=' + encodeURIComponent(WAGatewayCID));
-        const logData = await logResp.json();
-        const logs = Array.isArray(logData) ? logData : (Array.isArray(logData?.logs) ? logData.logs : []);
-        if (logs.length > 0) {
-            const isAtBottom = logsEl.scrollHeight - logsEl.clientHeight <= logsEl.scrollTop + 20;
-            logsEl.innerHTML = logs.slice(-20).map(l => `<div><span style="opacity:0.6;">[${escapeWaHtml(l.timestamp)}]</span> ${escapeWaHtml(l.msg)}</div>`).join('');
-            if (isAtBottom) logsEl.scrollTop = logsEl.scrollHeight;
+        // 3. Fetch Logs separately so a transient log error never wipes out an active QR code
+        try {
+            const logResp = await fetch(WAApiProxy + 'logs&cid=' + encodeURIComponent(WAGatewayCID), { cache: 'no-store' });
+            const logData = await parseWaJson(logResp);
+            const logs = Array.isArray(logData) ? logData : (Array.isArray(logData?.logs) ? logData.logs : []);
+            if (logs.length > 0) {
+                const isAtBottom = logsEl.scrollHeight - logsEl.clientHeight <= logsEl.scrollTop + 20;
+                logsEl.innerHTML = logs.slice(-20).map(l => `<div><span style="opacity:0.6;">[${escapeWaHtml(l.timestamp)}]</span> ${escapeWaHtml(l.msg)}</div>`).join('');
+                if (isAtBottom) logsEl.scrollTop = logsEl.scrollHeight;
+            }
+        } catch (_) {
+            // Keep existing logs on transient failure
         }
     } catch (e) {
         currentQR = "";
@@ -182,22 +225,25 @@ async function refreshGateway(retry = false) {
 
 async function logoutWA() {
     if (!confirm('Apakah Anda yakin ingin memutuskan koneksi WhatsApp?')) return;
+    stopAdminWaPoll();
     try {
         const resp = await fetch(WAApiProxy + 'logout', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ cid: WAGatewayCID })
         });
-        const data = await resp.json();
+        const data = await parseWaJson(resp);
         if (!data.error) {
             currentQR = "";
             qrcodeObj = null;
-            refreshGateway(true);
+            await refreshGateway(true);
         } else {
             alert(data.message || 'Gagal memutuskan koneksi.');
         }
     } catch (e) {
         alert('Gagal memutuskan koneksi. Proxy mungkin sedang offline.');
+    } finally {
+        startAdminWaPoll(false);
     }
 }
 
@@ -206,32 +252,34 @@ async function resetWA(skipConfirm = false) {
     const btn = document.getElementById('btn-reset-wa');
     const oldHtml = btn ? btn.innerHTML : '';
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Mereset...'; }
+    stopAdminWaPoll();
     try {
         const resp = await fetch(WAApiProxy + 'reset', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ cid: WAGatewayCID, clear_session: true })
         });
-        const data = await resp.json();
+        const data = await parseWaJson(resp);
         currentQR = "";
         qrcodeObj = null;
         if (data.error) {
             alert(data.message || 'Gagal mereset sesi.');
         } else {
-            refreshGateway(true);
+            await refreshGateway(true);
         }
     } catch (e) {
         alert('Gagal mereset sesi: ' + e.message);
     } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+        startAdminWaPoll(false);
     }
 }
 
 // Poll every 4 seconds while tab is visible
 let adminWaTimer = null;
-function startAdminWaPoll() {
+function startAdminWaPoll(immediate = true) {
     if (!adminWaTimer) {
-        refreshGateway();
+        if (immediate) refreshGateway();
         adminWaTimer = setInterval(() => refreshGateway(false), 4000);
     }
 }

@@ -114,3 +114,113 @@ function asset_url(string $rel): string {
     $v = @filemtime($fs);
     return $v ? $rel . '?v=' . $v : $rel;
 }
+
+/**
+ * Resolve the application version automatically from Git commit history.
+ *
+ * Format: 2.<APP_DB_VERSION>.<commit_count> (e.g. 2.35.340), so every new
+ * commit/pull advances the version automatically without manual edits.
+ * Reads .git/HEAD directly on normal requests and caches Git metadata per
+ * commit hash in data/app_version_cache.json to avoid spawning git on every
+ * page load.
+ */
+if (!function_exists('app_version_info')) {
+    function app_version_info(bool $force_refresh = false): array {
+        static $mem_cache = null;
+        $db_ver = defined('APP_DB_VERSION') ? (int) APP_DB_VERSION : 35;
+
+        if (!$force_refresh && $mem_cache !== null && ($mem_cache['db_version'] ?? 0) === $db_ver) {
+            return $mem_cache;
+        }
+
+        $root = dirname(__DIR__);
+        $git_dir = $root . '/.git';
+        if (is_file($git_dir)) {
+            $pointer = trim((string) @file_get_contents($git_dir));
+            if (stripos($pointer, 'gitdir:') === 0) {
+                $target = trim(substr($pointer, 7));
+                $git_dir = preg_match('/^([A-Za-z]:[\\\\\/]|\/)/', $target) ? $target : ($root . '/' . $target);
+            }
+        }
+
+        $head_hash = '';
+        if (is_dir($git_dir) && is_readable($git_dir . '/HEAD')) {
+            $head = trim((string) @file_get_contents($git_dir . '/HEAD'));
+            if (stripos($head, 'ref:') === 0) {
+                $ref_name = trim(substr($head, 4));
+                $ref_file = $git_dir . '/' . $ref_name;
+                if (is_readable($ref_file)) {
+                    $head_hash = trim((string) @file_get_contents($ref_file));
+                } elseif (is_readable($git_dir . '/packed-refs')) {
+                    $lines = @file($git_dir . '/packed-refs', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+                    if (is_array($lines)) {
+                        foreach ($lines as $line) {
+                            if ($line === '' || $line[0] === '#' || $line[0] === '^') continue;
+                            $parts = preg_split('/\s+/', trim($line), 2);
+                            if (count($parts) === 2 && $parts[1] === $ref_name) {
+                                $head_hash = $parts[0];
+                                break;
+                            }
+                        }
+                    }
+                }
+            } elseif (preg_match('/^[0-9a-f]{40}$/i', $head)) {
+                $head_hash = $head;
+            }
+        }
+
+        $cache_file = function_exists('app_data_dir') ? (app_data_dir() . '/app_version_cache.json') : null;
+        if (!$force_refresh && $cache_file && is_readable($cache_file)) {
+            $cached = json_decode((string) @file_get_contents($cache_file), true);
+            if (is_array($cached)
+                && ($cached['hash'] ?? '') === $head_hash
+                && (int) ($cached['db_version'] ?? 0) === $db_ver
+                && !empty($cached['version'])
+            ) {
+                $mem_cache = $cached;
+                return $mem_cache;
+            }
+        }
+
+        $short_hash = $head_hash !== '' ? substr($head_hash, 0, 7) : '';
+        $commit_count = 0;
+        $commit_date = '';
+
+        if ($head_hash !== '' && function_exists('shell_exec')) {
+            $safe_root = escapeshellarg($root);
+            $cnt_out = @shell_exec("git -C $safe_root rev-list --count HEAD 2>&1");
+            if (is_string($cnt_out) && preg_match('/^\d+$/', trim($cnt_out))) {
+                $commit_count = (int) trim($cnt_out);
+            }
+            $date_out = @shell_exec("git -C $safe_root log -1 --format=%cd --date=short 2>&1");
+            if (is_string($date_out) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($date_out))) {
+                $commit_date = trim($date_out);
+            }
+        }
+
+        $base = '2.' . $db_ver;
+        if ($commit_count > 0) {
+            $version = $base . '.' . $commit_count;
+        } elseif ($short_hash !== '') {
+            $version = $base . '.0-' . $short_hash;
+        } else {
+            $version = $base . '.0';
+        }
+
+        $info = [
+            'version' => $version,
+            'hash' => $head_hash,
+            'short_hash' => $short_hash,
+            'commit_count' => $commit_count,
+            'commit_date' => $commit_date,
+            'db_version' => $db_ver,
+        ];
+
+        if ($cache_file) {
+            @file_put_contents($cache_file, json_encode($info, JSON_PRETTY_PRINT), LOCK_EX);
+        }
+
+        $mem_cache = $info;
+        return $info;
+    }
+}

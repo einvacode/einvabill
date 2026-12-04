@@ -201,7 +201,8 @@ $db->exec("PRAGMA threads = 4;");
 
 // --- VERSIONED SCHEMA MANAGEMENT ---
 define('APP_DB_VERSION', 35); // Sync with database_setup.php
-define('APP_VERSION', '2.34.1-1');
+$__app_ver = app_version_info();
+define('APP_VERSION', $__app_ver['version']);
 
 $current_db_ver = 0;
 try {

@@ -22,6 +22,7 @@ const AUTH_DIR = path.join(__dirname, '.wwebjs_auth');
 
 // Timeouts to prevent stuck "Initializing" sessions and zombie Chromium RAM leaks
 const INIT_TIMEOUT_MS = parseInt(process.env.WA_INIT_TIMEOUT_MS || String(120 * 1000), 10); // 2 min max to get QR or ready
+const AUTH_TIMEOUT_MS = parseInt(process.env.WA_AUTH_TIMEOUT_MS || String(180 * 1000), 10); // 3 min max to sync after auth
 const QR_NO_POLL_TIMEOUT_MS = parseInt(process.env.WA_QR_IDLE_MS || String(90 * 1000), 10); // 90s after user leaves QR page
 const QR_MAX_LIFETIME_MS = parseInt(process.env.WA_QR_MAX_MS || String(5 * 60 * 1000), 10);  // 5 min max unscanned QR
 
@@ -31,7 +32,8 @@ if (!GATEWAY_TOKEN) {
         GATEWAY_TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
     } catch (e) {
         GATEWAY_TOKEN = crypto.randomBytes(32).toString('hex');
-        fs.writeFileSync(TOKEN_FILE, GATEWAY_TOKEN + '\n', { mode: 0o600 });
+        // Readable by local web server user (e.g. www-data) while blocked from HTTP by .htaccess & router.php
+        fs.writeFileSync(TOKEN_FILE, GATEWAY_TOKEN + '\n', { mode: 0o644 });
         console.log(`Token gateway baru dibuat di ${TOKEN_FILE}`);
     }
 }
@@ -60,13 +62,48 @@ function sessionDir(cid) {
     return path.join(AUTH_DIR, 'session-' + cid);
 }
 
-function hasSavedSession(cid) {
+function pairedMarkerPath(cid) {
+    return path.join(sessionDir(cid), '.paired');
+}
+
+function unpairedMarkerPath(cid) {
+    return path.join(sessionDir(cid), '.unpaired');
+}
+
+function isSessionPaired(cid) {
     const dir = sessionDir(cid);
     try {
-        return fs.existsSync(dir) && fs.readdirSync(dir).length > 0;
+        if (!fs.existsSync(dir)) return false;
+        if (fs.existsSync(pairedMarkerPath(cid))) return true;
+        if (fs.existsSync(unpairedMarkerPath(cid))) return false;
+        // Backwards compatibility for sessions created before .paired marker existed
+        const waIdb = path.join(dir, 'Default', 'IndexedDB', 'https_web.whatsapp.com_0.indexeddb.leveldb');
+        return fs.existsSync(waIdb);
     } catch (e) {
         return false;
     }
+}
+
+function markSessionPaired(cid) {
+    try {
+        const dir = sessionDir(cid);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        try { fs.unlinkSync(unpairedMarkerPath(cid)); } catch (_) {}
+        fs.writeFileSync(pairedMarkerPath(cid), String(Date.now()) + '\n');
+    } catch (_) {}
+}
+
+function markSessionUnpaired(cid) {
+    try {
+        if (isSessionPaired(cid)) return;
+        const dir = sessionDir(cid);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(unpairedMarkerPath(cid), String(Date.now()) + '\n');
+    } catch (_) {}
+}
+
+function hasSavedSession(cid) {
+    return isSessionPaired(cid);
 }
 
 function clearStaleLocks(cid) {
@@ -84,10 +121,31 @@ function clearStaleLocks(cid) {
     }
 }
 
-// Global Client Registry + Persistent Logs/Errors after instance cleanup
+async function removeSessionDirSafe(cid) {
+    const dir = sessionDir(cid);
+    if (!fs.existsSync(dir)) return;
+    // Retry briefly so Chromium finishes releasing profile file handles cleanly
+    let lastErr = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+        await new Promise(r => setTimeout(r, attempt === 0 ? 400 : 500));
+        try {
+            fs.rmSync(dir, { recursive: true, force: true });
+            pushLog(cid, 'Folder sesi lokal dibersihkan.');
+            return;
+        } catch (e) {
+            lastErr = e;
+        }
+    }
+    if (lastErr) {
+        pushLog(cid, `Gagal hapus folder sesi: ${lastErr.message}`);
+    }
+}
+
+// Global Client Registry + Persistent Logs/Errors + In-Flight Destruction Locks
 const clients = new Map();
 const logsByCid = new Map();
 const lastErrorByCid = new Map();
+const destroyingByCid = new Map();
 
 function pushLog(cid, msg) {
     const timestamp = new Date().toLocaleString('id-ID');
@@ -103,42 +161,65 @@ function pushLog(cid, msg) {
 
 async function destroyInstance(cid, opts = {}) {
     const { removeSession = false, reason = '' } = opts;
-    const instance = clients.get(cid);
-    if (instance) {
-        clients.delete(cid);
-        if (instance.initTimer) clearTimeout(instance.initTimer);
-        if (instance.qrWatchdog) clearInterval(instance.qrWatchdog);
-        instance.destroying = true;
-        if (reason) pushLog(cid, reason);
-        try {
-            await instance.client.destroy();
-        } catch (e) {
-            // Best-effort process kill if puppeteer browser survived destroy()
-            try {
-                const browser = instance.client?.pupBrowser;
-                if (browser) await browser.close();
-            } catch (_) {}
+
+    // Wait for any in-flight destruction on this cid so two cleanups never collide
+    if (destroyingByCid.has(cid)) {
+        try { await destroyingByCid.get(cid); } catch (_) {}
+        if (removeSession) {
+            await removeSessionDirSafe(cid);
         }
+        return;
     }
 
-    if (removeSession) {
-        // Brief delay so Chromium releases profile file handles cleanly
-        await new Promise(r => setTimeout(r, 400));
-        try {
-            fs.rmSync(sessionDir(cid), { recursive: true, force: true });
-            pushLog(cid, 'Folder sesi lokal dibersihkan.');
-        } catch (e) {
-            pushLog(cid, `Gagal hapus folder sesi: ${e.message}`);
+    const job = (async () => {
+        const instance = clients.get(cid);
+        if (instance) {
+            clients.delete(cid);
+            if (instance.initTimer) clearTimeout(instance.initTimer);
+            if (instance.qrWatchdog) clearInterval(instance.qrWatchdog);
+            instance.destroying = true;
+            if (reason) pushLog(cid, reason);
+
+            const browser = instance.client?.pupBrowser;
+            try {
+                await Promise.race([
+                    instance.client.destroy(),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error('destroy timeout')), 8000))
+                ]);
+            } catch (e) {
+                try {
+                    if (browser) await browser.close();
+                } catch (_) {}
+                try {
+                    const proc = browser?.process?.();
+                    if (proc && !proc.killed) proc.kill('SIGKILL');
+                } catch (_) {}
+            }
+        }
+
+        if (removeSession) {
+            await removeSessionDirSafe(cid);
+        }
+    })();
+
+    destroyingByCid.set(cid, job);
+    try {
+        await job;
+    } finally {
+        if (destroyingByCid.get(cid) === job) {
+            destroyingByCid.delete(cid);
         }
     }
 }
 
 // Helper: Get existing instance, or initialize a new one when requested
 function getClientInstance(cid) {
+    if (destroyingByCid.has(cid)) return null;
     if (clients.has(cid)) return clients.get(cid);
 
     lastErrorByCid.delete(cid);
     clearStaleLocks(cid);
+    markSessionUnpaired(cid);
 
     const client = new Client({
         authStrategy: new LocalAuth({ clientId: cid, dataPath: AUTH_DIR }),
@@ -150,7 +231,6 @@ function getClientInstance(cid) {
                 '--disable-dev-shm-usage',
                 '--disable-accelerated-2d-canvas',
                 '--no-first-run',
-                '--no-zygote',
                 '--disable-gpu',
                 '--disable-extensions',
                 '--disable-background-networking',
@@ -168,30 +248,54 @@ function getClientInstance(cid) {
         state: 'initializing', // initializing | qr | authenticated | ready
         isReady: false,
         lastQR: null,
+        phone: null,
+        pushname: null,
         loadingPercent: null,
         loadingMsg: null,
         startedAt: now,
         qrShownAt: null,
         lastPollAt: now,
         destroying: false,
+        browserWatchAttached: false,
         initTimer: null,
         qrWatchdog: null,
         addLog: (msg) => pushLog(cid, msg)
     };
 
+    function armInitTimeout(ms, authStage = false) {
+        if (instance.initTimer) clearTimeout(instance.initTimer);
+        instance.initTimer = setTimeout(() => {
+            if (clients.get(cid) !== instance || instance.destroying || instance.isReady) return;
+            if (instance.state === 'initializing' || instance.state === 'authenticated') {
+                const detail = authStage || instance.state === 'authenticated'
+                    ? 'Timeout menunggu WhatsApp Web siap setelah autentikasi. Klik Reset Sesi untuk scan ulang.'
+                    : 'Timeout inisialisasi perangkat (Chromium/WA Web terlalu lama merespons). Klik Reset Sesi untuk mencoba lagi.';
+                lastErrorByCid.set(cid, detail);
+                destroyInstance(cid, {
+                    removeSession: !isSessionPaired(cid),
+                    reason: `Timeout: ${detail}`
+                });
+            }
+        }, ms);
+    }
+
+    function attachBrowserCrashListener() {
+        if (instance.browserWatchAttached) return;
+        const browser = client.pupBrowser;
+        if (!browser) return;
+        instance.browserWatchAttached = true;
+        browser.on('disconnected', () => {
+            if (clients.get(cid) !== instance || instance.destroying) return;
+            const detail = 'Browser WhatsApp berhenti mendadak (kemungkinan RAM server penuh). Klik Muat Ulang / Reset Sesi.';
+            lastErrorByCid.set(cid, detail);
+            destroyInstance(cid, { reason: detail });
+        });
+    }
+
     clients.set(cid, instance);
 
     // Watchdog: if still stuck initializing after INIT_TIMEOUT_MS, kill and report error
-    instance.initTimer = setTimeout(() => {
-        if (clients.get(cid) !== instance || instance.destroying) return;
-        if (instance.state === 'initializing' || instance.state === 'authenticated') {
-            const detail = instance.state === 'authenticated'
-                ? 'Timeout menunggu WhatsApp Web siap setelah autentikasi. Klik Reset Sesi untuk scan ulang.'
-                : 'Timeout inisialisasi perangkat (Chromium/WA Web terlalu lama merespons). Klik Reset Sesi untuk mencoba lagi.';
-            lastErrorByCid.set(cid, detail);
-            destroyInstance(cid, { reason: `Timeout: ${detail}` });
-        }
-    }, INIT_TIMEOUT_MS);
+    armInitTimeout(INIT_TIMEOUT_MS, false);
 
     // Watchdog: close unscanned QR browser if user closed the page or left it unscanned too long
     instance.qrWatchdog = setInterval(() => {
@@ -201,6 +305,7 @@ function getClientInstance(cid) {
         const lifeMs = instance.qrShownAt ? (Date.now() - instance.qrShownAt) : 0;
         if (idleMs > QR_NO_POLL_TIMEOUT_MS || lifeMs > QR_MAX_LIFETIME_MS) {
             destroyInstance(cid, {
+                removeSession: !isSessionPaired(cid),
                 reason: 'Sesi QR ditutup otomatis karena tidak discan (menghemat RAM server).'
             });
         }
@@ -208,15 +313,23 @@ function getClientInstance(cid) {
 
     client.on('loading_screen', (percent, message) => {
         if (instance.destroying) return;
-        instance.loadingPercent = Number(percent) || 0;
+        attachBrowserCrashListener();
+        const pct = Number(percent) || 0;
+        const progressed = instance.loadingPercent === null || pct > instance.loadingPercent;
+        instance.loadingPercent = pct;
         instance.loadingMsg = message || '';
-        if (instance.loadingPercent === 0 || instance.loadingPercent === 50 || instance.loadingPercent >= 99) {
-            instance.addLog(`Memuat WhatsApp Web (${instance.loadingPercent}%)...`);
+        // Give active loading screens fresh breathing room instead of killing mid-sync
+        if (progressed && (instance.state === 'initializing' || instance.state === 'authenticated')) {
+            armInitTimeout(instance.state === 'authenticated' ? AUTH_TIMEOUT_MS : INIT_TIMEOUT_MS, instance.state === 'authenticated');
+        }
+        if (pct === 0 || pct === 50 || pct >= 99) {
+            instance.addLog(`Memuat WhatsApp Web (${pct}%)...`);
         }
     });
 
     client.on('qr', (qr) => {
         if (instance.destroying) return;
+        attachBrowserCrashListener();
         if (instance.initTimer) {
             clearTimeout(instance.initTimer);
             instance.initTimer = null;
@@ -230,18 +343,14 @@ function getClientInstance(cid) {
 
     client.on('authenticated', () => {
         if (instance.destroying) return;
+        attachBrowserCrashListener();
+        markSessionPaired(cid);
         instance.state = 'authenticated';
         instance.lastQR = null;
         instance.qrShownAt = null;
         instance.addLog('WhatsApp Terautentikasi, menyiapkan sesi...');
         // Start a fresh watchdog in case ready never fires after auth
-        if (instance.initTimer) clearTimeout(instance.initTimer);
-        instance.initTimer = setTimeout(() => {
-            if (clients.get(cid) !== instance || instance.destroying || instance.isReady) return;
-            const detail = 'Sesi terautentikasi namun gagal masuk ke status siap. Silakan Reset Sesi.';
-            lastErrorByCid.set(cid, detail);
-            destroyInstance(cid, { reason: `Timeout: ${detail}` });
-        }, INIT_TIMEOUT_MS);
+        armInitTimeout(AUTH_TIMEOUT_MS, true);
     });
 
     client.on('auth_failure', (msg) => {
@@ -253,6 +362,8 @@ function getClientInstance(cid) {
 
     client.on('ready', () => {
         if (instance.destroying) return;
+        attachBrowserCrashListener();
+        markSessionPaired(cid);
         if (instance.initTimer) {
             clearTimeout(instance.initTimer);
             instance.initTimer = null;
@@ -265,8 +376,11 @@ function getClientInstance(cid) {
         instance.isReady = true;
         instance.lastQR = null;
         instance.loadingPercent = 100;
+        instance.phone = client.info?.wid?.user || null;
+        instance.pushname = client.info?.pushname || null;
         lastErrorByCid.delete(cid);
-        instance.addLog('GATEWAY READY: Berhasil Terhubung!');
+        const label = instance.phone ? ` (${instance.phone})` : '';
+        instance.addLog(`GATEWAY READY: Berhasil Terhubung${label}!`);
     });
 
     client.on('disconnected', (reason) => {
@@ -281,11 +395,16 @@ function getClientInstance(cid) {
     });
 
     instance.addLog('Memulai inisialisasi perangkat...');
-    client.initialize().catch(err => {
+    client.initialize().then(() => {
+        attachBrowserCrashListener();
+    }).catch(err => {
         if (instance.destroying) return;
         const detail = `Gagal inisialisasi: ${err.message}`;
         lastErrorByCid.set(cid, detail);
-        destroyInstance(cid, { reason: detail });
+        destroyInstance(cid, {
+            removeSession: !isSessionPaired(cid),
+            reason: detail
+        });
     });
 
     return instance;
@@ -297,7 +416,31 @@ app.get('/status', (req, res) => {
     const wantInit = req.query.init === '1' || req.query.init === 'true';
     const forceRetry = req.query.retry === '1';
 
+    // Never spawn a colliding Chromium while the previous session is still shutting down
+    if (destroyingByCid.has(cid)) {
+        return res.json({
+            connected: false,
+            qr_available: false,
+            state: 'resetting',
+            message: 'Membersihkan sesi lama...'
+        });
+    }
+
     let instance = clients.get(cid);
+
+    // Detect silent browser crash (e.g. OOM killer on VPS)
+    if (instance && !instance.destroying && instance.client?.pupBrowser && !instance.client.pupBrowser.isConnected()) {
+        const detail = 'Browser WhatsApp berhenti mendadak. Klik Muat Ulang / Reset Sesi.';
+        lastErrorByCid.set(cid, detail);
+        destroyInstance(cid, { reason: detail });
+        return res.json({
+            connected: false,
+            qr_available: false,
+            state: 'error',
+            error_detail: detail,
+            message: detail
+        });
+    }
 
     if (!instance) {
         const lastErr = lastErrorByCid.get(cid) || null;
@@ -311,9 +454,17 @@ app.get('/status', (req, res) => {
                 message: lastErr
             });
         }
-        // Only spawn Chromium if user is on the WA device page (init=1) OR already has a saved session
+        // Only spawn Chromium if user is on the WA device page (init=1) OR already has a paired session
         if (wantInit || hasSavedSession(cid)) {
             instance = getClientInstance(cid);
+            if (!instance) {
+                return res.json({
+                    connected: false,
+                    qr_available: false,
+                    state: 'resetting',
+                    message: 'Membersihkan sesi lama...'
+                });
+            }
         } else {
             return res.json({
                 connected: false,
@@ -347,15 +498,22 @@ app.get('/status', (req, res) => {
         qr_available: !!instance.lastQR,
         state: instance.state,
         loading_percent: instance.loadingPercent,
+        phone: instance.phone || null,
+        pushname: instance.pushname || null,
         message
     });
 });
 
 app.get('/qr', (req, res) => {
     const cid = safeCid(req.query.cid);
-    const instance = clients.get(cid) || getClientInstance(cid);
-    instance.lastPollAt = Date.now();
-    res.json({ qr: instance.lastQR });
+    if (destroyingByCid.has(cid)) {
+        return res.json({ qr: null, state: 'resetting' });
+    }
+    const instance = clients.get(cid);
+    if (instance) {
+        instance.lastPollAt = Date.now();
+    }
+    res.json({ qr: instance ? instance.lastQR : null, state: instance ? instance.state : 'idle' });
 });
 
 app.get('/logs', (req, res) => {
@@ -382,7 +540,15 @@ app.post('/send', async (req, res) => {
         if (formattedPhone.startsWith('0')) {
             formattedPhone = '62' + formattedPhone.slice(1);
         }
-        const target = formattedPhone + '@c.us';
+        let target = formattedPhone + '@c.us';
+        try {
+            const numberId = await instance.client.getNumberId(formattedPhone);
+            if (numberId && numberId._serialized) {
+                target = numberId._serialized;
+            }
+        } catch (_) {
+            // Fall back to formattedPhone@c.us if getNumberId is unavailable
+        }
 
         await instance.client.sendMessage(target, String(message));
         instance.addLog(`Pesan berhasil dikirim ke: ${formattedPhone}`);
@@ -400,7 +566,10 @@ app.post('/logout', async (req, res) => {
 
     try {
         if (instance && instance.isReady) {
-            await instance.client.logout().catch(() => {});
+            await Promise.race([
+                instance.client.logout().catch(() => {}),
+                new Promise(r => setTimeout(r, 5000))
+            ]);
         }
         await destroyInstance(clientId, {
             removeSession: true,
@@ -423,7 +592,7 @@ app.post('/reset', async (req, res) => {
             removeSession,
             reason: 'Sesi direset manual oleh pengguna.'
         });
-        // Immediately spin up a fresh instance so QR appears right away
+        // Immediately spin up a fresh instance only after full cleanup finished
         getClientInstance(clientId);
         res.json({ error: false, message: 'Sesi berhasil direset, menyiapkan QR baru...' });
     } catch (err) {

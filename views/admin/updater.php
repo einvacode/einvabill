@@ -35,9 +35,13 @@ if ($git_available) {
 }
 
 // Action: Perform Update
+$wa_gateway_updated = false;
 if ($page === 'admin_updater_run' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($git_available) {
         $update_output = shell_exec('git pull origin main 2>&1');
+        if (is_string($update_output) && stripos($update_output, 'wa-gateway/') !== false) {
+            $wa_gateway_updated = true;
+        }
         // Refresh status after pull
         $git_status = shell_exec('git status -uno 2>&1');
         $update_available = false;
@@ -46,6 +50,9 @@ if ($page === 'admin_updater_run' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $update_error = "Perintah 'git' tidak ditemukan di server ini.";
     }
 }
+$ver_info = function_exists('app_version_info')
+    ? app_version_info($page === 'admin_updater_run' && $_SERVER['REQUEST_METHOD'] === 'POST')
+    : ['version' => APP_VERSION, 'short_hash' => '', 'commit_date' => ''];
 ?>
 
 <div class="mx-auto max-w-3xl">
@@ -67,7 +74,10 @@ if ($page === 'admin_updater_run' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 <div class="flex flex-wrap items-center gap-6">
                     <div>
                         <div class="text-xs font-medium text-muted-foreground">Versi aplikasi</div>
-                        <div class="mt-1 font-mono text-lg font-bold">v<?= APP_VERSION ?></div>
+                        <div class="mt-1 font-mono text-lg font-bold">v<?= htmlspecialchars($ver_info['version']) ?></div>
+                        <?php if (!empty($ver_info['short_hash'])): ?>
+                            <div class="mt-0.5 font-mono text-[11px] text-muted-foreground">Commit <?= htmlspecialchars($ver_info['short_hash']) ?><?= !empty($ver_info['commit_date']) ? ' · ' . htmlspecialchars($ver_info['commit_date']) : '' ?></div>
+                        <?php endif; ?>
                     </div>
                     <div>
                         <div class="text-xs font-medium text-muted-foreground">Status sistem</div>
@@ -105,6 +115,12 @@ if ($page === 'admin_updater_run' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                         <span class="text-muted-foreground">$ git pull origin main</span><br>
                         <?= nl2br(htmlspecialchars($update_output)) ?>
                     </div>
+                </div>
+            <?php endif; ?>
+
+            <?php if ($wa_gateway_updated): ?>
+                <div class="mt-4 rounded-md border border-solid border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed text-foreground">
+                    <strong>Catatan WA Gateway:</strong> file di folder <code>wa-gateway/</code> ikut diperbarui. Jangan lupa restart proses Node.js (<code>wa-gateway/server.js</code>) di server agar perbaikan WhatsApp langsung aktif.
                 </div>
             <?php endif; ?>
 
