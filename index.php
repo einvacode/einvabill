@@ -21,6 +21,14 @@ if ($page === 'manifest') {
     echo json_encode(pwa_manifest($db), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     exit;
 }
+// Customer portal (cek tagihan) manifest: public, a separate installable app.
+if ($page === 'manifest_portal') {
+    header_remove('Set-Cookie');
+    header('Content-Type: application/manifest+json; charset=utf-8');
+    header('Cache-Control: private, max-age=3600');
+    echo json_encode(pwa_portal_manifest($db, (string) ($_GET['code'] ?? '')), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    exit;
+}
 
 // Handle Logout
 if ($page === 'logout') {

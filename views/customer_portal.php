@@ -60,13 +60,34 @@ if ($code_input) {
 
 // Fetch Active Banners for Customers
 $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND target_role IN ('all', 'customer') ORDER BY created_at DESC")->fetchAll();
+
+// PWA: the canonical code (as stored) is what the installed app remembers.
+$pwa_code = $customer ? (string) ($customer['customer_code'] ?: $customer['id']) : '';
 ?>
 <!DOCTYPE html>
 <html lang="id" data-theme="light">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Cek Tagihan - <?= htmlspecialchars($comp_name) ?></title>
+<?= pwa_portal_head_tags($pwa_code !== '' ? $pwa_code : $code_input, $comp_name) ?>
+<?php if ($code_input === ''): ?>
+    <script>
+    // Installed app / returning visitor: open the saved customer straight away.
+    (function () {
+        try {
+            var p = new URLSearchParams(location.search);
+            if (p.get('reset') === '1') { localStorage.removeItem('eb_portal_code'); return; }
+            var saved = localStorage.getItem('eb_portal_code');
+            if (saved && /^[A-Z0-9\-]{1,32}$/.test(saved)) {
+                p.set('page', 'customer_portal');
+                p.set('code', saved);
+                location.replace(location.pathname + '?' + p.toString());
+            }
+        } catch (e) {}
+    })();
+    </script>
+<?php endif; ?>
     <link rel="stylesheet" href="<?= asset_url('public/style.css') ?>">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" rel="stylesheet">
     <style>
@@ -86,6 +107,21 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
         .portal-header h1 { font-size: 28px; font-weight: 700; background: linear-gradient(to right, var(--gradient-text-from), var(--gradient-text-to)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 8px; }
         .invoice-card { padding: 16px; border-radius: 12px; border: 1px solid var(--glass-border); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; background: var(--hover-bg); transition: all 0.2s; }
         .invoice-card:hover { background: var(--nav-active-bg); }
+        .pwa-install-card { display: none; padding: 16px 18px; margin-bottom: 20px; border-radius: 14px; border: 1px solid rgba(15,58,71,0.18); background: rgba(15,58,71,0.05); }
+        .pwa-install-card.show { display: block; }
+        .pwa-install-row { display: flex; align-items: center; gap: 14px; }
+        .pwa-install-row img { width: 44px; height: 44px; border-radius: 10px; flex-shrink: 0; }
+        .pwa-install-text { flex: 1; min-width: 0; }
+        .pwa-install-text strong { display: block; font-size: 14px; color: var(--text-primary); }
+        .pwa-install-text span { display: block; font-size: 12px; color: var(--text-secondary); line-height: 1.45; margin-top: 2px; }
+        .pwa-install-actions { display: flex; gap: 8px; margin-top: 12px; justify-content: flex-end; flex-wrap: wrap; }
+        .pwa-ios-steps { display: none; margin: 12px 0 0; padding-left: 18px; font-size: 12px; color: var(--text-secondary); line-height: 1.7; }
+        .pwa-install-card.ios .pwa-ios-steps { display: block; }
+        .pwa-install-card.ios [data-pwa-android] { display: none; }
+        .portal-container { padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+        @media (display-mode: standalone) {
+            .portal-back-links { display: none !important; }
+        }
     </style>
 </head>
 <body>
@@ -141,6 +177,7 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
         </div>
 
         <?php if($code_input && !$customer): ?>
+            <script>try { if (localStorage.getItem('eb_portal_code') === <?= json_encode(strtoupper(trim($code_input))) ?>) localStorage.removeItem('eb_portal_code'); } catch (e) {}</script>
             <div class="glass-panel" style="padding:24px; text-align:center;">
                 <i class="fas fa-times-circle" style="font-size:40px; color:var(--danger); margin-bottom:15px;"></i>
                 <h3>ID Pelanggan Tidak Ditemukan</h3>
@@ -149,6 +186,28 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
         <?php endif; ?>
 
         <?php if($customer): ?>
+            <script>try { localStorage.setItem('eb_portal_code', <?= json_encode(strtoupper($pwa_code)) ?>); } catch (e) {}</script>
+
+            <!-- Pasang aplikasi (PWA) -->
+            <div id="pwaInstallCard" class="pwa-install-card" role="region" aria-label="Pasang aplikasi">
+                <div class="pwa-install-row">
+                    <img src="public/icons/icon-192.png" alt="">
+                    <div class="pwa-install-text">
+                        <strong>Pasang aplikasi cek tagihan di HP</strong>
+                        <span>Buka tagihan Anda langsung dari layar utama, tanpa perlu mengetik ID lagi.</span>
+                    </div>
+                </div>
+                <ol class="pwa-ios-steps">
+                    <li>Ketuk tombol <strong>Bagikan</strong> <i class="fas fa-arrow-up-from-bracket"></i> di bawah layar Safari.</li>
+                    <li>Pilih <strong>Tambah ke Layar Utama</strong>.</li>
+                    <li>Ketuk <strong>Tambah</strong> di pojok kanan atas.</li>
+                </ol>
+                <div class="pwa-install-actions">
+                    <button type="button" class="btn btn-ghost" style="padding:8px 14px; font-size:13px;" onclick="pwaPortalDismiss()">Nanti saja</button>
+                    <button type="button" class="btn btn-primary" style="padding:8px 16px; font-size:13px;" data-pwa-android onclick="pwaPortalInstall()"><i class="fas fa-download"></i> Pasang</button>
+                </div>
+            </div>
+
             <!-- Info Pelanggan -->
             <div class="glass-panel" style="padding:24px; margin-bottom:20px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:15px;">
@@ -244,10 +303,16 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
                 <div style="text-align:center; padding:20px; color:var(--text-secondary);">Belum ada tagihan.</div>
                 <?php endif; ?>
             </div>
+
+            <div style="text-align:center; margin-top:16px;">
+                <a href="index.php?page=customer_portal&reset=1" onclick="try{localStorage.removeItem('eb_portal_code')}catch(e){}" style="color:var(--text-secondary); text-decoration:none; font-size:13px;">
+                    <i class="fas fa-exchange-alt"></i> Ganti ID pelanggan
+                </a>
+            </div>
         <?php endif; ?>
 
         <!-- Back Links -->
-        <div style="text-align:center; margin-top:20px;">
+        <div class="portal-back-links" style="text-align:center; margin-top:20px;">
             <a href="index.php?page=landing" style="color:var(--text-secondary); text-decoration:none; font-size:13px;">
                 <i class="fas fa-arrow-left"></i> Kembali ke Halaman Utama
             </a>
@@ -277,6 +342,59 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
         document.getElementById('globalImageModal').style.display = 'none';
         document.body.style.overflow = 'auto';
     }
+
+    /** PWA: service worker, install prompt (Android) and Add-to-Home-Screen hint (iOS). */
+    (function () {
+        var base = <?= json_encode(pwa_base_path()) ?>;
+        var DISMISS_KEY = 'eb_portal_install_dismissed';
+        var deferred = null;
+        var card = document.getElementById('pwaInstallCard');
+
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', function () {
+                navigator.serviceWorker.register(base + 'sw.js', { scope: base }).catch(function () {});
+            });
+        }
+
+        function isStandalone() {
+            return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+        }
+        function recentlyDismissed() {
+            try {
+                var t = parseInt(localStorage.getItem(DISMISS_KEY) || '0', 10);
+                return t && (Date.now() - t) < 7 * 24 * 3600 * 1000;
+            } catch (e) { return false; }
+        }
+        function showCard(ios) {
+            if (!card || isStandalone() || recentlyDismissed()) return;
+            card.classList.toggle('ios', !!ios);
+            card.classList.add('show');
+        }
+        function hideCard() { if (card) card.classList.remove('show'); }
+
+        window.addEventListener('beforeinstallprompt', function (e) {
+            e.preventDefault();
+            deferred = e;
+            showCard(false);
+        });
+        window.addEventListener('appinstalled', function () { deferred = null; hideCard(); });
+
+        window.pwaPortalInstall = function () {
+            if (!deferred) return;
+            deferred.prompt();
+            deferred.userChoice.finally(function () { deferred = null; hideCard(); });
+        };
+        window.pwaPortalDismiss = function () {
+            try { localStorage.setItem(DISMISS_KEY, String(Date.now())); } catch (e) {}
+            hideCard();
+        };
+
+        // iPhone / iPad Safari never fires beforeinstallprompt: show the manual steps instead.
+        var ua = navigator.userAgent || '';
+        var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        var isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+        if (isIOS && isSafari) showCard(true);
+    })();
     </script>
 </body>
 </html>
