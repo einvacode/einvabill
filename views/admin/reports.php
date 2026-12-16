@@ -519,15 +519,25 @@ if ($action === 'print') {
             
             .footer { margin-top: 50px; border-top: 1px solid #e2e8f0; padding-top: 20px; font-size: 11px; color: #94a3b8; display: flex; justify-content: space-between; }
 
+            .no-print-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; }
+            .no-print-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; }
+            .no-print-btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
             @media print {
                 body { padding: 0; font-size: 12pt; }
                 @page { margin: 1.5cm; }
-                .no-print { display: none; }
+                .no-print { display: none !important; }
                 .page-break { page-break-after: always; display: block; clear: both; }
             }
         </style>
     </head>
     <body>
+        <div class="no-print no-print-bar">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <a href="<?= htmlspecialchars(app_print_back_url('index.php?page=admin_reports')) ?>" class="no-print-btn">&larr; Kembali</a>
+                <a href="<?= htmlspecialchars(app_home_url()) ?>" class="no-print-btn">Halaman Utama</a>
+            </div>
+            <button type="button" onclick="window.print()" class="no-print-btn no-print-btn-primary">Cetak</button>
+        </div>
         <!-- Page 1: Financial Overview -->
         <div class="page-break">
             <div class="report-header">
@@ -660,7 +670,7 @@ if ($action === 'print') {
                             <button onclick="sendWAGateway('<?= $wa_num ?>', <?= htmlspecialchars(json_encode($receipt_msg)) ?>, '<?= $wa_link ?>', this)" class="btn btn-xs btn-ghost" style="color:#25D366; padding:0 5px; margin-left:5px;" title="Kirim Ulang Nota">
                                 <i class="fab fa-whatsapp"></i>
                             </button>
-                            <a href="index.php?page=invoice_print&id=<?= $row['invoice_id'] ?>" target="_blank" class="btn btn-xs btn-ghost" style="color:var(--primary); padding:0 5px; margin-left:5px;" title="Cetak Kuitansi">
+                            <a href="index.php?page=invoice_print&id=<?= $row['invoice_id'] ?>" class="btn btn-xs btn-ghost" style="color:var(--primary); padding:0 5px; margin-left:5px;" title="Cetak Kuitansi">
                                 <i class="fas fa-print"></i>
                             </a>
                             <?php if($_SESSION['user_role'] === 'admin'): ?>
@@ -731,7 +741,9 @@ if ($action === 'print') {
         </div>
 
         <script>
-            window.onload = function() { window.print(); }
+            window.addEventListener('load', function() {
+                setTimeout(function() { window.print(); }, 150);
+            });
         </script>
     </body>
     </html>
@@ -749,13 +761,13 @@ if ($action === 'print') {
     <div class="flex flex-wrap gap-2">
         <a href="index.php?page=admin_reports&action=export&date_from=<?= $date_from ?>&date_to=<?= $date_to ?>&user_id=<?= $filter_user ?>" class="ui-btn ui-btn-outline"><i class="fas fa-file-excel"></i> Ekspor</a>
         <?php if ($u_role === 'admin'): ?>
-        <a href="index.php?page=admin_reports&action=print_profit_loss&date_from=<?= $date_from ?>&date_to=<?= $date_to ?>&year=<?= $filter_year ?>" target="_blank" class="ui-btn ui-btn-outline" title="Laporan Laba Rugi untuk SPT Tahunan">Laba rugi</a>
-        <a href="index.php?page=admin_reports&action=print_position&date_from=<?= $date_from ?>&date_to=<?= $date_to ?>&year=<?= $filter_year ?>" target="_blank" class="ui-btn ui-btn-outline" title="Laporan Posisi Keuangan (neraca) untuk SPT Tahunan">Posisi keuangan</a>
+        <a href="index.php?page=admin_reports&action=print_profit_loss&date_from=<?= $date_from ?>&date_to=<?= $date_to ?>&year=<?= $filter_year ?>" class="ui-btn ui-btn-outline" title="Laporan Laba Rugi untuk SPT Tahunan">Laba rugi</a>
+        <a href="index.php?page=admin_reports&action=print_position&date_from=<?= $date_from ?>&date_to=<?= $date_to ?>&year=<?= $filter_year ?>" class="ui-btn ui-btn-outline" title="Laporan Posisi Keuangan (neraca) untuk SPT Tahunan">Posisi keuangan</a>
         <?php endif; ?>
         <?php if ($u_role === 'admin'): ?>
         <a href="index.php?page=admin_report_assets" class="ui-btn ui-btn-outline">Aset</a>
         <?php endif; ?>
-        <a href="index.php?page=admin_reports&action=print&date_from=<?= $date_from ?>&date_to=<?= $date_to ?>&user_id=<?= $filter_user ?>" target="_blank" class="ui-btn ui-btn-primary"><i class="fas fa-print"></i> Cetak</a>
+        <a href="index.php?page=admin_reports&action=print&date_from=<?= $date_from ?>&date_to=<?= $date_to ?>&user_id=<?= $filter_user ?>" class="ui-btn ui-btn-primary"><i class="fas fa-print"></i> Cetak</a>
     </div>
 </div>
 
@@ -903,7 +915,7 @@ if ($action === 'print') {
             ?>
             <div class="mt-2 flex justify-end gap-1.5">
                 <button type="button" onclick="sendWAGateway('<?= $wa_num ?>', <?= htmlspecialchars(json_encode($receipt_msg)) ?>, '<?= $wa_link ?>', this)" class="ui-btn ui-btn-sm ui-btn-outline text-wa" title="Kirim ulang nota"><i class="fab fa-whatsapp"></i></button>
-                <a href="index.php?page=invoice_print&id=<?= $row['invoice_id'] ?>" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kuitansi"><i class="fas fa-print"></i></a>
+                <a href="index.php?page=invoice_print&id=<?= $row['invoice_id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kuitansi"><i class="fas fa-print"></i></a>
                 <?php if($_SESSION['user_role'] === 'admin'): ?>
                     <?php if($row['activity_type'] == 'Pembayaran Masuk' && !empty($row['payment_id'])): ?>
                         <a data-method="post" href="index.php?page=admin_reports&action=delete_tx&tx=payment&id=<?= intval($row['payment_id']) ?>" onclick="return confirm('Hapus pembayaran ini?')" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus pembayaran"><i class="fas fa-trash"></i></a>
@@ -986,7 +998,7 @@ if ($action === 'print') {
                             $wa_link = "https://api.whatsapp.com/send?phone=$wa_num&text=" . urlencode($receipt_msg);
                         ?>
                             <button type="button" onclick="sendWAGateway('<?= $wa_num ?>', <?= htmlspecialchars(json_encode($receipt_msg)) ?>, '<?= $wa_link ?>', this)" class="ui-btn ui-btn-sm ui-btn-outline text-wa" title="Kirim ulang nota"><i class="fab fa-whatsapp"></i></button>
-                            <a href="index.php?page=invoice_print&id=<?= $row['invoice_id'] ?>" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kuitansi"><i class="fas fa-print"></i></a>
+                            <a href="index.php?page=invoice_print&id=<?= $row['invoice_id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kuitansi"><i class="fas fa-print"></i></a>
                                 <?php if($_SESSION['user_role'] === 'admin'): ?>
                                     <?php if($row['activity_type'] == 'Pembayaran Masuk' && !empty($row['payment_id'])): ?>
                                         <a data-method="post" href="index.php?page=admin_reports&action=delete_tx&tx=payment&id=<?= intval($row['payment_id']) ?>" class="ui-btn ui-btn-sm ui-btn-outline text-danger" onclick="return confirm('Hapus pembayaran ini? Semua perubahan akan permanent.')" title="Hapus pembayaran"><i class="fas fa-trash"></i></a>
@@ -996,7 +1008,7 @@ if ($action === 'print') {
                                 <?php endif; ?>
                         <?php endif; ?>
                         <?php if($row['status'] == 'Belum Lunas'): ?>
-                            <a href="index.php?page=invoice_print&id=<?= $row['invoice_id'] ?>" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak tagihan"><i class="fas fa-print"></i></a>
+                            <a href="index.php?page=invoice_print&id=<?= $row['invoice_id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak tagihan"><i class="fas fa-print"></i></a>
                         <?php endif; ?>
                         </div>
                     </td>

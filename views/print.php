@@ -97,21 +97,128 @@ if (($invoice['status'] ?? '') === 'Lunas') {
 } elseif ($is_partial_paid) {
     $status_label = 'CICILAN (BELUM LUNAS)';
 }
+
+// Navigation & format-switch URLs for the sticky .no-print toolbar
+$home_url = app_home_url();
+if (($_GET['page'] ?? '') === 'customer_portal') {
+    $default_back = $home_url;
+} elseif (in_array($_SESSION['user_role'] ?? '', ['admin', 'bendahara'], true)) {
+    $default_back = $is_quick_invoice ? 'index.php?page=admin_create_invoice&tab=history' : 'index.php?page=admin_invoices';
+} elseif (($_SESSION['user_role'] ?? '') === 'partner') {
+    $default_back = 'index.php?page=partner_collection';
+} else {
+    $default_back = $home_url;
+}
+$back_url = app_print_back_url($default_back);
+
+$build_format_url = function (string $target_format) use ($back_url): string {
+    $params = $_GET;
+    $params['format'] = $target_format;
+    $params['back'] = $back_url;
+    $params['autoprint'] = '0';
+    return 'index.php?' . http_build_query($params);
+};
+$thermal_url = $build_format_url('thermal');
+$a4_url = $build_format_url('a4');
+$autoprint = ($_GET['autoprint'] ?? '1') !== '0';
 ?>
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Struk Pembayaran / Nota Tagihan</title>
     <style>
+        :root { --primary: #3b82f6; }
+        * { box-sizing: border-box; }
+        .print-toolbar {
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            background: #ffffff;
+            border-bottom: 1px solid #e2e8f0;
+            padding: max(10px, env(safe-area-inset-top)) 12px 10px;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            color: #0f172a;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        }
+        .print-toolbar-inner {
+            max-width: 820px;
+            margin: 0 auto;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .pt-group {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 6px;
+        }
+        .pt-btn {
+            min-height: 38px;
+            padding: 6px 12px;
+            border-radius: 8px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: #0f172a;
+            font-size: 13px;
+            font-weight: 600;
+            font-family: inherit;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            line-height: 1.2;
+        }
+        .pt-btn:hover { background: #f8fafc; border-color: #94a3b8; }
+        .pt-btn:active { background: #f1f5f9; }
+        .pt-btn-back { background: #f8fafc; }
+        .pt-btn-ghost { color: #334155; }
+        .pt-btn-primary {
+            background: #2563eb;
+            border-color: #2563eb;
+            color: #ffffff;
+        }
+        .pt-btn-primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
+        .pt-seg {
+            display: inline-flex;
+            background: #f1f5f9;
+            padding: 3px;
+            border-radius: 8px;
+            border: 1px solid #e2e8f0;
+        }
+        .pt-seg a {
+            min-height: 30px;
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 600;
+            color: #475569;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+        }
+        .pt-seg a.active {
+            background: #ffffff;
+            color: #0f172a;
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+        }
+        .print-wrapper {
+            padding: 16px 12px 32px;
+        }
+
         <?php if($format == 'thermal'): ?>
         @import url('https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&display=swap');
         body {
             font-family: 'Courier Prime', monospace;
             background: #e2e8f0;
             color: #000;
-            padding: 20px;
+            margin: 0;
+            padding: 0;
         }
         .print-container {
             width: 100%;
@@ -131,7 +238,8 @@ if (($invoice['status'] ?? '') === 'Lunas') {
             font-family: 'Outfit', sans-serif;
             background: #f1f5f9;
             color: #1e293b;
-            padding: 20px;
+            margin: 0;
+            padding: 0;
         }
         .print-container {
             width: 100%;
@@ -154,13 +262,42 @@ if (($invoice['status'] ?? '') === 'Lunas') {
 
         @media print {
             @page { margin: 1cm; size: A4; }
-            body { padding: 0; background: #fff; }
+            .no-print { display: none !important; }
+            body { margin: 0; padding: 0; background: #fff; }
+            .print-wrapper { padding: 0 !important; margin: 0 !important; }
             .print-container { box-shadow: none; max-width: 100%; border:none; padding:0; }
             .total-box { -webkit-print-color-adjust: exact; print-color-adjust: exact; background-color: #3b82f6 !important; color: white !important; }
         }
     </style>
 </head>
 <body>
+    <nav class="print-toolbar no-print" aria-label="Navigasi cetak">
+        <div class="print-toolbar-inner">
+            <div class="pt-group">
+                <a href="<?= htmlspecialchars($back_url) ?>" class="pt-btn pt-btn-back">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+                    Kembali
+                </a>
+                <?php if ($home_url !== $back_url): ?>
+                <a href="<?= htmlspecialchars($home_url) ?>" class="pt-btn pt-btn-ghost">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+                    Halaman Utama
+                </a>
+                <?php endif; ?>
+            </div>
+            <div class="pt-group">
+                <div class="pt-seg" role="group" aria-label="Format cetak">
+                    <a href="<?= htmlspecialchars($thermal_url) ?>" class="<?= $format === 'thermal' ? 'active' : '' ?>">Thermal</a>
+                    <a href="<?= htmlspecialchars($a4_url) ?>" class="<?= $format !== 'thermal' ? 'active' : '' ?>">A4</a>
+                </div>
+                <button type="button" class="pt-btn pt-btn-primary" onclick="window.print()">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                    Cetak
+                </button>
+            </div>
+        </div>
+    </nav>
+    <div class="print-wrapper">
     <div class="print-container">
         <?php if($format == 'thermal'): ?>
             <!-- Layaout Thermal -->
@@ -188,6 +325,7 @@ if (($invoice['status'] ?? '') === 'Lunas') {
             
             <div class="divider"></div>
             
+            <div class="mb-2" style="font-size:12px;">
                 <strong>Nama:</strong> <?= htmlspecialchars($invoice['name']) ?><br>
                 <?php if(!empty($invoice['billing_company'])): ?>
                     <strong>Perusahaan:</strong> <?= htmlspecialchars($invoice['billing_company']) ?><br>
@@ -569,9 +707,14 @@ if (($invoice['status'] ?? '') === 'Lunas') {
             </div>
         <?php endif; ?>
     </div>
+    </div>
     
+    <?php if ($autoprint): ?>
     <script>
-        window.onload = function() { window.print(); }
+        window.addEventListener('load', function() {
+            setTimeout(function() { window.print(); }, 150);
+        });
     </script>
+    <?php endif; ?>
 </body>
 </html>

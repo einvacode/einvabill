@@ -212,7 +212,7 @@ $report_items = $stmt_list->fetchAll();
                         <div class="flex items-center justify-end gap-1.5">
                             <span class="ui-badge <?= $item['status'] == 'Lunas' ? 'ui-badge-signal' : 'ui-badge-danger' ?>"><?= htmlspecialchars($item['status']) ?></span>
                             <?php if($item['status'] == 'Lunas'): ?>
-                                <a href="index.php?page=invoice_print&id=<?= $item['invoice_id'] ?>&format=thermal" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kuitansi"><i class="fas fa-print"></i></a>
+                                <a href="index.php?page=invoice_print&id=<?= $item['invoice_id'] ?>&format=thermal" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kuitansi"><i class="fas fa-print"></i></a>
                             <?php endif; ?>
                         </div>
                     </td>

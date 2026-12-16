@@ -386,7 +386,15 @@ switch ($page) {
         $tenant_id = $_SESSION['tenant_id'] ?? 1;
         $invoice = $db->query("SELECT i.*, c.name, c.address, c.contact, c.package_name, c.customer_code, c.type as customer_type, c.created_by as customer_owner, c.collector_id FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE i.id = $inv_id AND i.tenant_id = $tenant_id")->fetch();
         if (!$invoice) {
-            echo "<div class='glass-panel p-5 text-center'><h1>Invoice Tidak Ditemukan</h1></div>";
+            $__back = htmlspecialchars(app_print_back_url());
+            $__home = htmlspecialchars(app_home_url());
+            echo "<div class='glass-panel p-5 text-center' style='max-width:480px;margin:40px auto;padding:32px;font-family:sans-serif;'>
+                    <h1>Invoice Tidak Ditemukan</h1>
+                    <div style='margin-top:20px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;'>
+                        <a href='$__back' style='padding:8px 16px;border:1px solid #cbd5e1;border-radius:8px;text-decoration:none;color:#0f172a;font-weight:600;'>&larr; Kembali</a>
+                        <a href='$__home' style='padding:8px 16px;background:#2563eb;border-radius:8px;text-decoration:none;color:#fff;font-weight:600;'>Halaman Utama</a>
+                    </div>
+                  </div>";
         } else {
             // Role-based Access Control for Print
             $u_id = $_SESSION['user_id'] ?? 0;
@@ -402,9 +410,15 @@ switch ($page) {
                 }
                 
                 if (!$is_allowed) {
-                    echo "<div class='glass-panel' style='padding:40px; text-align:center;'>
+                    $__back = htmlspecialchars(app_print_back_url());
+                    $__home = htmlspecialchars(app_home_url());
+                    echo "<div class='glass-panel' style='max-width:480px;margin:40px auto;padding:40px; text-align:center;font-family:sans-serif;'>
                             <h1 style='color:#ef4444;'>Akses Ditolak</h1>
                             <p>Anda hanya diperbolehkan mencetak nota untuk pelanggan Anda sendiri.</p>
+                            <div style='margin-top:20px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;'>
+                                <a href='$__back' style='padding:8px 16px;border:1px solid #cbd5e1;border-radius:8px;text-decoration:none;color:#0f172a;font-weight:600;'>&larr; Kembali</a>
+                                <a href='$__home' style='padding:8px 16px;background:#2563eb;border-radius:8px;text-decoration:none;color:#fff;font-weight:600;'>Halaman Utama</a>
+                            </div>
                           </div>";
                     exit;
                 }

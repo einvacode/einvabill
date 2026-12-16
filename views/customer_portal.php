@@ -292,7 +292,7 @@ $pwa_code = $customer ? (string) ($customer['customer_code'] ?: $customer['id'])
                             <?php else: ?>
                                 <span class="badge" style="background:rgba(239,68,68,0.15); color:var(--danger); border:1px solid rgba(239,68,68,0.3); font-size:10px;">Belum Lunas</span>
                             <?php endif; ?>
-                            <a href="index.php?page=customer_portal&code=<?= urlencode($code_input) ?>&action=print&id=<?= $inv['id'] ?>" target="_blank" class="btn btn-xs btn-ghost" style="padding:2px 8px; font-size:10px; border-radius:6px; border:1px solid var(--glass-border);">
+                            <a href="index.php?page=customer_portal&code=<?= urlencode($code_input) ?>&action=print&id=<?= $inv['id'] ?>" class="btn btn-xs btn-ghost" style="padding:2px 8px; font-size:10px; border-radius:6px; border:1px solid var(--glass-border);">
                                 <i class="fas fa-print"></i> Cetak
                             </a>
                         </div>

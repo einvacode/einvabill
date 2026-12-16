@@ -246,7 +246,7 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
         <button type="button" onclick="sendWAGateway('<?= $wa_num_paid ?>', <?= htmlspecialchars(json_encode($receipt_msg)) ?>, '<?= $success_data['wa_link'] ?>', this)" class="ui-btn ui-btn-wa w-full sm:w-auto">
             <i class="fab fa-whatsapp"></i> Kirim nota ke WhatsApp
         </button>
-        <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id'] ?? 0) ?>&format=thermal" target="_blank" class="ui-btn ui-btn-outline w-full sm:w-auto">
+        <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id'] ?? 0) ?>&format=thermal" class="ui-btn ui-btn-outline w-full sm:w-auto">
             <i class="fas fa-print"></i> Cetak struk pembayaran
         </a>
     </div>
@@ -420,7 +420,7 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
             </div>
 
             <div class="mt-auto flex gap-2 border-t border-solid border-border p-3">
-                <a href="index.php?page=invoice_print&id=<?= $rp['id'] ?>&format=thermal" target="_blank" class="ui-btn ui-btn-outline flex-1">
+                <a href="index.php?page=invoice_print&id=<?= $rp['id'] ?>&format=thermal" class="ui-btn ui-btn-outline flex-1">
                     <i class="fas fa-print"></i> Cetak kwitansi
                 </a>
                 <?php

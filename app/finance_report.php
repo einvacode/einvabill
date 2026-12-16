@@ -150,13 +150,23 @@ function fin_print_open(array $company, string $title, string $subtitle): void {
   .sign { display: flex; justify-content: flex-end; margin-top: 36px; }
   .sign div { text-align: center; width: 240px; }
   .sign .line { margin-top: 64px; border-top: 1px solid #111; padding-top: 4px; }
-  .toolbar { position: fixed; top: 12px; right: 12px; }
-  .toolbar button { padding: 8px 14px; border: 1px solid #111; background: #fff; cursor: pointer; font-size: 12px; }
+  .toolbar { position: fixed; top: 12px; right: 12px; left: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; pointer-events: none; }
+  .toolbar-group { display: flex; gap: 6px; pointer-events: auto; }
+  .toolbar a, .toolbar button { padding: 8px 14px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #111; cursor: pointer; font-size: 12px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  .toolbar button { border-color: #111; }
   @media print { .toolbar { display: none; } body { padding: 0; } }
 </style>
 </head>
 <body>
-<div class="toolbar"><button onclick="window.print()">Cetak / simpan PDF</button></div>
+<div class="toolbar">
+  <div class="toolbar-group">
+    <a href="<?= htmlspecialchars(app_print_back_url('index.php?page=admin_reports')) ?>">&larr; Kembali</a>
+    <a href="<?= htmlspecialchars(app_home_url()) ?>">Halaman Utama</a>
+  </div>
+  <div class="toolbar-group">
+    <button type="button" onclick="window.print()">Cetak / simpan PDF</button>
+  </div>
+</div>
 <div class="head">
   <div style="display:flex; gap:14px; align-items:center;">
     <?php if ($logo): ?><img src="<?= htmlspecialchars($logo) ?>" alt=""><?php endif; ?>

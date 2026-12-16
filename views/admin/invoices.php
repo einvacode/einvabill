@@ -91,7 +91,7 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
     <div class="flex flex-wrap gap-2">
         <button onclick="sendWAGateway('<?= $wa_num_paid ?>', <?= htmlspecialchars(json_encode($success_data['wa_text'])) ?>, '<?= $success_data['wa_link'] ?>', this)" class="ui-btn ui-btn-sm ui-btn-wa w-full sm:w-auto"><i class="fab fa-whatsapp"></i> Kirim kuitansi WhatsApp</button>
         <?php if (!empty($_GET['last_id'])): ?>
-        <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id']) ?>&format=thermal" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline w-full sm:w-auto"><i class="fas fa-print"></i> Cetak struk</a>
+        <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id']) ?>&format=thermal" class="ui-btn ui-btn-sm ui-btn-outline w-full sm:w-auto"><i class="fas fa-print"></i> Cetak struk</a>
         <?php endif; ?>
     </div>
 </div>
@@ -522,9 +522,15 @@ if ($action === 'print') {
         }
         
         if (!$is_allowed) {
+            $__back = htmlspecialchars(app_print_back_url('index.php?page=admin_invoices'));
+            $__home = htmlspecialchars(app_home_url());
             echo "<div class='ui-card p-10 text-center'>
                     <h2 class='m-0 text-xl font-bold text-danger'>Akses ditolak</h2>
                     <p class='mt-2 mb-0 text-sm text-muted-foreground'>Anda hanya diperbolehkan mencetak nota untuk pelanggan Anda sendiri atau tagihan untuk Anda sendiri.</p>
+                    <div class='mt-5 flex justify-center gap-2'>
+                        <a href='$__back' class='ui-btn ui-btn-outline'>&larr; Kembali</a>
+                        <a href='$__home' class='ui-btn ui-btn-primary'>Halaman Utama</a>
+                    </div>
                   </div>";
             exit;
         }
@@ -1024,7 +1030,7 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                     </div>
                 <?php endif; ?>
 
-                <a href="index.php?page=admin_invoices&action=print&id=<?= $inv['id'] ?>" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak nota">
+                <a href="index.php?page=admin_invoices&action=print&id=<?= $inv['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak nota">
                     <i class="fas fa-print"></i>
                 </a>
 
@@ -1243,7 +1249,7 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                                 <button type="button" onclick="sendWAGateway('<?= $wa_number ?>', <?= htmlspecialchars(json_encode($msg)) ?>, 'https://api.whatsapp.com/send?phone=<?= $wa_number ?>&text=<?= $wa_text ?>', this)" class="ui-btn ui-btn-sm ui-btn-wa" title="Kirim WhatsApp"><i class="fab fa-whatsapp"></i></button>
                             <?php endif; ?>
 
-                            <a href="index.php?page=admin_invoices&action=print&id=<?= $inv['id'] ?>" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak nota"><i class="fas fa-print"></i></a>
+                            <a href="index.php?page=admin_invoices&action=print&id=<?= $inv['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak nota"><i class="fas fa-print"></i></a>
 
                             <?php
                                 $check_owner = $db->query("SELECT created_by FROM customers WHERE id = " . intval($inv['customer_id']))->fetchColumn();

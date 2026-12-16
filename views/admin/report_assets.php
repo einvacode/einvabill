@@ -41,10 +41,25 @@ if ($is_print) {
             th { background: #f1f5f9; text-align: left; padding: 12px; font-size: 11px; border-bottom: 2px solid #cbd5e1; }
             td { padding: 12px; font-size: 12px; border-bottom: 1px solid #e2e8f0; }
             .badge { padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: 700; color: white; }
-            @media print { .no-print { display: none; } }
+            .no-print-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; }
+            .no-print-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; }
+            .no-print-btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+            @media print { .no-print { display: none !important; } body { padding: 0; } }
         </style>
     </head>
-    <body onload="window.print()">
+    <body>
+        <div class="no-print no-print-bar">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <a href="<?= htmlspecialchars(app_print_back_url('index.php?page=admin_report_assets')) ?>" class="no-print-btn">&larr; Kembali</a>
+                <a href="<?= htmlspecialchars(app_home_url()) ?>" class="no-print-btn">Halaman Utama</a>
+            </div>
+            <button type="button" onclick="window.print()" class="no-print-btn no-print-btn-primary">Cetak</button>
+        </div>
+        <script>
+            window.addEventListener('load', function() {
+                setTimeout(function() { window.print(); }, 150);
+            });
+        </script>
         <div class="report-header">
             <div style="display:flex; align-items:center; gap:20px;">
                 <?php if($logo_src): ?><img src="<?= $logo_src ?>" style="max-height:60px;"><?php endif; ?>
@@ -139,7 +154,7 @@ if ($is_print) {
         <p class="m-0 mt-1 text-sm text-muted-foreground">Unit perangkat, utilisasi kapasitas, dan nilai perolehan aset.</p>
     </div>
     <div class="flex flex-wrap gap-2">
-        <a href="index.php?page=admin_report_assets&action=print" target="_blank" class="ui-btn ui-btn-primary"><i class="fas fa-print"></i> Cetak laporan formal</a>
+        <a href="index.php?page=admin_report_assets&action=print" class="ui-btn ui-btn-primary"><i class="fas fa-print"></i> Cetak laporan formal</a>
     </div>
 </div>
 

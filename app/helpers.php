@@ -224,3 +224,114 @@ if (!function_exists('app_version_info')) {
         return $info;
     }
 }
+
+if (!function_exists('app_home_url')) {
+    /**
+     * Resolve the default main page URL for the current user or customer portal context.
+     */
+    function app_home_url(): string {
+        if (($_GET['page'] ?? '') === 'customer_portal') {
+            $code = trim((string) ($_GET['code'] ?? ''));
+            return 'index.php?page=customer_portal' . ($code !== '' ? '&code=' . rawurlencode($code) : '');
+        }
+        $role = $_SESSION['user_role'] ?? '';
+        switch ($role) {
+            case 'admin':
+            case 'bendahara':
+                return 'index.php?page=admin_dashboard';
+            case 'collector':
+                return 'index.php?page=collector';
+            case 'partner':
+                return 'index.php?page=partner';
+            default:
+                return 'index.php';
+        }
+    }
+}
+
+if (!function_exists('app_sanitize_back_url')) {
+    /**
+     * Validate and normalize a back URL so it stays within this app and never loops to a print screen.
+     */
+    function app_sanitize_back_url(?string $candidate): ?string {
+        if ($candidate === null) {
+            return null;
+        }
+        $candidate = trim($candidate);
+        if ($candidate === '' || preg_match('/[\r\n\0\\\\]/', $candidate)) {
+            return null;
+        }
+
+        $relative = null;
+        if (strpos($candidate, '//') !== 0 && strpos($candidate, '://') === false) {
+            if ($candidate === 'index.php' || strpos($candidate, 'index.php?') === 0) {
+                $relative = $candidate;
+            } else {
+                return null;
+            }
+        } else {
+            $parts = @parse_url($candidate);
+            if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+                return null;
+            }
+            $scheme = strtolower((string) $parts['scheme']);
+            if (!in_array($scheme, ['http', 'https'], true)) {
+                return null;
+            }
+
+            $http_host_raw = trim((string) ($_SERVER['HTTP_HOST'] ?? ''));
+            if ($http_host_raw === '') {
+                return null;
+            }
+            $host_parts = @parse_url('http://' . $http_host_raw);
+            if (!is_array($host_parts) || empty($host_parts['host'])) {
+                return null;
+            }
+            if (strtolower((string) $parts['host']) !== strtolower((string) $host_parts['host'])) {
+                return null;
+            }
+            if (isset($parts['port'], $host_parts['port']) && intval($parts['port']) !== intval($host_parts['port'])) {
+                return null;
+            }
+
+            $path = (string) ($parts['path'] ?? '/');
+            $script_name = (string) ($_SERVER['SCRIPT_NAME'] ?? '');
+            $is_valid_path = ($path === '/' || $path === 'index.php' || substr($path, -10) === '/index.php' || ($script_name !== '' && $path === $script_name));
+            if (!$is_valid_path) {
+                return null;
+            }
+
+            $relative = 'index.php' . (isset($parts['query']) && $parts['query'] !== '' ? '?' . $parts['query'] : '');
+        }
+
+        $query_str = (string) (@parse_url($relative, PHP_URL_QUERY) ?? '');
+        $q = [];
+        if ($query_str !== '') {
+            parse_str($query_str, $q);
+        }
+        $q_page = (string) ($q['page'] ?? '');
+        $q_action = (string) ($q['action'] ?? '');
+        if ($q_page === 'invoice_print' || in_array($q_action, ['print', 'print_profit_loss', 'print_position'], true)) {
+            return null;
+        }
+
+        return $relative;
+    }
+}
+
+if (!function_exists('app_print_back_url')) {
+    /**
+     * Pick the safest return URL for a print view from ?back=, HTTP_REFERER, or fallback/home.
+     */
+    function app_print_back_url(string $fallback = ''): string {
+        $from_param = app_sanitize_back_url(isset($_GET['back']) ? (string) $_GET['back'] : null);
+        if ($from_param !== null) {
+            return $from_param;
+        }
+        $from_referer = app_sanitize_back_url(isset($_SERVER['HTTP_REFERER']) ? (string) $_SERVER['HTTP_REFERER'] : null);
+        if ($from_referer !== null) {
+            return $from_referer;
+        }
+        return $fallback !== '' ? $fallback : app_home_url();
+    }
+}

@@ -596,7 +596,7 @@ $packages_all = array_merge($my_packages, $isp_packages);
     </div>
     <div class="mt-4 flex flex-col gap-2 sm:flex-row">
         <button type="button" onclick="sendWAGateway('<?= htmlspecialchars($success_data['wa_num'], ENT_QUOTES) ?>', <?= htmlspecialchars(json_encode($success_data['wa_msg']), ENT_QUOTES) ?>, '<?= htmlspecialchars($success_data['wa_link'], ENT_QUOTES) ?>', this)" class="ui-btn ui-btn-wa w-full sm:w-auto"><i class="fab fa-whatsapp"></i> Kirim notifikasi WA</button>
-        <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id'] ?? 0) ?>&format=thermal" target="_blank" class="ui-btn ui-btn-outline w-full sm:w-auto"><i class="fas fa-print"></i> Cetak kuitansi</a>
+        <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id'] ?? 0) ?>&format=thermal" class="ui-btn ui-btn-outline w-full sm:w-auto"><i class="fas fa-print"></i> Cetak kuitansi</a>
     </div>
 </div>
 <?php endif; ?>
@@ -799,7 +799,7 @@ function switchImportTab(t){
                                 <td class="px-3 py-3 tabular-nums text-muted-foreground whitespace-nowrap"><?= date('d/m/y H:i', strtotime($tr['payment_date'])) ?></td>
                                 <td class="px-3 py-3 text-right font-bold tabular-nums text-signal whitespace-nowrap">Rp <?= number_format($tr['paid_amount'], 0, ',', '.') ?></td>
                                 <td class="px-4 py-3 text-right sm:px-5">
-                                    <a href="index.php?page=invoice_print&id=<?= $tr['id'] ?>&format=thermal" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kuitansi"><i class="fas fa-print"></i></a>
+                                    <a href="index.php?page=invoice_print&id=<?= $tr['id'] ?>&format=thermal" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kuitansi"><i class="fas fa-print"></i></a>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
@@ -954,7 +954,7 @@ function switchImportTab(t){
                                     <span class="ui-badge <?= ($inv['status'] === 'Lunas' ? 'ui-badge-signal' : ($is_cicil_p ? 'ui-badge-accent' : 'ui-badge-danger')) ?>"><?= $inv['status'] === 'Lunas' ? 'Lunas' : ($is_cicil_p ? 'Cicilan' : htmlspecialchars($inv['status'])) ?></span>
                                 </td>
                                 <td class="px-4 py-3 text-right sm:px-5">
-                                    <a href="index.php?page=invoice_print&id=<?= $inv['id'] ?>" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak"><i class="fas fa-print"></i></a>
+                                    <a href="index.php?page=invoice_print&id=<?= $inv['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak"><i class="fas fa-print"></i></a>
                                 </td>
                             </tr>
                         <?php endforeach; ?>

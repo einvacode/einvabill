@@ -496,7 +496,7 @@ $coll_tab = $_GET['tab'] ?? 'tugas';
                 <i class="fab fa-whatsapp"></i> Kirim kwitansi
             </button>
         <?php endif; ?>
-        <a href="index.php?page=invoice_print&id=<?= $last_id ?>&format=thermal" target="_blank" class="ui-btn ui-btn-outline flex-1 sm:flex-none">
+        <a href="index.php?page=invoice_print&id=<?= $last_id ?>&format=thermal" class="ui-btn ui-btn-outline flex-1 sm:flex-none">
             <i class="fas fa-print"></i> Cetak struk
         </a>
     </div>
@@ -606,7 +606,7 @@ $coll_tab = $_GET['tab'] ?? 'tugas';
         <button onclick="sendWAGateway('<?= $success_data['wa_num'] ?>', <?= htmlspecialchars(json_encode($success_data['wa_link_msg'])) ?>, 'https://api.whatsapp.com/send?phone=<?= $success_data['wa_num'] ?>&text=<?= urlencode($success_data['wa_link_msg']) ?>', this)" class="ui-btn ui-btn-wa flex-1 sm:flex-none">
             <i class="fab fa-whatsapp"></i> Kirim nota WA
         </button>
-        <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id'] ?? 0) ?>&format=thermal" target="_blank" class="ui-btn ui-btn-outline flex-1 sm:flex-none">
+        <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id'] ?? 0) ?>&format=thermal" class="ui-btn ui-btn-outline flex-1 sm:flex-none">
             <i class="fas fa-print"></i> Cetak struk
         </a>
     </div>
@@ -1180,7 +1180,7 @@ $coll_tab = $_GET['tab'] ?? 'tugas';
                             <i class="fab fa-whatsapp"></i>
                         </button>
                     <?php endif; ?>
-                    <a href="<?= $receipt_link ?>" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kwitansi" aria-label="Cetak kwitansi">
+                    <a href="<?= $receipt_link ?>" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kwitansi" aria-label="Cetak kwitansi">
                         <i class="fas fa-print"></i>
                     </a>
                 </div>

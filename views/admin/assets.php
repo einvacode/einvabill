@@ -95,7 +95,10 @@ function generateAssetCode($db, $tenant_id, $category) {
 if (($action ?? 'list') === 'print') {
     $assets = $db->query("SELECT a.*, p.name as parent_name FROM infrastructure_assets a LEFT JOIN infrastructure_assets p ON a.parent_id = p.id WHERE 1=1 $scope_where ORDER BY a.type DESC, a.name ASC")->fetchAll();
     $company_name = $_SESSION['company_name'] ?? 'Perusahaan';
-    echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Daftar Aset</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#111}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border:1px solid #ddd;padding:8px;font-size:12px;text-align:left}th{background:#f5f5f5}h2,h3{margin:0 0 8px} .meta{font-size:12px;color:#666;margin-bottom:12px}</style></head><body>';
+    $__back = htmlspecialchars(app_print_back_url('index.php?page=admin_assets'));
+    $__home = htmlspecialchars(app_home_url());
+    echo '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Daftar Aset</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#111}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border:1px solid #ddd;padding:8px;font-size:12px;text-align:left}th{background:#f5f5f5}h2,h3{margin:0 0 8px}.meta{font-size:12px;color:#666;margin-bottom:12px}.no-print-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:18px;padding-bottom:12px;border-bottom:1px solid #e2e8f0}.no-print-btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}.no-print-btn-primary{background:#2563eb;border-color:#2563eb;color:#fff}@media print{.no-print{display:none!important}body{padding:0}}</style></head><body>';
+    echo '<div class="no-print no-print-bar"><div style="display:flex;gap:8px;flex-wrap:wrap;"><a href="' . $__back . '" class="no-print-btn">&larr; Kembali</a><a href="' . $__home . '" class="no-print-btn">Halaman Utama</a></div><button type="button" onclick="window.print()" class="no-print-btn no-print-btn-primary">Cetak</button></div>';
     echo '<h2>Daftar Aset</h2>';
     echo '<div class="meta">Periode: ' . date('d-m-Y') . '</div>';
     echo '<div class="meta">Perusahaan: ' . htmlspecialchars($company_name) . '</div>';
@@ -121,7 +124,7 @@ if (($action ?? 'list') === 'print') {
         echo '</tr>';
     }
     echo '</tbody></table>';
-    echo '<script>window.print();</script></body></html>';
+    echo '<script>window.addEventListener("load", function() { setTimeout(function() { window.print(); }, 150); });</script></body></html>';
     exit;
 }
 
@@ -395,7 +398,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } catch (Exception $e) {}
             }
 
-            header("Location: index.php?page=admin_invoices&action=print&id=$invoice_id");
+            $back_after_create = (($_POST['created_via'] ?? '') === 'external') ? 'index.php?page=admin_create_invoice&tab=history' : 'index.php?page=admin_assets';
+            header("Location: index.php?page=admin_invoices&action=print&id=$invoice_id&back=" . rawurlencode($back_after_create));
             exit;
         } else {
             header("Location: index.php?page=admin_assets&msg=forbidden");
@@ -643,7 +647,7 @@ $active_assets = $db->query("SELECT COUNT(*) FROM infrastructure_assets a WHERE 
         <h2 class="m-0 text-xl font-bold sm:text-2xl">Register aset perusahaan</h2>
     </div>
     <div class="compact-toolbar flex flex-wrap gap-2">
-        <button class="ui-btn ui-btn-outline" onclick="window.open('index.php?page=admin_assets&action=print','_blank')"><i class="fas fa-print"></i> Export / cetak</button>
+        <button class="ui-btn ui-btn-outline" onclick="window.location.href='index.php?page=admin_assets&action=print'"><i class="fas fa-print"></i> Export / cetak</button>
         <button class="ui-btn ui-btn-primary" onclick="showAssetModal()"><i class="fas fa-plus"></i> Tambah aset</button>
     </div>
 </div>

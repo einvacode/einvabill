@@ -159,7 +159,7 @@ $partner_invoices = $stmt_inv->fetchAll();
                             <span class="ui-badge <?= $p_inv['status'] == 'Lunas' ? 'ui-badge-signal' : ($is_cicil_isp ? 'ui-badge-accent' : 'ui-badge-danger') ?>"><?= $p_inv['status'] == 'Lunas' ? 'Lunas' : ($is_cicil_isp ? 'Cicilan' : htmlspecialchars($p_inv['status'])) ?></span>
                         </td>
                         <td class="px-4 py-3 text-right">
-                            <a href="index.php?page=invoice_print&id=<?= $p_inv['id'] ?>" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak"><i class="fas fa-print"></i></a>
+                            <a href="index.php?page=invoice_print&id=<?= $p_inv['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak"><i class="fas fa-print"></i></a>
                         </td>
                     </tr>
                     <?php endforeach; ?>
@@ -201,7 +201,7 @@ $partner_invoices = $stmt_inv->fetchAll();
                 </div>
             </div>
             <div class="mt-3">
-                <a href="index.php?page=invoice_print&id=<?= $p_inv['id'] ?>" target="_blank" class="ui-btn ui-btn-outline w-full"><i class="fas fa-print"></i> Cetak struk pembayaran</a>
+                <a href="index.php?page=invoice_print&id=<?= $p_inv['id'] ?>" class="ui-btn ui-btn-outline w-full"><i class="fas fa-print"></i> Cetak struk pembayaran</a>
             </div>
         </div>
         <?php endforeach; ?>

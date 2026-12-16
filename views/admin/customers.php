@@ -59,7 +59,7 @@ if ($sid_param > 0 && (isset($_GET['sid']) || (($_GET['msg'] ?? '') === 'bulk_pa
         <div class="flex flex-wrap gap-2">
             <button onclick="sendWAGateway('<?= $wa_num_paid ?>', <?= htmlspecialchars(json_encode($receipt_msg)) ?>, '<?= $success_data['wa_link'] ?>', this)" class="ui-btn ui-btn-sm ui-btn-wa"><i class="fab fa-whatsapp"></i> Kirim WA</button>
             <?php if (!empty($_GET['last_id'])): ?>
-                <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id']) ?>&format=thermal" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline"><i class="fas fa-print"></i> Cetak struk</a>
+                <a href="index.php?page=invoice_print&id=<?= intval($_GET['last_id']) ?>&format=thermal" class="ui-btn ui-btn-sm ui-btn-outline"><i class="fas fa-print"></i> Cetak struk</a>
             <?php endif; ?>
         </div>
     </div>
@@ -2078,7 +2078,7 @@ document.addEventListener("DOMContentLoaded", () => {
                                             ?>
                                         <button onclick="sendWAGateway('<?= $wa_raw ?>', <?= htmlspecialchars(json_encode($wa_msg)) ?>, '<?= $wa_fallback ?>', this)" class="ui-btn ui-btn-sm ui-btn-wa" title="Kirim pengingat WA"><i class="fab fa-whatsapp"></i></button>
                                         <button type="button" onclick="CustomersPage.showInstallmentModal(<?= intval($id) ?>, '<?= addslashes($c['name']) ?>', 1, <?= $ui_rem ?>, <?= $ui_rem ?>, <?= intval($ui['id']) ?>)" class="ui-btn ui-btn-sm ui-btn-primary" title="Bayar lunas atau cicil tagihan ini"><i class="fas fa-check"></i> Bayar / Cicil</button>
-                                        <a href="index.php?page=invoice_print&id=<?= $ui['id'] ?>&format=thermal" target="_blank" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak struk / nota"><i class="fas fa-print"></i></a>
+                                        <a href="index.php?page=invoice_print&id=<?= $ui['id'] ?>&format=thermal" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak struk / nota"><i class="fas fa-print"></i></a>
                                         <?php if ($ui_paid > 0): ?>
                                             <a data-method="post" href="index.php?page=admin_invoices&action=unpay&id=<?= $ui['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline text-danger" onclick="return confirm('Reset cicilan pada tagihan ini?')" title="Reset cicilan"><i class="fas fa-undo"></i></a>
                                         <?php endif; ?>
