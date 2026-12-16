@@ -2109,6 +2109,13 @@ document.addEventListener("DOMContentLoaded", () => {
                         <?php if(empty($history)): ?>
                             <tr><td colspan="4" class="px-5 py-8 text-center text-sm text-muted-foreground">Belum ada riwayat pembayaran.</td></tr>
                         <?php endif; ?>
+                        <?php
+                            $det_role = app_scope_role();
+                            $det_uid = intval($_SESSION['user_id'] ?? 0);
+                            $can_edit_pay_hist = ($det_role === 'admin')
+                                || ($det_role === 'partner' && intval($c['created_by'] ?? 0) === $det_uid)
+                                || ($det_role === 'collector' && intval($c['collector_id'] ?? 0) === $det_uid);
+                        ?>
                         <?php foreach($history as $h): ?>
                             <tr class="border-t border-solid border-border">
                                 <td class="px-4 py-3">
@@ -2121,7 +2128,23 @@ document.addEventListener("DOMContentLoaded", () => {
                                         <span class="ml-1 ui-badge <?= ($h['invoice_status'] ?? '') === 'Lunas' ? 'ui-badge-signal' : 'ui-badge-accent' ?>"><?= ($h['invoice_status'] ?? '') === 'Lunas' ? 'Cicilan (Lunas)' : 'Cicilan' ?></span>
                                     <?php endif; ?>
                                 </td>
-                                <td class="px-4 py-3 tabular-nums"><?= date('d/m/Y H:i', strtotime($h['payment_date'])) ?></td>
+                                <td class="px-4 py-3 tabular-nums">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span><?= date('d/m/Y H:i', strtotime($h['payment_date'])) ?></span>
+                                        <?php if ($can_edit_pay_hist):
+                                            $edit_hist_opts = [
+                                                'paymentId' => (int)$h['id'],
+                                                'invoiceId' => (int)$h['invoice_id'],
+                                                'currentDate' => $h['payment_date'],
+                                                'label' => $c['name'] . ' · INV-' . str_pad((string)$h['invoice_id'], 5, '0', STR_PAD_LEFT),
+                                            ];
+                                        ?>
+                                            <button type="button" onclick='openEditPaymentDateModal(<?= json_encode($edit_hist_opts, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline" title="Ubah tanggal bayar">
+                                                <i class="fas fa-calendar-alt"></i>
+                                            </button>
+                                        <?php endif; ?>
+                                    </div>
+                                </td>
                                 <td class="px-4 py-3 text-[13px]"><?= htmlspecialchars($h['receiver_name'] ?: 'System') ?></td>
                             </tr>
                         <?php endforeach; ?>
@@ -2336,6 +2359,11 @@ document.querySelector('input[name="num_months"]').addEventListener('input', fun
                 </div>
             </label>
 
+            <label class="mb-3 block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal bayar</span>
+                <input type="date" name="payment_date" id="instPayDateInput" class="form-control" value="<?= date('Y-m-d') ?>" data-today="<?= date('Y-m-d') ?>" required>
+            </label>
+
             <div class="mb-5 rounded-md bg-muted p-4">
                 <div class="flex items-center justify-between gap-2">
                     <div class="text-xs font-medium text-muted-foreground">Diterima sekarang</div>
@@ -2411,6 +2439,8 @@ if (!window.CustomersPage) window.CustomersPage = {};
         if (mIn) { mIn.max = instState.totalMonths; mIn.value = instState.totalMonths; }
         const aIn = document.getElementById('instPayAmountInput');
         if (aIn) { aIn.max = instState.totalOwed; aIn.value = instState.totalOwed; }
+        const dIn = document.getElementById('instPayDateInput');
+        if (dIn && dIn.dataset.today) { dIn.value = dIn.dataset.today; }
         ns.updateInstFromAmount();
         document.getElementById('custInstallmentModal').style.display = 'flex';
     };

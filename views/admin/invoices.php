@@ -51,7 +51,19 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
         $status_wa = ($tunggakan_val > 0) ? "CICILAN / LUNAS SEBAGIAN (Sisa tunggakan: $tunggakan_display)" : "LUNAS SEPENUHNYA";
         
         $portal_link = $base_url . "/index.php?page=customer_portal&code=" . ($success_data['customer_code'] ?: $success_data['id']);
-        $nota_link = $portal_link . "&action=print&id=" . intval($_GET['last_id'] ?? 0);
+        $last_id_paid = intval($_GET['last_id'] ?? 0);
+        $nota_link = $portal_link . "&action=print&id=" . $last_id_paid;
+        $paid_time_display = date('d/m/Y H:i') . ' WIB';
+        if ($last_id_paid > 0) {
+            try {
+                $st_pt = $db->prepare("SELECT payment_date FROM payments WHERE invoice_id = ? ORDER BY payment_date DESC, id DESC LIMIT 1");
+                $st_pt->execute([$last_id_paid]);
+                $pt_val = $st_pt->fetchColumn();
+                if ($pt_val) {
+                    $paid_time_display = date('d/m/Y H:i', strtotime($pt_val)) . ' WIB';
+                }
+            } catch (Exception $e) {}
+        }
         
         $receipt_msg = parse_wa_template($wa_tpl_paid, [
             'name' => $success_data['name'],
@@ -60,7 +72,7 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
             'package' => ($success_data['package_name'] ?: '-'),
             'period' => $months_paid . ' Tagihan',
             'tunggakan' => $tunggakan_val,
-            'payment_time' => date('d/m/Y H:i') . ' WIB',
+            'payment_time' => $paid_time_display,
             'admin_name' => $_SESSION['user_name'],
             'company_name' => $settings['company_name'],
             'portal_link' => $portal_link,
@@ -223,9 +235,9 @@ if ($action === 'edit_post' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     
     $tenant_id = $_SESSION['tenant_id'] ?? 1;
     $scope_check = "";
-    if ($_SESSION['user_role'] === 'partner') {
+    if ($u_role === 'partner') {
         $scope_check = " AND (SELECT created_by FROM customers WHERE id = invoices.customer_id) = $u_id";
-    } elseif ($_SESSION['user_role'] === 'collector') {
+    } elseif ($u_role === 'collector') {
         $scope_check = " AND (SELECT collector_id FROM customers WHERE id = invoices.customer_id) = $u_id";
     }
     
@@ -233,6 +245,32 @@ if ($action === 'edit_post' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     
     if ($check_i) {
         $db->prepare("UPDATE invoices SET amount=?, discount=?, due_date=? WHERE id=? AND tenant_id=?")->execute([$amount, $discount, $due_date, $id, $tenant_id]);
+
+        $edit_pay_id = intval($_POST['payment_id'] ?? 0);
+        $raw_pay_date = trim((string)($_POST['payment_date'] ?? ''));
+        $raw_pay_time = trim((string)($_POST['payment_time'] ?? ''));
+        if ($edit_pay_id > 0 && $raw_pay_date !== '') {
+            $st_p = $db->prepare("SELECT p.id, p.invoice_id, p.amount, p.payment_date, c.name AS customer_name FROM payments p JOIN invoices i ON i.id = p.invoice_id LEFT JOIN customers c ON c.id = i.customer_id WHERE p.id = ? AND p.invoice_id = ? AND i.tenant_id = ? AND (p.tenant_id = ? OR p.tenant_id IS NULL) LIMIT 1");
+            $st_p->execute([$edit_pay_id, $id, $tenant_id, $tenant_id]);
+            $pay_row = $st_p->fetch(PDO::FETCH_ASSOC);
+            if ($pay_row) {
+                $new_pay_dt = normalize_payment_datetime($raw_pay_date, $raw_pay_time, (string)($pay_row['payment_date'] ?? ''));
+                if ($new_pay_dt !== null) {
+                    $db->prepare("UPDATE payments SET payment_date = ? WHERE id = ? AND invoice_id = ?")->execute([$new_pay_dt, $edit_pay_id, $id]);
+                    if (function_exists('cash_balances_flush')) cash_balances_flush();
+                    if ($new_pay_dt !== (string)$pay_row['payment_date']) {
+                        audit_log(
+                            $db,
+                            'payment_date_update',
+                            'payments',
+                            $edit_pay_id,
+                            'Mengubah tanggal bayar INV-' . str_pad((string)$id, 5, '0', STR_PAD_LEFT) . ' atas nama ' . ($pay_row['customer_name'] ?: '-') . ' dari ' . date('d/m/Y H:i', strtotime($pay_row['payment_date'])) . ' menjadi ' . date('d/m/Y H:i', strtotime($new_pay_dt)),
+                            ['invoice_id' => $id, 'old_payment_date' => $pay_row['payment_date'], 'new_payment_date' => $new_pay_dt, 'amount' => (float)$pay_row['amount']]
+                        );
+                    }
+                }
+            }
+        }
     } else {
         header("Location: index.php?page=admin_invoices&msg=forbidden");
         exit;
@@ -244,6 +282,114 @@ if ($action === 'edit_post' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         header("Location: index.php?page=admin_invoices&msg=updated");
     }
+    exit;
+}
+
+if ($action === 'update_payment_date' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $tenant_id = (int)($_SESSION['tenant_id'] ?? 1);
+    $u_id = (int)$_SESSION['user_id'];
+    $u_role = app_scope_role();
+
+    $raw_return = trim((string)($_POST['return_url'] ?? ''));
+    if ($raw_return !== '' && preg_match('/^index\.php(\?[^\r\n]*)?$/', $raw_return) && strpos($raw_return, '://') === false && strpos($raw_return, '//') === false) {
+        $return_url = $raw_return;
+    } else {
+        $return_url = 'index.php?page=admin_invoices';
+    }
+
+    $build_redirect = static function (string $base_url, string $msg_val): string {
+        $parts = parse_url($base_url);
+        $path = $parts['path'] ?? 'index.php';
+        $q = [];
+        if (!empty($parts['query'])) {
+            parse_str($parts['query'], $q);
+        }
+        $q['msg'] = $msg_val;
+        return $path . '?' . http_build_query($q);
+    };
+
+    $payment_id = intval($_POST['payment_id'] ?? 0);
+    $invoice_id = intval($_POST['invoice_id'] ?? 0);
+    $raw_date = (string)($_POST['payment_date'] ?? '');
+    $raw_time = (string)($_POST['payment_time'] ?? '');
+
+    $pay = null;
+    if ($payment_id > 0) {
+        $st = $db->prepare("
+            SELECT p.id, p.invoice_id, p.amount, p.payment_date, p.received_by,
+                   i.customer_id, c.name AS customer_name, c.created_by, c.collector_id
+            FROM payments p
+            JOIN invoices i ON i.id = p.invoice_id
+            LEFT JOIN customers c ON c.id = i.customer_id
+            WHERE p.id = ? AND i.tenant_id = ? AND (p.tenant_id = ? OR p.tenant_id IS NULL)
+            LIMIT 1
+        ");
+        $st->execute([$payment_id, $tenant_id, $tenant_id]);
+        $pay = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+    } elseif ($invoice_id > 0) {
+        $st = $db->prepare("
+            SELECT p.id, p.invoice_id, p.amount, p.payment_date, p.received_by,
+                   i.customer_id, c.name AS customer_name, c.created_by, c.collector_id
+            FROM payments p
+            JOIN invoices i ON i.id = p.invoice_id
+            LEFT JOIN customers c ON c.id = i.customer_id
+            WHERE p.invoice_id = ? AND i.tenant_id = ? AND (p.tenant_id = ? OR p.tenant_id IS NULL)
+            ORDER BY p.payment_date DESC, p.id DESC
+            LIMIT 1
+        ");
+        $st->execute([$invoice_id, $tenant_id, $tenant_id]);
+        $pay = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    if (!$pay) {
+        header("Location: " . $build_redirect($return_url, 'forbidden'));
+        exit;
+    }
+
+    $is_allowed = false;
+    if ($u_role === 'admin') {
+        $is_allowed = true;
+    } elseif ($u_role === 'partner' && (int)($pay['created_by'] ?? 0) === $u_id) {
+        $is_allowed = true;
+    } elseif ($u_role === 'collector' && (int)($pay['collector_id'] ?? 0) === $u_id) {
+        $is_allowed = true;
+    }
+
+    if (!$is_allowed) {
+        header("Location: " . $build_redirect($return_url, 'forbidden'));
+        exit;
+    }
+
+    $new_payment_date = normalize_payment_datetime($raw_date, $raw_time, (string)($pay['payment_date'] ?? ''));
+    if ($new_payment_date === null) {
+        header("Location: " . $build_redirect($return_url, 'invalid_payment_date'));
+        exit;
+    }
+
+    $db->prepare("UPDATE payments SET payment_date = ? WHERE id = ? AND invoice_id = ?")
+       ->execute([$new_payment_date, (int)$pay['id'], (int)$pay['invoice_id']]);
+
+    if (function_exists('cash_balances_flush')) {
+        cash_balances_flush();
+    }
+
+    if ($new_payment_date !== (string)$pay['payment_date']) {
+        audit_log(
+            $db,
+            'payment_date_update',
+            'payments',
+            (int)$pay['id'],
+            'Mengubah tanggal bayar INV-' . str_pad((string)$pay['invoice_id'], 5, '0', STR_PAD_LEFT) . ' atas nama ' . ($pay['customer_name'] ?: '-') . ' dari ' . date('d/m/Y H:i', strtotime($pay['payment_date'])) . ' menjadi ' . date('d/m/Y H:i', strtotime($new_payment_date)),
+            [
+                'invoice_id' => (int)$pay['invoice_id'],
+                'old_payment_date' => $pay['payment_date'],
+                'new_payment_date' => $new_payment_date,
+                'amount' => (float)$pay['amount'],
+            ]
+        );
+    }
+
+    header("Location: " . $build_redirect($return_url, 'payment_date_updated'));
     exit;
 }
 
@@ -276,7 +422,8 @@ if ($action === 'mark_paid') {
         $pay_now = ($raw_pay > 0) ? min($raw_pay, $remaining) : $remaining;
 
         $receiver_id = $_SESSION['user_id'];
-        $payment_date = date('Y-m-d H:i:s');
+        $posted_pay_date = trim((string)($_POST['payment_date'] ?? ''));
+        $payment_date = ($posted_pay_date !== '' ? normalize_payment_datetime($posted_pay_date) : null) ?? date('Y-m-d H:i:s');
         
         if ($pay_now > 0) {
             $new_paid = $already_paid + $pay_now;
@@ -308,7 +455,8 @@ if ($action === 'mark_paid_bulk' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $num_months = max(1, intval($_POST['num_months'] ?? 1));
     $raw_pay_amount = isset($_POST['pay_amount']) ? floatval(preg_replace('/[^0-9]/', '', (string)$_POST['pay_amount'])) : 0;
     $receiver_id = $_SESSION['user_id'];
-    $payment_date = date('Y-m-d H:i:s');
+    $posted_pay_date = trim((string)($_POST['payment_date'] ?? ''));
+    $payment_date = ($posted_pay_date !== '' ? normalize_payment_datetime($posted_pay_date) : null) ?? date('Y-m-d H:i:s');
     $total_paid_accum = 0;
     
     // Multi-Tenancy Ownership Check
@@ -875,21 +1023,25 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
             if(!empty($inv_ids)) {
                 $inv_ids_str = implode(',', $inv_ids);
                 $pay_list = $db->query("
-                    SELECT p.invoice_id, p.payment_date, u.name as admin_name 
+                    SELECT p.id, p.invoice_id, p.payment_date, u.name as admin_name 
                     FROM payments p 
                     LEFT JOIN users u ON p.received_by = u.id
                     WHERE p.invoice_id IN ($inv_ids_str)
+                    ORDER BY p.payment_date ASC, p.id ASC
                 ")->fetchAll();
                 foreach($pay_list as $pl) {
-                    $payment_info[$pl['invoice_id']] = [
+                    $inv_key = $pl['invoice_id'];
+                    $payment_info[$inv_key] = [
+                        'id' => (int)$pl['id'],
                         'date' => $pl['payment_date'],
-                        'admin' => $pl['admin_name'] ?: 'System'
+                        'admin' => $pl['admin_name'] ?: 'System',
+                        'count' => ($payment_info[$inv_key]['count'] ?? 0) + 1
                     ];
                 }
             }
 
             foreach($invoices as $inv): 
-                // Security context for actions
+                $pay_meta = $payment_info[$inv['id']] ?? null;
                 // Security context for actions (Already pre-fetched in main query)
                 $check_owner = $inv['created_by'] ?? 0;
                 $can_manage_item = ($u_role === 'admin') ? ($check_owner == $u_id || $check_owner == 0 || $check_owner === NULL) : ($check_owner == $u_id);
@@ -904,7 +1056,6 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                 $nominal_display = 'Rp ' . number_format($inv['amount'], 0, ',', '.');
                 
                 if ($inv['status'] == 'Lunas') {
-                    $pay_meta = $payment_info[$inv['id']] ?? null;
                     $realtime_bayar = $pay_meta ? date('Y-m-d H:i:s', strtotime($pay_meta['date'])) : '-';
                     $admin_bayar = $pay_meta['admin'] ?? '-';
                     
@@ -975,6 +1126,9 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                 <div>
                     <div class="text-xs text-muted-foreground">Periode</div>
                     <div class="text-sm font-medium"><?= $inv_month ?></div>
+                    <?php if($pay_meta && ($inv['status'] == 'Lunas' || (!$is_grouped && ($inv['paid_amount'] ?? 0) > 0))): ?>
+                        <div class="mt-0.5 text-[11px] text-muted-foreground tabular-nums">Bayar: <?= date('d/m/Y H:i', strtotime($pay_meta['date'])) ?></div>
+                    <?php endif; ?>
                     <?php if($inv['status'] != 'Lunas' && ($inv['paid_amount'] ?? 0) > 0): ?>
                         <div class="mt-1 text-xs font-semibold text-signal">Terbayar: Rp <?= number_format($inv['paid_amount'], 0, ',', '.') ?></div>
                     <?php endif; ?>
@@ -1001,6 +1155,21 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                             Bayar / Cicil<?= ($is_grouped && $m_owed > 1) ? ' (' . $m_owed . ')' : '' ?>
                         </button>
                         <?php if(($inv['paid_amount'] ?? 0) > 0 && !$is_grouped): ?>
+                            <?php
+                                $can_edit_cicilan_mob = ($u_role === 'admin')
+                                    || ($u_role === 'partner' && ($inv['created_by'] ?? 0) == $u_id)
+                                    || ($u_role === 'collector' && ($inv['collector_id'] ?? 0) == $u_id);
+                                if ($can_edit_cicilan_mob && $pay_meta):
+                                    $edit_pay_opts_mob = [
+                                        'paymentId' => $pay_meta['id'],
+                                        'invoiceId' => (int)$inv['id'],
+                                        'currentDate' => $pay_meta['date'],
+                                        'label' => $inv['customer_name'] . ' · INV-' . str_pad((string)$inv['id'], 5, '0', STR_PAD_LEFT),
+                                        'note' => (($pay_meta['count'] ?? 1) > 1) ? ('Tagihan ini memiliki ' . $pay_meta['count'] . ' cicilan; tombol ini mengubah pembayaran terakhir. Untuk mengubah cicilan lain, buka Detail Pelanggan.') : ''
+                                    ];
+                            ?>
+                                <button type="button" onclick='openEditPaymentDateModal(<?= json_encode($edit_pay_opts_mob, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline" title="Ubah tanggal bayar"><i class="fas fa-calendar-alt"></i></button>
+                            <?php endif; ?>
                             <a data-method="post" href="index.php?page=admin_invoices&action=unpay&id=<?= $inv['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Reset cicilan" onclick="return confirm('Batalkan cicilan yang sudah masuk pada tagihan ini?')">
                                 <i class="fas fa-undo"></i>
                             </a>
@@ -1012,9 +1181,8 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                     <div class="flex flex-1 items-center gap-2">
                         <span class="ui-badge ui-badge-signal">Lunas</span>
                         <?php
-                            $inv_meta = $db->query("SELECT created_by, collector_id FROM customers WHERE id = " . intval($inv['customer_id']))->fetch();
-                            $check_owner_mob = $inv_meta['created_by'];
-                            $check_coll_mob = $inv_meta['collector_id'];
+                            $check_owner_mob = $inv['created_by'] ?? 0;
+                            $check_coll_mob = $inv['collector_id'] ?? 0;
 
                             $can_unpay_mob = false;
                             if ($u_role === 'admin') $can_unpay_mob = true;
@@ -1023,6 +1191,19 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
 
                             if($can_unpay_mob):
                         ?>
+                            <?php if ($pay_meta):
+                                $edit_pay_opts_lunas_mob = [
+                                    'paymentId' => $pay_meta['id'],
+                                    'invoiceId' => (int)$inv['id'],
+                                    'currentDate' => $pay_meta['date'],
+                                    'label' => $inv['customer_name'] . ' · INV-' . str_pad((string)$inv['id'], 5, '0', STR_PAD_LEFT),
+                                    'note' => (($pay_meta['count'] ?? 1) > 1) ? ('Tagihan ini memiliki ' . $pay_meta['count'] . ' pembayaran; tombol ini mengubah pembayaran terakhir. Untuk mengubah riwayat lain, buka Detail Pelanggan.') : ''
+                                ];
+                            ?>
+                                <button type="button" onclick='openEditPaymentDateModal(<?= json_encode($edit_pay_opts_lunas_mob, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline" title="Ubah tanggal bayar">
+                                    <i class="fas fa-calendar-alt"></i>
+                                </button>
+                            <?php endif; ?>
                             <a data-method="post" href="index.php?page=admin_invoices&action=unpay&id=<?= $inv['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Batalkan pembayaran" onclick="return confirm('Batalkan status lunas?')">
                                 <i class="fas fa-undo"></i>
                             </a>
@@ -1041,7 +1222,7 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                 <?php endif; ?>
 
                 <?php if($can_manage_item): ?>
-                    <button type="button" onclick="InvoicesPage.showEditInvoice(<?= $inv['id'] ?>, <?= $inv['amount'] ?>, <?= $inv['discount'] ?? 0 ?>, '<?= $inv['due_date'] ?>')" class="ui-btn ui-btn-sm ui-btn-outline btn-edit-invoice" title="Edit" data-inv-id="<?= $inv['id'] ?>" data-inv-amount="<?= $inv['amount'] ?>" data-inv-discount="<?= $inv['discount'] ?? 0 ?>" data-inv-date="<?= $inv['due_date'] ?>">
+                    <button type="button" onclick="InvoicesPage.showEditInvoice(<?= $inv['id'] ?>, <?= $inv['amount'] ?>, <?= $inv['discount'] ?? 0 ?>, '<?= $inv['due_date'] ?>', <?= $pay_meta ? intval($pay_meta['id']) : 0 ?>, '<?= $pay_meta ? htmlspecialchars($pay_meta['date'], ENT_QUOTES) : '' ?>')" class="ui-btn ui-btn-sm ui-btn-outline btn-edit-invoice" title="Edit" data-inv-id="<?= $inv['id'] ?>" data-inv-amount="<?= $inv['amount'] ?>" data-inv-discount="<?= $inv['discount'] ?? 0 ?>" data-inv-date="<?= $inv['due_date'] ?>">
                         <i class="fas fa-edit"></i>
                     </button>
                     <a data-method="post" href="index.php?page=admin_invoices&action=delete&id=<?= $inv['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus" onclick="return confirm('Hapus tagihan ini?')">
@@ -1072,6 +1253,7 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                 <tr class="border-t border-solid border-border"><td colspan="7" class="px-5 py-10 text-center text-sm text-muted-foreground">Belum ada tagihan untuk filter ini.</td></tr>
                 <?php endif; ?>
                 <?php foreach($invoices as $inv):
+                    $pay_meta = $payment_info[$inv['id']] ?? null;
                     $wa_number = preg_replace('/^0/', '62', preg_replace('/[^0-9]/', '', $inv['contact']));
                     $mon_id = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
                     $inv_month = $mon_id[intval(date('m', strtotime($inv['due_date']))) - 1] . ' ' . date('Y', strtotime($inv['due_date']));
@@ -1080,7 +1262,6 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                     $nominal_display = 'Rp ' . number_format($inv['amount'], 0, ',', '.');
                     
                     if ($inv['status'] == 'Lunas') {
-                        $pay_meta = $payment_info[$inv['id']] ?? null;
                         $realtime_bayar = $pay_meta ? date('d/m/Y H:i', strtotime($pay_meta['date'])) : '-';
                         $admin_bayar = $pay_meta['admin'] ?? '-';
                         
@@ -1214,6 +1395,24 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                                     </a>
                                 <?php endif; ?>
                             </div>
+                            <?php if ($pay_meta): ?>
+                                <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+                                    <span>Bayar: <?= date('d/m/Y H:i', strtotime($pay_meta['date'])) ?></span>
+                                    <?php if ($can_unpay_desk):
+                                        $edit_pay_opts_desk = [
+                                            'paymentId' => $pay_meta['id'],
+                                            'invoiceId' => (int)$inv['id'],
+                                            'currentDate' => $pay_meta['date'],
+                                            'label' => $inv['customer_name'] . ' · INV-' . str_pad((string)$inv['id'], 5, '0', STR_PAD_LEFT),
+                                            'note' => (($pay_meta['count'] ?? 1) > 1) ? ('Tagihan ini memiliki ' . $pay_meta['count'] . ' pembayaran; tombol ini mengubah pembayaran terakhir. Untuk mengubah riwayat lain, buka Detail Pelanggan.') : ''
+                                        ];
+                                    ?>
+                                        <button type="button" onclick='openEditPaymentDateModal(<?= json_encode($edit_pay_opts_desk, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="inline-flex items-center gap-1 rounded border-0 bg-transparent p-0 text-[11px] font-medium text-primary hover:underline cursor-pointer" title="Ubah tanggal bayar">
+                                            <i class="fas fa-calendar-alt"></i> Ubah
+                                        </button>
+                                    <?php endif; ?>
+                                </div>
+                            <?php endif; ?>
                         <?php elseif(($inv['paid_amount'] ?? 0) > 0): ?>
                             <div class="flex flex-wrap items-center gap-1.5">
                                 <span class="ui-badge ui-badge-accent">Cicilan</span>
@@ -1223,6 +1422,28 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                                     </a>
                                 <?php endif; ?>
                             </div>
+                            <?php if(!$is_grouped && $pay_meta):
+                                $can_edit_cicilan_desk = ($u_role === 'admin')
+                                    || ($u_role === 'partner' && ($inv['created_by'] ?? 0) == $u_id)
+                                    || ($u_role === 'collector' && ($inv['collector_id'] ?? 0) == $u_id);
+                            ?>
+                                <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground tabular-nums">
+                                    <span>Bayar: <?= date('d/m/Y H:i', strtotime($pay_meta['date'])) ?></span>
+                                    <?php if($can_edit_cicilan_desk):
+                                        $edit_pay_opts_cicilan_desk = [
+                                            'paymentId' => $pay_meta['id'],
+                                            'invoiceId' => (int)$inv['id'],
+                                            'currentDate' => $pay_meta['date'],
+                                            'label' => $inv['customer_name'] . ' · INV-' . str_pad((string)$inv['id'], 5, '0', STR_PAD_LEFT),
+                                            'note' => (($pay_meta['count'] ?? 1) > 1) ? ('Tagihan ini memiliki ' . $pay_meta['count'] . ' cicilan; tombol ini mengubah pembayaran terakhir. Untuk mengubah cicilan lain, buka Detail Pelanggan.') : ''
+                                        ];
+                                    ?>
+                                        <button type="button" onclick='openEditPaymentDateModal(<?= json_encode($edit_pay_opts_cicilan_desk, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="inline-flex items-center gap-1 rounded border-0 bg-transparent p-0 text-[11px] font-medium text-primary hover:underline cursor-pointer" title="Ubah tanggal bayar">
+                                            <i class="fas fa-calendar-alt"></i> Ubah
+                                        </button>
+                                    <?php endif; ?>
+                                </div>
+                            <?php endif; ?>
                         <?php else: ?>
                             <span class="ui-badge ui-badge-danger">Belum lunas</span>
                         <?php endif; ?>
@@ -1256,7 +1477,7 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                                 $can_manage = ($u_role === 'admin') ? ($check_owner == $u_id || $check_owner == 0 || $check_owner === NULL) : ($check_owner == $u_id);
                                 if($can_manage):
                             ?>
-                                <button type="button" onclick="InvoicesPage.showEditInvoice(<?= $inv['id'] ?>, <?= $inv['amount'] ?>, <?= $inv['discount'] ?? 0 ?>, '<?= $inv['due_date'] ?>')" class="ui-btn ui-btn-sm ui-btn-outline btn-edit-invoice" title="Edit" data-inv-id="<?= $inv['id'] ?>" data-inv-amount="<?= $inv['amount'] ?>" data-inv-discount="<?= $inv['discount'] ?? 0 ?>" data-inv-date="<?= $inv['due_date'] ?>"><i class="fas fa-edit"></i></button>
+                                <button type="button" onclick="InvoicesPage.showEditInvoice(<?= $inv['id'] ?>, <?= $inv['amount'] ?>, <?= $inv['discount'] ?? 0 ?>, '<?= $inv['due_date'] ?>', <?= $pay_meta ? intval($pay_meta['id']) : 0 ?>, '<?= $pay_meta ? htmlspecialchars($pay_meta['date'], ENT_QUOTES) : '' ?>')" class="ui-btn ui-btn-sm ui-btn-outline btn-edit-invoice" title="Edit" data-inv-id="<?= $inv['id'] ?>" data-inv-amount="<?= $inv['amount'] ?>" data-inv-discount="<?= $inv['discount'] ?? 0 ?>" data-inv-date="<?= $inv['due_date'] ?>"><i class="fas fa-edit"></i></button>
                                 <a data-method="post" href="index.php?page=admin_invoices&action=delete&id=<?= $inv['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus" onclick="return confirm('Hapus tagihan ini permanent?')"><i class="fas fa-trash"></i></a>
                             <?php endif; ?>
                         </div>
@@ -1489,7 +1710,7 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
 
     if (!window.InvoicesPage) window.InvoicesPage = {};
     (function(ns){
-        ns.showEditInvoice = function(id, amount, discount, date) {
+        ns.showEditInvoice = function(id, amount, discount, date, payId, payDate) {
             if (window.location.protocol === 'https:') {
                 const q = document.getElementById('qrcode'); if(q) q.innerHTML = '<div style="background:rgba(245,158,11,0.1); padding:15px; border-radius:10px; border:1px solid #f59e0b; color:#f59e0b; font-size:11px; text-align:left;">' +
                     '<h6 style="margin:0 0 5px; color:#f59e0b;"><i class="fas fa-shield-alt"></i> BLOKIR HTTPS</h6>' +
@@ -1502,6 +1723,26 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
             const am = document.getElementById('editInvAmount'); if(am) am.value = amount;
             const disc = document.getElementById('editInvDiscount'); if(disc) disc.value = discount;
             const dt = document.getElementById('editInvDate'); if(dt) dt.value = date;
+
+            const payWrap = document.getElementById('editInvPayDateWrap');
+            const payIdEl = document.getElementById('editInvPayId');
+            const payDateEl = document.getElementById('editInvPayDate');
+            const payTimeEl = document.getElementById('editInvPayTime');
+            const pid = payId ? parseInt(payId, 10) : 0;
+            if (payIdEl) payIdEl.value = pid;
+            if (payWrap && payDateEl && payTimeEl) {
+                if (pid > 0 && payDate) {
+                    const m = String(payDate).trim().match(/^(\d{4}-\d{2}-\d{2})(?:[T\s](\d{2}:\d{2}))?/);
+                    payDateEl.value = m ? m[1] : '';
+                    payTimeEl.value = (m && m[2]) ? m[2] : '';
+                    payWrap.style.display = 'block';
+                } else {
+                    payDateEl.value = '';
+                    payTimeEl.value = '';
+                    payWrap.style.display = 'none';
+                }
+            }
+
             const title = document.getElementById('editTitle'); if(title) title.innerText = 'Edit INV-' + String(id).padStart(5, '0');
             const modal = document.getElementById('editInvoiceModal'); if(modal) modal.style.display = 'flex';
         };
@@ -1535,6 +1776,11 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
         const amtInput = document.getElementById('bulkPayAmountInput');
         amtInput.max = currentTotalOwed;
         amtInput.value = currentTotalOwed;
+
+        const payDateInput = document.getElementById('bulkPayDateInput');
+        if (payDateInput && payDateInput.dataset.today) {
+            payDateInput.value = payDateInput.dataset.today;
+        }
 
         updateBulkFromAmount();
         document.getElementById('bulkPayModal').style.display = 'flex';
@@ -1644,6 +1890,11 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                 </div>
             </label>
 
+            <label class="mb-3 block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal bayar</span>
+                <input type="date" name="payment_date" id="bulkPayDateInput" class="form-control" value="<?= date('Y-m-d') ?>" data-today="<?= date('Y-m-d') ?>" required>
+            </label>
+
             <div class="mb-5 rounded-md bg-muted p-4">
                 <div class="flex items-center justify-between gap-2">
                     <div class="text-xs font-medium text-muted-foreground">Diterima sekarang</div>
@@ -1672,6 +1923,7 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
         <form action="index.php?page=admin_invoices&action=edit_post" method="POST">
 <?= csrf_field() ?>
             <input type="hidden" name="id" id="editInvId">
+            <input type="hidden" name="payment_id" id="editInvPayId" value="0">
             <label class="mb-4 block">
                 <span class="mb-1 block text-xs font-medium text-muted-foreground">Nominal tagihan (Rp)</span>
                 <input type="number" name="amount" id="editInvAmount" class="form-control font-semibold tabular-nums" required>
@@ -1684,6 +1936,16 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
                 <span class="mb-1 block text-xs font-medium text-muted-foreground">Jatuh tempo</span>
                 <input type="date" name="due_date" id="editInvDate" class="form-control" required>
             </label>
+            <div id="editInvPayDateWrap" class="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2" style="display:none;">
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal bayar</span>
+                    <input type="date" name="payment_date" id="editInvPayDate" class="form-control">
+                </label>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Jam bayar</span>
+                    <input type="time" name="payment_time" id="editInvPayTime" class="form-control">
+                </label>
+            </div>
             <div class="mt-6 flex justify-end gap-2">
                 <button type="button" class="ui-btn ui-btn-outline" onclick="InvoicesPage.hideEditInvoice()">Batal</button>
                 <button type="submit" class="ui-btn ui-btn-primary">Simpan perubahan</button>

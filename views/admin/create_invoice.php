@@ -297,6 +297,14 @@ $tab_idle = 'cursor-pointer rounded-sm border-0 bg-transparent px-3 py-1.5 text-
                                 $paid = $db->query("SELECT COALESCE(SUM(amount),0) FROM payments WHERE invoice_id = " . intval($inv['id']))->fetchColumn() ?: 0;
                                 $due = floatval($inv['amount']) - floatval($inv['discount'] ?? 0);
                                 $is_paid = ($paid >= $due && $due > 0);
+                                $latest_pay = null;
+                                if ($paid > 0) {
+                                    try {
+                                        $st_lp = $db->prepare("SELECT id, payment_date FROM payments WHERE invoice_id = ? ORDER BY payment_date DESC, id DESC LIMIT 1");
+                                        $st_lp->execute([intval($inv['id'])]);
+                                        $latest_pay = $st_lp->fetch(PDO::FETCH_ASSOC) ?: null;
+                                    } catch (Exception $e) { $latest_pay = null; }
+                                }
                                 $items = [];
                                 try { $stmt_it = $db->prepare("SELECT description, qty, unit_price, amount FROM invoice_items WHERE invoice_id = ?"); $stmt_it->execute([intval($inv['id'])]); $items = $stmt_it->fetchAll(); } catch (Exception $e) { $items = []; }
                             ?>
@@ -309,11 +317,26 @@ $tab_idle = 'cursor-pointer rounded-sm border-0 bg-transparent px-3 py-1.5 text-
                                     <?php $kontak = array_filter([$inv['billing_phone'] ?? '', $inv['billing_email'] ?? '']); if($kontak): ?><div class="text-xs text-muted-foreground"><?= htmlspecialchars(implode(' · ', $kontak)) ?></div><?php endif; ?>
                                 </td>
                                 <td class="px-3 py-3 text-right align-top font-bold tabular-nums whitespace-nowrap">Rp <?= number_format($inv['amount'],0,',','.') ?></td>
-                                <td class="px-3 py-3 align-top whitespace-nowrap"><span class="ui-badge <?= $is_paid ? 'ui-badge-signal' : 'ui-badge-danger' ?>"><?= $is_paid ? 'Sudah bayar' : 'Belum bayar' ?></span></td>
+                                <td class="px-3 py-3 align-top whitespace-nowrap">
+                                    <span class="ui-badge <?= $is_paid ? 'ui-badge-signal' : 'ui-badge-danger' ?>"><?= $is_paid ? 'Sudah bayar' : 'Belum bayar' ?></span>
+                                    <?php if ($latest_pay): ?>
+                                        <div class="mt-1 text-[11px] text-muted-foreground tabular-nums">Bayar: <?= date('d/m/Y H:i', strtotime($latest_pay['payment_date'])) ?></div>
+                                    <?php endif; ?>
+                                </td>
                                 <td class="px-4 py-3 align-top sm:px-5">
                                     <div class="flex justify-end gap-1.5">
                                     <?php if (!$is_paid): ?>
                                         <a data-method="post" class="ui-btn ui-btn-sm ui-btn-primary" title="Tandai lunas" href="index.php?page=admin_assets&action=invoice_mark_paid&id=<?= intval($inv['id']) ?>" onclick="return confirm('Tandai sebagai sudah dibayar?')"><i class="fas fa-money-bill-wave"></i></a>
+                                    <?php endif; ?>
+                                    <?php if ($latest_pay):
+                                        $edit_quick_pay = [
+                                            'paymentId' => (int)$latest_pay['id'],
+                                            'invoiceId' => (int)$inv['id'],
+                                            'currentDate' => $latest_pay['payment_date'],
+                                            'label' => ($inv['customer_name'] ?? $inv['name'] ?? '-') . ' · INV-' . str_pad((string)$inv['id'], 5, '0', STR_PAD_LEFT),
+                                        ];
+                                    ?>
+                                        <button type="button" class="ui-btn ui-btn-sm ui-btn-outline" title="Ubah tanggal bayar" onclick='openEditPaymentDateModal(<?= json_encode($edit_quick_pay, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)'><i class="fas fa-calendar-alt"></i></button>
                                     <?php endif; ?>
                                         <a class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak" href="index.php?page=admin_invoices&action=print&id=<?= intval($inv['id']) ?>&back=<?= rawurlencode('index.php?page=admin_create_invoice&tab=history') ?>"><i class="fas fa-print"></i></a>
                                         <a class="ui-btn ui-btn-sm ui-btn-outline" title="Edit" href="index.php?page=admin_edit_quick_invoice&id=<?= intval($inv['id']) ?>"><i class="fas fa-edit"></i></a>

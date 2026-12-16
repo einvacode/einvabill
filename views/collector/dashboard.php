@@ -159,7 +159,7 @@ $unpaid_invoices = $db->query($query)->fetchAll();
 
 // Recent Paid List (Respect Date Range now, including partial installment payments)
 $recent_paid = $db->query("
-    SELECT i.*, c.name, c.contact, c.customer_code, c.package_name, p.payment_date, p.amount as paid_amount, u.name as admin_name,
+    SELECT i.*, c.name, c.contact, c.customer_code, c.package_name, p.id as payment_id, p.payment_date, p.amount as paid_amount, u.name as admin_name,
     (SELECT COALESCE(SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p2.amount) FROM payments p2 WHERE p2.invoice_id = invoices.id), 0))), 0) FROM invoices WHERE customer_id = i.customer_id AND status = 'Belum Lunas') as total_tunggakan
     FROM invoices i 
     JOIN customers c ON i.customer_id = c.id 
@@ -1180,6 +1180,17 @@ $coll_tab = $_GET['tab'] ?? 'tugas';
                             <i class="fab fa-whatsapp"></i>
                         </button>
                     <?php endif; ?>
+                    <?php
+                        $edit_coll_pay = [
+                            'paymentId' => (int)($rp['payment_id'] ?? 0),
+                            'invoiceId' => (int)$rp['id'],
+                            'currentDate' => $rp['payment_date'],
+                            'label' => $rp['name'] . ' · INV-' . str_pad((string)$rp['id'], 5, '0', STR_PAD_LEFT),
+                        ];
+                    ?>
+                    <button type="button" onclick='openEditPaymentDateModal(<?= json_encode($edit_coll_pay, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline" title="Ubah tanggal bayar" aria-label="Ubah tanggal bayar">
+                        <i class="fas fa-calendar-alt"></i>
+                    </button>
                     <a href="<?= $receipt_link ?>" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kwitansi" aria-label="Cetak kwitansi">
                         <i class="fas fa-print"></i>
                     </a>

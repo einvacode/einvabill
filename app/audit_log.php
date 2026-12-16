@@ -30,8 +30,9 @@ function audit_log(PDO $db, string $action, string $entity, $entity_id, string $
 /** Label Indonesia untuk jenis aksi. */
 function audit_action_label(string $action): string {
     return [
-        'payment_create' => 'Pembayaran dicatat',
-        'payment_delete' => 'Pembayaran dihapus',
+        'payment_create'      => 'Pembayaran dicatat',
+        'payment_delete'      => 'Pembayaran dihapus',
+        'payment_date_update' => 'Tanggal bayar diubah',
         'invoice_create' => 'Tagihan dibuat',
         'invoice_delete' => 'Tagihan dihapus',
         'invoice_unpay'  => 'Status lunas dibatalkan',
@@ -52,6 +53,7 @@ function audit_action_label(string $action): string {
 /** Warna badge per jenis aksi: merah untuk penghapusan, hijau untuk uang masuk. */
 function audit_action_tone(string $action): string {
     if (str_contains($action, 'delete') || str_contains($action, 'reset') || $action === 'invoice_unpay') return 'ui-badge-danger';
+    if ($action === 'payment_date_update') return 'ui-badge-accent';
     if (str_contains($action, 'restore') || str_contains($action, 'reassign')) return 'ui-badge-accent';
     if (str_contains($action, 'payment') || str_contains($action, 'cash')) return 'ui-badge-signal';
     return 'ui-badge-muted';

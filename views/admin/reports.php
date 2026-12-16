@@ -916,6 +916,16 @@ if ($action === 'print') {
             <div class="mt-2 flex justify-end gap-1.5">
                 <button type="button" onclick="sendWAGateway('<?= $wa_num ?>', <?= htmlspecialchars(json_encode($receipt_msg)) ?>, '<?= $wa_link ?>', this)" class="ui-btn ui-btn-sm ui-btn-outline text-wa" title="Kirim ulang nota"><i class="fab fa-whatsapp"></i></button>
                 <a href="index.php?page=invoice_print&id=<?= $row['invoice_id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kuitansi"><i class="fas fa-print"></i></a>
+                <?php if($u_role === 'admin' && $row['activity_type'] == 'Pembayaran Masuk' && !empty($row['payment_id'])):
+                    $edit_rep_mob = [
+                        'paymentId' => (int)$row['payment_id'],
+                        'invoiceId' => (int)$row['invoice_id'],
+                        'currentDate' => $row['activity_date'],
+                        'label' => $row['customer_name'] . ' · INV-' . str_pad((string)$row['invoice_id'], 5, '0', STR_PAD_LEFT),
+                    ];
+                ?>
+                    <button type="button" onclick='openEditPaymentDateModal(<?= json_encode($edit_rep_mob, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline" title="Ubah tanggal bayar"><i class="fas fa-calendar-alt"></i></button>
+                <?php endif; ?>
                 <?php if($_SESSION['user_role'] === 'admin'): ?>
                     <?php if($row['activity_type'] == 'Pembayaran Masuk' && !empty($row['payment_id'])): ?>
                         <a data-method="post" href="index.php?page=admin_reports&action=delete_tx&tx=payment&id=<?= intval($row['payment_id']) ?>" onclick="return confirm('Hapus pembayaran ini?')" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus pembayaran"><i class="fas fa-trash"></i></a>
@@ -999,6 +1009,16 @@ if ($action === 'print') {
                         ?>
                             <button type="button" onclick="sendWAGateway('<?= $wa_num ?>', <?= htmlspecialchars(json_encode($receipt_msg)) ?>, '<?= $wa_link ?>', this)" class="ui-btn ui-btn-sm ui-btn-outline text-wa" title="Kirim ulang nota"><i class="fab fa-whatsapp"></i></button>
                             <a href="index.php?page=invoice_print&id=<?= $row['invoice_id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kuitansi"><i class="fas fa-print"></i></a>
+                                <?php if($u_role === 'admin' && $row['activity_type'] == 'Pembayaran Masuk' && !empty($row['payment_id'])):
+                                    $edit_rep_desk = [
+                                        'paymentId' => (int)$row['payment_id'],
+                                        'invoiceId' => (int)$row['invoice_id'],
+                                        'currentDate' => $row['activity_date'],
+                                        'label' => $row['customer_name'] . ' · INV-' . str_pad((string)$row['invoice_id'], 5, '0', STR_PAD_LEFT),
+                                    ];
+                                ?>
+                                    <button type="button" onclick='openEditPaymentDateModal(<?= json_encode($edit_rep_desk, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline" title="Ubah tanggal bayar"><i class="fas fa-calendar-alt"></i></button>
+                                <?php endif; ?>
                                 <?php if($_SESSION['user_role'] === 'admin'): ?>
                                     <?php if($row['activity_type'] == 'Pembayaran Masuk' && !empty($row['payment_id'])): ?>
                                         <a data-method="post" href="index.php?page=admin_reports&action=delete_tx&tx=payment&id=<?= intval($row['payment_id']) ?>" class="ui-btn ui-btn-sm ui-btn-outline text-danger" onclick="return confirm('Hapus pembayaran ini? Semua perubahan akan permanent.')" title="Hapus pembayaran"><i class="fas fa-trash"></i></a>

@@ -444,7 +444,18 @@ $l_acc = intval($_GET['account'] ?? 0);
                     ?>
                     <tr class="border-t border-solid border-border">
                         <td class="px-4 py-3 align-top tabular-nums whitespace-nowrap sm:px-5">
-                            <div class="font-semibold"><?= date('d/m/Y', strtotime($r['at'])) ?></div>
+                            <div class="flex items-center gap-1.5">
+                                <span class="font-semibold"><?= date('d/m/Y', strtotime($r['at'])) ?></span>
+                                <?php if ($r['kind'] === 'payment'):
+                                    $edit_cash_opts = [
+                                        'paymentId' => (int)$r['id'],
+                                        'currentDate' => $r['at'],
+                                        'label' => $r['label'],
+                                    ];
+                                ?>
+                                    <button type="button" onclick='openEditPaymentDateModal(<?= json_encode($edit_cash_opts, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="inline-flex items-center border-0 bg-transparent p-0 text-xs text-primary hover:underline cursor-pointer" title="Ubah tanggal bayar"><i class="fas fa-calendar-alt"></i></button>
+                                <?php endif; ?>
+                            </div>
                             <div class="text-xs text-muted-foreground"><?= htmlspecialchars($r['who'] ?: '-') ?></div>
                         </td>
                         <td class="px-3 py-3 align-top"><?= htmlspecialchars($r['label']) ?></td>

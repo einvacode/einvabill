@@ -68,6 +68,7 @@ $sql_report = "
         p.payment_date as activity_date,
         c.name as customer_name,
         i.id as invoice_id,
+        p.id as payment_id,
         p.amount as amount,
         CASE WHEN i.status = 'Lunas' THEN 'Lunas' ELSE 'Cicilan' END as status
     FROM payments p
@@ -82,6 +83,7 @@ $sql_report = "
         i.due_date as activity_date,
         c.name as customer_name,
         i.id as invoice_id,
+        NULL as payment_id,
         MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) as amount,
         i.status
     FROM invoices i
@@ -211,6 +213,16 @@ $report_items = $stmt_list->fetchAll();
                     <td class="px-4 py-3 sm:px-5">
                         <div class="flex items-center justify-end gap-1.5">
                             <span class="ui-badge <?= $item['status'] == 'Lunas' ? 'ui-badge-signal' : 'ui-badge-danger' ?>"><?= htmlspecialchars($item['status']) ?></span>
+                            <?php if($item['activity_type'] == 'Pembayaran' && !empty($item['payment_id'])):
+                                $edit_pr_pay = [
+                                    'paymentId' => (int)$item['payment_id'],
+                                    'invoiceId' => (int)$item['invoice_id'],
+                                    'currentDate' => $item['activity_date'],
+                                    'label' => $item['customer_name'] . ' · INV-' . str_pad((string)$item['invoice_id'], 5, '0', STR_PAD_LEFT),
+                                ];
+                            ?>
+                                <button type="button" onclick='openEditPaymentDateModal(<?= json_encode($edit_pr_pay, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline" title="Ubah tanggal bayar"><i class="fas fa-calendar-alt"></i></button>
+                            <?php endif; ?>
                             <?php if($item['status'] == 'Lunas'): ?>
                                 <a href="index.php?page=invoice_print&id=<?= $item['invoice_id'] ?>&format=thermal" class="ui-btn ui-btn-sm ui-btn-outline" title="Cetak kuitansi"><i class="fas fa-print"></i></a>
                             <?php endif; ?>

@@ -149,7 +149,7 @@ $unpaid_invoices = $db->query($query_unpaid)->fetchAll();
 
 // 2. Sudah Lunas & Cicilan (History)
 $recent_paid = $db->query("
-    SELECT i.*, c.name, c.contact, c.customer_code, c.package_name, p.payment_date, p.amount as paid_amount, u.name as admin_name,
+    SELECT i.*, c.name, c.contact, c.customer_code, c.package_name, p.id as payment_id, p.payment_date, p.amount as paid_amount, u.name as admin_name,
     (SELECT COALESCE(SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p2.amount) FROM payments p2 WHERE p2.invoice_id = invoices.id), 0))), 0) FROM invoices WHERE customer_id = i.customer_id AND status = 'Belum Lunas' AND tenant_id = i.tenant_id) as total_tunggakan
     FROM invoices i 
     JOIN customers c ON i.customer_id = c.id 
@@ -423,6 +423,17 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
                 <a href="index.php?page=invoice_print&id=<?= $rp['id'] ?>&format=thermal" class="ui-btn ui-btn-outline flex-1">
                     <i class="fas fa-print"></i> Cetak kwitansi
                 </a>
+                <?php
+                    $edit_partner_pay = [
+                        'paymentId' => (int)($rp['payment_id'] ?? 0),
+                        'invoiceId' => (int)$rp['id'],
+                        'currentDate' => $rp['payment_date'],
+                        'label' => $rp['name'] . ' · INV-' . str_pad((string)$rp['id'], 5, '0', STR_PAD_LEFT),
+                    ];
+                ?>
+                <button type="button" onclick='openEditPaymentDateModal(<?= json_encode($edit_partner_pay, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-outline" title="Ubah tanggal bayar" aria-label="Ubah tanggal bayar">
+                    <i class="fas fa-calendar-alt"></i>
+                </button>
                 <?php
                     $hist_portal_link = $base_url . "/index.php?page=customer_portal&code=" . urlencode($rp['customer_code'] ?: $rp['customer_id']);
                     $hist_nota_link = $hist_portal_link . "&action=print&id=" . $rp['id'];

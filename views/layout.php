@@ -583,9 +583,15 @@ window.addEventListener('DOMContentLoaded', () => {
         if (sessionStorage.getItem('windowScroll')) window.scrollTo(0, sessionStorage.getItem('windowScroll'));
     }
     const p = new URLSearchParams(window.location.search);
-    if (['bulk_paid', 'paid'].includes(p.get('msg'))) {
+    const msgParam = p.get('msg');
+    if (['bulk_paid', 'paid'].includes(msgParam)) {
         showToast('Pembayaran berhasil');
         window.history.replaceState({}, '', window.location.href.replace(/[&?]msg=(bulk_paid|paid)/, ''));
+    } else if (msgParam === 'payment_date_updated' || msgParam === 'invalid_payment_date') {
+        showToast(msgParam === 'payment_date_updated' ? 'Tanggal pembayaran diperbarui' : 'Tanggal pembayaran tidak valid', msgParam === 'invalid_payment_date');
+        const u = new URL(window.location.href);
+        u.searchParams.delete('msg');
+        window.history.replaceState({}, '', u.toString());
     }
     let waInterval = null;
     const startPoll = () => { if (!waInterval) { checkWAStatus(false); waInterval = setInterval(() => checkWAStatus(true), 60000); } };
@@ -610,10 +616,13 @@ window.addEventListener('beforeunload', () => {
     sessionStorage.setItem('lastUrl', window.location.href);
 });
 
-function showToast(t) {
+function showToast(t, isError = false) {
     const el = document.createElement('div');
     el.style.cssText = 'position:fixed; bottom:84px; left:50%; transform:translate(-50%, 8px); background:#172026; color:#fff; padding:10px 18px; border-radius:8px; font-weight:600; font-size:14px; box-shadow:0 12px 32px -12px rgba(15,58,71,.4); z-index:10000; transition:all .25s ease; opacity:0; display:flex; align-items:center; gap:8px;';
-    el.innerHTML = '<i class="fas fa-check-circle" style="color:#34D399"></i> ' + t;
+    const icon = isError
+        ? '<i class="fas fa-exclamation-circle" style="color:#F87171"></i> '
+        : '<i class="fas fa-check-circle" style="color:#34D399"></i> ';
+    el.innerHTML = icon + t;
     document.body.appendChild(el);
     setTimeout(() => { el.style.opacity = '1'; el.style.transform = 'translate(-50%, 0)'; }, 10);
     setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 3000);
@@ -676,6 +685,83 @@ window.closeImagePreview = () => { const m = document.getElementById('globalImag
                 document.body.appendChild(f); f.submit();
             });
         }, true);
+    })();
+    </script>
+<?php endif; ?>
+<?php if (in_array($role, ['admin', 'bendahara', 'collector', 'partner'], true)): ?>
+    <!-- Global modal: edit payment date on paid/installment invoices -->
+    <div id="editPaymentDateModal" class="fixed inset-0 z-[1100] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)closeEditPaymentDateModal()">
+        <div class="ui-card w-full max-w-sm p-5">
+            <div class="mb-3 flex items-start justify-between gap-3">
+                <div>
+                    <h3 class="m-0 text-base font-bold">Edit tanggal bayar</h3>
+                    <div class="mt-0.5 text-xs text-muted-foreground" id="editPayDateLabel"></div>
+                </div>
+                <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="closeEditPaymentDateModal()" aria-label="Tutup">&times;</button>
+            </div>
+            <form action="index.php?page=admin_invoices&action=update_payment_date" method="POST">
+<?= csrf_field() ?>
+                <input type="hidden" name="payment_id" id="editPayDatePaymentId" value="0">
+                <input type="hidden" name="invoice_id" id="editPayDateInvoiceId" value="0">
+                <input type="hidden" name="return_url" id="editPayDateReturnUrl" value="">
+                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal bayar</span>
+                        <input type="date" name="payment_date" id="editPayDateInput" class="form-control" required>
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Jam bayar</span>
+                        <input type="time" name="payment_time" id="editPayTimeInput" class="form-control">
+                    </label>
+                </div>
+                <p id="editPayDateNote" class="m-0 mt-3 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground" style="display:none;"></p>
+                <div class="mt-5 flex justify-end gap-2">
+                    <button type="button" class="ui-btn ui-btn-outline" onclick="closeEditPaymentDateModal()">Batal</button>
+                    <button type="submit" class="ui-btn ui-btn-primary">Simpan tanggal</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    <script>
+    (function () {
+        window.openEditPaymentDateModal = function (opts) {
+            opts = opts || {};
+            const modal = document.getElementById('editPaymentDateModal');
+            if (!modal) return;
+            document.getElementById('editPayDatePaymentId').value = opts.paymentId ? parseInt(opts.paymentId, 10) : 0;
+            document.getElementById('editPayDateInvoiceId').value = opts.invoiceId ? parseInt(opts.invoiceId, 10) : 0;
+            document.getElementById('editPayDateReturnUrl').value = 'index.php' + window.location.search;
+            document.getElementById('editPayDateLabel').textContent = opts.label || '';
+
+            const raw = String(opts.currentDate || '').trim();
+            const m = raw.match(/^(\d{4}-\d{2}-\d{2})(?:[T\s](\d{2}:\d{2}))?/);
+            const dateInput = document.getElementById('editPayDateInput');
+            const timeInput = document.getElementById('editPayTimeInput');
+            dateInput.value = m ? m[1] : '';
+            timeInput.value = (m && m[2]) ? m[2] : '';
+
+            const noteEl = document.getElementById('editPayDateNote');
+            if (opts.note) {
+                noteEl.textContent = opts.note;
+                noteEl.style.display = 'block';
+            } else {
+                noteEl.textContent = '';
+                noteEl.style.display = 'none';
+            }
+
+            modal.style.display = 'flex';
+            dateInput.focus();
+        };
+        window.closeEditPaymentDateModal = function () {
+            const modal = document.getElementById('editPaymentDateModal');
+            if (modal) modal.style.display = 'none';
+        };
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') {
+                const modal = document.getElementById('editPaymentDateModal');
+                if (modal && modal.style.display === 'flex') closeEditPaymentDateModal();
+            }
+        });
     })();
     </script>
 <?php endif; ?>

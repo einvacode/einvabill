@@ -335,3 +335,41 @@ if (!function_exists('app_print_back_url')) {
         return $fallback !== '' ? $fallback : app_home_url();
     }
 }
+
+if (!function_exists('normalize_payment_datetime')) {
+    /**
+     * Normalize a payment date (YYYY-MM-DD) and optional time (HH:MM or HH:MM:SS)
+     * into "YYYY-MM-DD HH:MM:SS", returning null if the date is invalid.
+     */
+    function normalize_payment_datetime(string $date_str, string $time_str = '', string $fallback_existing = ''): ?string {
+        $date_str = trim($date_str);
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date_str, $m)) {
+            return null;
+        }
+        if (!checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            return null;
+        }
+
+        $time_str = trim($time_str);
+        $fallback_existing = trim($fallback_existing);
+
+        if ($time_str !== '' && preg_match('/^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/', $time_str, $tm)) {
+            $hh = $tm[1];
+            $mm = $tm[2];
+            if (isset($tm[3]) && $tm[3] !== '') {
+                $ss = $tm[3];
+            } elseif (preg_match('/\s' . preg_quote($hh . ':' . $mm, '/') . ':([0-5]\d)$/', $fallback_existing, $fm)) {
+                $ss = $fm[1];
+            } else {
+                $ss = '00';
+            }
+            return $date_str . ' ' . $hh . ':' . $mm . ':' . $ss;
+        }
+
+        if ($fallback_existing !== '' && preg_match('/\s((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)$/', $fallback_existing, $fm)) {
+            return $date_str . ' ' . $fm[1];
+        }
+
+        return $date_str . ' ' . date('H:i:s');
+    }
+}
