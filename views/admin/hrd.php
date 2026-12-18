@@ -18,8 +18,8 @@ $is_super_hrd = ($raw_role === 'admin');
 
 $action = (string)($_GET['action'] ?? '');
 $allowed_tabs = $is_super_hrd
-    ? ['attendance', 'contracts', 'reimbursements', 'settings']
-    : ['attendance', 'contracts', 'reimbursements'];
+    ? ['attendance', 'leaves', 'contracts', 'reimbursements', 'settings']
+    : ['attendance', 'leaves', 'contracts', 'reimbursements'];
 $tab = in_array($_GET['tab'] ?? '', $allowed_tabs, true) ? $_GET['tab'] : 'attendance';
 
 $att_dir_fs = __DIR__ . '/../../public/uploads/hrd/attendance';
@@ -161,6 +161,92 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_attendance') {
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'approve_leave_request') {
+    $redir = 'index.php?page=admin_hrd&tab=leaves';
+    $lid = intval($_POST['id'] ?? 0);
+    $db->beginTransaction();
+    try {
+        $st = $db->prepare("SELECT l.*, u.name AS emp_name FROM hrd_leave_requests l JOIN users u ON u.id = l.user_id WHERE l.id = ? AND l.tenant_id = ? LIMIT 1");
+        $st->execute([$lid, $tenant_id]);
+        $lr = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$lr || $lr['status'] !== 'Menunggu') {
+            $db->rollBack();
+            header('Location: ' . $redir . '&err=' . urlencode('Pengajuan tidak ditemukan atau sudah diproses.'));
+            exit;
+        }
+
+        $now_str = date('Y-m-d H:i:s');
+        $db->prepare("UPDATE hrd_leave_requests SET status = 'Disetujui', reviewed_by = ?, reviewed_at = ?, reject_reason = NULL, updated_at = ? WHERE id = ? AND tenant_id = ?")
+           ->execute([$u_id, $now_str, $now_str, $lid, $tenant_id]);
+
+        $s_dt = new DateTimeImmutable($lr['start_date']);
+        $e_dt = new DateTimeImmutable($lr['end_date']);
+        $att_note = mb_substr('[Disetujui] ' . $lr['reason'], 0, 250);
+        $st_ins = $db->prepare("
+            INSERT INTO hrd_attendances (tenant_id, user_id, work_date, clock_in_note, status, late_minutes, work_minutes, created_at)
+            VALUES (?, ?, ?, ?, ?, 0, 0, ?)
+            ON CONFLICT(tenant_id, user_id, work_date) DO UPDATE SET
+                status = excluded.status,
+                clock_in_note = excluded.clock_in_note,
+                late_minutes = 0
+        ");
+        for ($cur = $s_dt; $cur <= $e_dt; $cur = $cur->modify('+1 day')) {
+            $st_ins->execute([$tenant_id, (int)$lr['user_id'], $cur->format('Y-m-d'), $att_note, $lr['leave_type'], $now_str]);
+        }
+
+        $db->commit();
+        audit_log($db, 'hrd_leave_approve', 'hrd_leave_requests', $lid, 'Menyetujui ' . $lr['leave_type'] . ' (' . $lr['total_days'] . ' hari) untuk ' . $lr['emp_name'] . ' (' . $lr['start_date'] . ' s/d ' . $lr['end_date'] . ')', ['leave_type' => $lr['leave_type'], 'days' => (int)$lr['total_days']]);
+    } catch (Exception $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        header('Location: ' . $redir . '&err=' . urlencode('Gagal menyetujui pengajuan libur/cuti.'));
+        exit;
+    }
+
+    header('Location: ' . $redir . '&msg=leave_approved');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'reject_leave_request') {
+    $redir = 'index.php?page=admin_hrd&tab=leaves';
+    $lid = intval($_POST['id'] ?? 0);
+    $reason = mb_substr(trim((string)($_POST['reject_reason'] ?? '')), 0, 500);
+    if ($reason === '') {
+        header('Location: ' . $redir . '&err=' . urlencode('Alasan penolakan wajib diisi.'));
+        exit;
+    }
+    $st = $db->prepare("SELECT l.*, u.name AS emp_name FROM hrd_leave_requests l JOIN users u ON u.id = l.user_id WHERE l.id = ? AND l.tenant_id = ? LIMIT 1");
+    $st->execute([$lid, $tenant_id]);
+    $lr = $st->fetch(PDO::FETCH_ASSOC);
+    if ($lr && $lr['status'] === 'Menunggu') {
+        $now_str = date('Y-m-d H:i:s');
+        $db->prepare("UPDATE hrd_leave_requests SET status = 'Ditolak', reviewed_by = ?, reviewed_at = ?, reject_reason = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
+           ->execute([$u_id, $now_str, $reason, $now_str, $lid, $tenant_id]);
+        audit_log($db, 'hrd_leave_reject', 'hrd_leave_requests', $lid, 'Menolak ' . $lr['leave_type'] . ' untuk ' . $lr['emp_name'] . ': ' . $reason, ['reason' => $reason]);
+        header('Location: ' . $redir . '&msg=leave_rejected');
+        exit;
+    }
+    header('Location: ' . $redir . '&err=' . urlencode('Pengajuan tidak dapat ditolak.'));
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_leave_request') {
+    $redir = 'index.php?page=admin_hrd&tab=leaves';
+    if (!$is_super_hrd) {
+        header('Location: ' . $redir . '&msg=forbidden_role');
+        exit;
+    }
+    $lid = intval($_POST['id'] ?? 0);
+    $st = $db->prepare("SELECT l.*, u.name AS emp_name FROM hrd_leave_requests l LEFT JOIN users u ON u.id = l.user_id WHERE l.id = ? AND l.tenant_id = ? LIMIT 1");
+    $st->execute([$lid, $tenant_id]);
+    $before = $st->fetch(PDO::FETCH_ASSOC);
+    if ($before) {
+        $db->prepare("DELETE FROM hrd_leave_requests WHERE id = ? AND tenant_id = ?")->execute([$lid, $tenant_id]);
+        audit_log($db, 'hrd_leave_delete', 'hrd_leave_requests', $lid, 'Menghapus pengajuan ' . $before['leave_type'] . ' atas nama ' . ($before['emp_name'] ?? '-'), $before);
+    }
+    header('Location: ' . $redir . '&msg=deleted');
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
     $redir = 'index.php?page=admin_hrd&tab=contracts';
     $cid = intval($_POST['id'] ?? 0);
@@ -198,6 +284,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
                 employee_birth_place=?, employee_birth_date=?, employee_gender=?, employee_address=?, employee_phone=?,
                 job_title=?, department=?, work_location=?, start_date=?, end_date=?,
                 duration_months=?, probation_months=?, base_salary=?, allowances=?, allowance_detail=?,
+                wage_items_json=?, weekly_off_days=?, annual_leave_days=?,
                 work_hours=?, job_scope=?, bpjs_kesehatan=?, bpjs_ketenagakerjaan=?,
                 pkwt_compensation_note=?, custom_clauses=?, signer_name=?, signer_title=?,
                 signed_place=?, signed_date=?, status=?, updated_at=?
@@ -207,6 +294,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
             $c['employee_birth_place'], $c['employee_birth_date'], $c['employee_gender'], $c['employee_address'], $c['employee_phone'],
             $c['job_title'], $c['department'], $c['work_location'], $c['start_date'], $c['end_date'],
             $c['duration_months'], $c['probation_months'], $c['base_salary'], $c['allowances'], $c['allowance_detail'],
+            $c['wage_items_json'], $c['weekly_off_days'], $c['annual_leave_days'],
             $c['work_hours'], $c['job_scope'], $c['bpjs_kesehatan'], $c['bpjs_ketenagakerjaan'],
             $c['pkwt_compensation_note'], $c['custom_clauses'], $c['signer_name'], $c['signer_title'],
             $c['signed_place'], $c['signed_date'], $c['status'], $now_str,
@@ -220,15 +308,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
                 employee_birth_place, employee_birth_date, employee_gender, employee_address, employee_phone,
                 job_title, department, work_location, start_date, end_date,
                 duration_months, probation_months, base_salary, allowances, allowance_detail,
+                wage_items_json, weekly_off_days, annual_leave_days,
                 work_hours, job_scope, bpjs_kesehatan, bpjs_ketenagakerjaan,
                 pkwt_compensation_note, custom_clauses, signer_name, signer_title,
                 signed_place, signed_date, status, created_by, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ")->execute([
             $tenant_id, $c['user_id'], $c['contract_number'], $c['contract_type'], $c['employee_name'], $c['employee_nik'],
             $c['employee_birth_place'], $c['employee_birth_date'], $c['employee_gender'], $c['employee_address'], $c['employee_phone'],
             $c['job_title'], $c['department'], $c['work_location'], $c['start_date'], $c['end_date'],
             $c['duration_months'], $c['probation_months'], $c['base_salary'], $c['allowances'], $c['allowance_detail'],
+            $c['wage_items_json'], $c['weekly_off_days'], $c['annual_leave_days'],
             $c['work_hours'], $c['job_scope'], $c['bpjs_kesehatan'], $c['bpjs_ketenagakerjaan'],
             $c['pkwt_compensation_note'], $c['custom_clauses'], $c['signer_name'], $c['signer_title'],
             $c['signed_place'], $c['signed_date'], $c['status'], $u_id, $now_str, $now_str,
@@ -431,6 +521,92 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_reimbursement')
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'approve_leave_request') {
+    $redir = 'index.php?page=admin_hrd&tab=leaves';
+    $lid = intval($_POST['id'] ?? 0);
+    $db->beginTransaction();
+    try {
+        $st = $db->prepare("SELECT l.*, u.name AS emp_name FROM hrd_leave_requests l JOIN users u ON u.id = l.user_id WHERE l.id = ? AND l.tenant_id = ? LIMIT 1");
+        $st->execute([$lid, $tenant_id]);
+        $lr = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$lr || $lr['status'] !== 'Menunggu') {
+            $db->rollBack();
+            header('Location: ' . $redir . '&err=' . urlencode('Pengajuan tidak ditemukan atau sudah diproses.'));
+            exit;
+        }
+
+        $now_str = date('Y-m-d H:i:s');
+        $db->prepare("UPDATE hrd_leave_requests SET status = 'Disetujui', reviewed_by = ?, reviewed_at = ?, reject_reason = NULL, updated_at = ? WHERE id = ? AND tenant_id = ?")
+           ->execute([$u_id, $now_str, $now_str, $lid, $tenant_id]);
+
+        $s_dt = new DateTimeImmutable($lr['start_date']);
+        $e_dt = new DateTimeImmutable($lr['end_date']);
+        $att_note = mb_substr('[Disetujui] ' . $lr['reason'], 0, 250);
+        $st_ins = $db->prepare("
+            INSERT INTO hrd_attendances (tenant_id, user_id, work_date, clock_in_note, status, late_minutes, work_minutes, created_at)
+            VALUES (?, ?, ?, ?, ?, 0, 0, ?)
+            ON CONFLICT(tenant_id, user_id, work_date) DO UPDATE SET
+                status = excluded.status,
+                clock_in_note = excluded.clock_in_note,
+                late_minutes = 0
+        ");
+        for ($cur = $s_dt; $cur <= $e_dt; $cur = $cur->modify('+1 day')) {
+            $st_ins->execute([$tenant_id, (int)$lr['user_id'], $cur->format('Y-m-d'), $att_note, $lr['leave_type'], $now_str]);
+        }
+
+        $db->commit();
+        audit_log($db, 'hrd_leave_approve', 'hrd_leave_requests', $lid, 'Menyetujui ' . $lr['leave_type'] . ' (' . $lr['total_days'] . ' hari) untuk ' . $lr['emp_name'] . ' (' . $lr['start_date'] . ' s/d ' . $lr['end_date'] . ')', ['leave_type' => $lr['leave_type'], 'days' => (int)$lr['total_days']]);
+    } catch (Exception $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        header('Location: ' . $redir . '&err=' . urlencode('Gagal menyetujui pengajuan libur/cuti.'));
+        exit;
+    }
+
+    header('Location: ' . $redir . '&msg=leave_approved');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'reject_leave_request') {
+    $redir = 'index.php?page=admin_hrd&tab=leaves';
+    $lid = intval($_POST['id'] ?? 0);
+    $reason = mb_substr(trim((string)($_POST['reject_reason'] ?? '')), 0, 500);
+    if ($reason === '') {
+        header('Location: ' . $redir . '&err=' . urlencode('Alasan penolakan wajib diisi.'));
+        exit;
+    }
+    $st = $db->prepare("SELECT l.*, u.name AS emp_name FROM hrd_leave_requests l JOIN users u ON u.id = l.user_id WHERE l.id = ? AND l.tenant_id = ? LIMIT 1");
+    $st->execute([$lid, $tenant_id]);
+    $lr = $st->fetch(PDO::FETCH_ASSOC);
+    if ($lr && $lr['status'] === 'Menunggu') {
+        $now_str = date('Y-m-d H:i:s');
+        $db->prepare("UPDATE hrd_leave_requests SET status = 'Ditolak', reviewed_by = ?, reviewed_at = ?, reject_reason = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
+           ->execute([$u_id, $now_str, $reason, $now_str, $lid, $tenant_id]);
+        audit_log($db, 'hrd_leave_reject', 'hrd_leave_requests', $lid, 'Menolak ' . $lr['leave_type'] . ' untuk ' . $lr['emp_name'] . ': ' . $reason, ['reason' => $reason]);
+        header('Location: ' . $redir . '&msg=leave_rejected');
+        exit;
+    }
+    header('Location: ' . $redir . '&err=' . urlencode('Pengajuan tidak dapat ditolak.'));
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_leave_request') {
+    $redir = 'index.php?page=admin_hrd&tab=leaves';
+    if (!$is_super_hrd) {
+        header('Location: ' . $redir . '&msg=forbidden_role');
+        exit;
+    }
+    $lid = intval($_POST['id'] ?? 0);
+    $st = $db->prepare("SELECT l.*, u.name AS emp_name FROM hrd_leave_requests l LEFT JOIN users u ON u.id = l.user_id WHERE l.id = ? AND l.tenant_id = ? LIMIT 1");
+    $st->execute([$lid, $tenant_id]);
+    $before = $st->fetch(PDO::FETCH_ASSOC);
+    if ($before) {
+        $db->prepare("DELETE FROM hrd_leave_requests WHERE id = ? AND tenant_id = ?")->execute([$lid, $tenant_id]);
+        audit_log($db, 'hrd_leave_delete', 'hrd_leave_requests', $lid, 'Menghapus pengajuan ' . $before['leave_type'] . ' atas nama ' . ($before['emp_name'] ?? '-'), $before);
+    }
+    header('Location: ' . $redir . '&msg=deleted');
+    exit;
+}
+
 // ---------------------------------------------------------------------
 // View Queries
 // ---------------------------------------------------------------------
@@ -439,6 +615,7 @@ $employees = $db->query("SELECT id, name, username, role FROM users WHERE tenant
 $staff_only_count = count(array_filter($employees, fn($e) => in_array($e['role'], ['teknisi', 'collector'], true)));
 
 $pending_reimb_count = hrd_pending_reimbursement_count($db, $tenant_id);
+$pending_leave_count = hrd_pending_leave_count($db, $tenant_id);
 $tab_active = 'rounded-sm bg-card px-3 py-1.5 text-sm font-semibold text-foreground shadow-card no-underline';
 $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground no-underline';
 ?>
@@ -447,12 +624,18 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
     <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
             <h2 class="m-0 text-xl font-bold sm:text-2xl">HRD &amp; Manajemen Karyawan</h2>
-            <p class="m-0 mt-1 text-sm text-muted-foreground">Absensi wajah teknisi/staff, kontrak kerja PKWT/PKWTT sesuai aturan ketenagakerjaan, dan pencairan reimbursement.</p>
+            <p class="m-0 mt-1 text-sm text-muted-foreground">Absensi wajah teknisi/staff, jatah libur &amp; cuti, kontrak kerja PKWT/PKWTT, dan pencairan reimbursement.</p>
         </div>
     </div>
 
     <div class="mb-5 flex w-fit flex-wrap gap-1 rounded-md bg-muted p-1" role="tablist">
         <a href="index.php?page=admin_hrd&tab=attendance" class="<?= $tab === 'attendance' ? $tab_active : $tab_idle ?>"><i class="fas fa-user-check mr-1"></i> Absensi</a>
+        <a href="index.php?page=admin_hrd&tab=leaves" class="<?= $tab === 'leaves' ? $tab_active : $tab_idle ?> inline-flex items-center gap-1.5">
+            <i class="fas fa-calendar-check"></i> Libur &amp; Cuti
+            <?php if ($pending_leave_count > 0): ?>
+                <span class="rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white"><?= $pending_leave_count ?></span>
+            <?php endif; ?>
+        </a>
         <a href="index.php?page=admin_hrd&tab=contracts" class="<?= $tab === 'contracts' ? $tab_active : $tab_idle ?>"><i class="fas fa-file-signature mr-1"></i> Kontrak PKWT / PKWTT</a>
         <a href="index.php?page=admin_hrd&tab=reimbursements" class="<?= $tab === 'reimbursements' ? $tab_active : $tab_idle ?> inline-flex items-center gap-1.5">
             <i class="fas fa-receipt"></i> Reimbursement
@@ -547,7 +730,7 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 <span class="mb-1 block text-xs font-medium text-muted-foreground">Status</span>
                 <select name="status" class="form-control">
                     <option value="">Semua</option>
-                    <?php foreach (['Hadir', 'Terlambat', 'Izin', 'Sakit', 'Cuti', 'Alpha'] as $st_opt): ?>
+                    <?php foreach (['Hadir', 'Terlambat', 'Libur', 'Izin', 'Sakit', 'Cuti', 'Alpha'] as $st_opt): ?>
                         <option value="<?= $st_opt ?>" <?= $att_status === $st_opt ? 'selected' : '' ?>><?= $st_opt ?></option>
                     <?php endforeach; ?>
                 </select>
@@ -722,9 +905,10 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                             <select name="status" class="form-control" required>
                                 <option value="Hadir">Hadir</option>
                                 <option value="Terlambat">Terlambat</option>
+                                <option value="Libur">Libur (Jatah 1x/minggu)</option>
                                 <option value="Izin">Izin</option>
                                 <option value="Sakit">Sakit</option>
-                                <option value="Cuti">Cuti</option>
+                                <option value="Cuti">Cuti (Potong jatah tahunan)</option>
                                 <option value="Alpha">Alpha</option>
                             </select>
                         </label>
@@ -750,6 +934,196 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 </form>
             </div>
         </div>
+
+    <?php elseif ($tab === 'leaves'): ?>
+        <?php
+            $wk = hrd_iso_week_bounds(date('Y-m-d'));
+            $month_like_lv = date('Y-m') . '%';
+            $lv_wait = (int)$db->query("SELECT COUNT(*) FROM hrd_leave_requests WHERE tenant_id = $tenant_id AND status = 'Menunggu'")->fetchColumn();
+            $lv_app_m = (int)$db->query("SELECT COUNT(*) FROM hrd_leave_requests WHERE tenant_id = $tenant_id AND status = 'Disetujui' AND reviewed_at LIKE '$month_like_lv'")->fetchColumn();
+            $lv_rej = (int)$db->query("SELECT COUNT(*) FROM hrd_leave_requests WHERE tenant_id = $tenant_id AND status = 'Ditolak'")->fetchColumn();
+            $st_wk_off = $db->prepare("SELECT COUNT(*) FROM hrd_attendances WHERE tenant_id = ? AND status = 'Libur' AND work_date BETWEEN ? AND ?");
+            $st_wk_off->execute([$tenant_id, $wk['start'], $wk['end']]);
+            $lv_wk_off = (int)$st_wk_off->fetchColumn();
+
+            $leave_rows = $db->query("
+                SELECT l.*, u.name AS emp_name, u.role AS emp_role, u_rev.name AS reviewer_name
+                FROM hrd_leave_requests l
+                JOIN users u ON u.id = l.user_id
+                LEFT JOIN users u_rev ON u_rev.id = l.reviewed_by
+                WHERE l.tenant_id = $tenant_id
+                ORDER BY CASE l.status WHEN 'Menunggu' THEN 0 WHEN 'Disetujui' THEN 1 ELSE 2 END, l.created_at DESC, l.id DESC
+                LIMIT 150
+            ")->fetchAll(PDO::FETCH_ASSOC);
+        ?>
+        <div class="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Menunggu Persetujuan</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-accent-ink"><?= $lv_wait ?></div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Disetujui Bulan Ini</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-signal"><?= $lv_app_m ?></div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Libur Mingguan Terpakai</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums"><?= $lv_wk_off ?></div>
+                <div class="text-[11px] text-muted-foreground"><?= date('d/m', strtotime($wk['start'])) ?> – <?= date('d/m', strtotime($wk['end'])) ?></div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Ditolak</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-danger"><?= $lv_rej ?></div>
+            </div>
+        </div>
+
+        <!-- Leave Requests List -->
+        <section class="ui-card mb-6 overflow-hidden">
+            <div class="flex items-center justify-between border-b border-solid border-border px-4 py-3 sm:px-5">
+                <h3 class="m-0 text-[15px] font-bold">Daftar Pengajuan Libur, Cuti &amp; Izin</h3>
+                <span class="ui-badge ui-badge-muted"><?= count($leave_rows) ?> pengajuan</span>
+            </div>
+            <?php if (empty($leave_rows)): ?>
+                <div class="px-5 py-10 text-center text-sm text-muted-foreground">Belum ada pengajuan libur atau cuti dari karyawan.</div>
+            <?php else: ?>
+                <div class="overflow-x-auto">
+                    <table class="w-full border-collapse text-sm">
+                        <thead>
+                            <tr class="text-left text-[11px] font-semibold text-muted-foreground">
+                                <th class="px-4 py-2.5 sm:px-5">Karyawan</th>
+                                <th class="px-3 py-2.5">Jenis &amp; Tanggal</th>
+                                <th class="px-3 py-2.5">Alasan</th>
+                                <th class="px-3 py-2.5">Status</th>
+                                <th class="px-4 py-2.5 text-right sm:px-5">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($leave_rows as $lr): $lm = hrd_leave_status_meta((string)$lr['status']); ?>
+                            <tr class="border-t border-solid border-border">
+                                <td class="px-4 py-3 sm:px-5">
+                                    <div class="font-semibold"><?= htmlspecialchars($lr['emp_name']) ?></div>
+                                    <div class="text-xs text-muted-foreground capitalize"><?= htmlspecialchars($lr['emp_role']) ?></div>
+                                </td>
+                                <td class="px-3 py-3">
+                                    <span class="ui-badge ui-badge-muted"><?= htmlspecialchars($lr['leave_type']) ?> · <?= (int)$lr['total_days'] ?> hari</span>
+                                    <div class="mt-1 text-xs tabular-nums"><?= hrd_format_date_id($lr['start_date']) ?><?= $lr['end_date'] !== $lr['start_date'] ? ' s/d ' . hrd_format_date_id($lr['end_date']) : '' ?></div>
+                                </td>
+                                <td class="px-3 py-3 max-w-xs">
+                                    <div><?= htmlspecialchars($lr['reason']) ?></div>
+                                    <?php if ($lr['status'] === 'Ditolak' && !empty($lr['reject_reason'])): ?>
+                                        <div class="mt-1 text-xs text-danger">Alasan tolak: <?= htmlspecialchars($lr['reject_reason']) ?></div>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="px-3 py-3 whitespace-nowrap">
+                                    <span class="ui-badge <?= $lm['badge'] ?>"><?= htmlspecialchars($lm['label']) ?></span>
+                                </td>
+                                <td class="px-4 py-3 sm:px-5">
+                                    <div class="flex flex-wrap justify-end gap-1.5">
+                                        <?php if ($lr['status'] === 'Menunggu'): ?>
+                                            <form action="index.php?page=admin_hrd&tab=leaves&action=approve_leave_request" method="POST" onsubmit="return confirm('Setujui pengajuan ini dan catat ke absensi?')">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="id" value="<?= (int)$lr['id'] ?>">
+                                                <button type="submit" class="ui-btn ui-btn-sm ui-btn-primary"><i class="fas fa-check"></i> Setujui</button>
+                                            </form>
+                                            <button type="button" onclick='openRejectLeaveModal(<?= json_encode(["id" => (int)$lr["id"], "name" => $lr["emp_name"], "type" => $lr["leave_type"]], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline text-danger"><i class="fas fa-times"></i> Tolak</button>
+                                        <?php endif; ?>
+                                        <?php if ($is_super_hrd): ?>
+                                            <form action="index.php?page=admin_hrd&tab=leaves&action=delete_leave_request" method="POST" onsubmit="return confirm('Hapus pengajuan ini?')">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="id" value="<?= (int)$lr['id'] ?>">
+                                                <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus"><i class="fas fa-trash"></i></button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </div>
+                                </td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+        </section>
+
+        <!-- Employee Leave Quota & Wage Summary Table -->
+        <section class="ui-card overflow-hidden">
+            <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
+                <h3 class="m-0 text-[15px] font-bold">Ringkasan Jatah Libur, Cuti &amp; Upah Karyawan</h3>
+                <p class="m-0 mt-0.5 text-xs text-muted-foreground">Jatah libur mingguan (<?= date('d/m', strtotime($wk['start'])) ?>–<?= date('d/m/Y', strtotime($wk['end'])) ?>), jatah cuti tahun <?= date('Y') ?>, dan upah tetap berdasarkan kontrak aktif.</p>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full border-collapse text-sm">
+                    <thead>
+                        <tr class="text-left text-[11px] font-semibold text-muted-foreground">
+                            <th class="px-4 py-2.5 sm:px-5">Karyawan</th>
+                            <th class="px-3 py-2.5">Jatah Libur Minggu Ini</th>
+                            <th class="px-3 py-2.5">Jatah Cuti Tahun <?= date('Y') ?></th>
+                            <th class="px-4 py-2.5 text-right sm:px-5">Total Upah / Bulan</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($employees as $emp):
+                            $esum = hrd_employee_leave_summary($db, $tenant_id, (int)$emp['id']);
+                            $ect = hrd_employee_active_contract($db, $tenant_id, (int)$emp['id']);
+                            $ewage = $ect ? ((float)$ect['base_salary'] + (float)$ect['allowances']) : null;
+                        ?>
+                        <tr class="border-t border-solid border-border">
+                            <td class="px-4 py-3 sm:px-5">
+                                <div class="font-semibold"><?= htmlspecialchars($emp['name']) ?></div>
+                                <div class="text-xs text-muted-foreground capitalize"><?= htmlspecialchars($emp['role']) ?><?= $ect ? ' · ' . htmlspecialchars($ect['job_title']) : '' ?></div>
+                            </td>
+                            <td class="px-3 py-3 tabular-nums">
+                                <span class="ui-badge <?= $esum['weekly_off_remaining'] > 0 ? 'ui-badge-signal' : 'ui-badge-muted' ?>">Sisa <?= (int)$esum['weekly_off_remaining'] ?> / <?= (int)$esum['weekly_off_quota'] ?></span>
+                                <span class="ml-1 text-xs text-muted-foreground">(terpakai <?= (int)$esum['weekly_off_used'] ?>)</span>
+                            </td>
+                            <td class="px-3 py-3 tabular-nums">
+                                <span class="ui-badge <?= $esum['annual_leave_remaining'] > 0 ? 'ui-badge-signal' : 'ui-badge-danger' ?>">Sisa <?= (int)$esum['annual_leave_remaining'] ?> / <?= (int)$esum['annual_leave_quota'] ?></span>
+                                <span class="ml-1 text-xs text-muted-foreground">(terpakai <?= (int)$esum['annual_leave_used'] ?>)</span>
+                            </td>
+                            <td class="px-4 py-3 text-right font-bold tabular-nums sm:px-5">
+                                <?php if ($ewage !== null): ?>
+                                    <div>Rp <?= number_format($ewage, 0, ',', '.') ?></div>
+                                    <div class="text-[11px] font-normal text-muted-foreground">Pokok Rp <?= number_format((float)$ect['base_salary'], 0, ',', '.') ?> + Tunj. Rp <?= number_format((float)$ect['allowances'], 0, ',', '.') ?></div>
+                                <?php else: ?>
+                                    <span class="text-xs font-normal text-muted-foreground">Belum ada kontrak</span>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Reject Leave Modal -->
+        <div id="rejectLeaveModal" class="fixed inset-0 z-[1050] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+            <div class="ui-card w-full max-w-md p-5 sm:p-6">
+                <div class="mb-3 flex items-start justify-between">
+                    <div>
+                        <h3 class="m-0 text-lg font-bold">Tolak Pengajuan Libur / Cuti</h3>
+                        <p id="rejectLeaveInfo" class="m-0 mt-1 text-xs text-muted-foreground"></p>
+                    </div>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="document.getElementById('rejectLeaveModal').style.display='none'">&times;</button>
+                </div>
+                <form action="index.php?page=admin_hrd&tab=leaves&action=reject_leave_request" method="POST" class="grid gap-3">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="id" id="rejectLeaveId" value="0">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Alasan penolakan *</span>
+                        <textarea name="reject_reason" rows="3" class="form-control" maxlength="500" placeholder="Misal: Jadwal padat / bentrok dengan rekan teknisi lain" required></textarea>
+                    </label>
+                    <div class="mt-2 flex justify-end gap-2">
+                        <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('rejectLeaveModal').style.display='none'">Batal</button>
+                        <button type="submit" class="ui-btn ui-btn-primary">Tolak Pengajuan</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        <script>
+        function openRejectLeaveModal(info) {
+            document.getElementById('rejectLeaveId').value = info.id;
+            document.getElementById('rejectLeaveInfo').textContent = info.name + ' · ' + info.type;
+            document.getElementById('rejectLeaveModal').style.display = 'flex';
+        }
+        </script>
 
     <?php elseif ($tab === 'contracts'): ?>
         <?php
@@ -1007,12 +1381,31 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                             <input type="number" name="base_salary" id="ctBaseSalary" class="form-control font-bold tabular-nums" min="0" step="any" value="0" oninput="updatePkwtCalc()">
                         </label>
                         <label class="block">
-                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Tunjangan Tetap / Bulan (Rp)</span>
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Total Tunjangan Tetap / Bulan (Rp)</span>
                             <input type="number" name="allowances" id="ctAllowances" class="form-control tabular-nums" min="0" step="any" value="0" oninput="updatePkwtCalc()">
                         </label>
                         <label class="block">
-                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Rincian Tunjangan</span>
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Ringkasan Tunjangan</span>
                             <input type="text" name="allowance_detail" id="ctAllowanceDetail" class="form-control" placeholder="Makan, transport, pulsa">
+                        </label>
+                    </div>
+
+                    <div class="rounded-md border border-solid border-border bg-muted/30 p-3.5">
+                        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-xs font-semibold">Rincian Komponen Tunjangan Upah (opsional, otomatis dijumlah)</span>
+                            <button type="button" onclick="addWageItemRow('', '')" class="ui-btn ui-btn-sm ui-btn-outline text-xs"><i class="fas fa-plus"></i> Tambah Komponen</button>
+                        </div>
+                        <div id="ctWageItemsList" class="grid gap-2"></div>
+                    </div>
+
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Jatah Libur Mingguan (hari/minggu)</span>
+                            <input type="number" name="weekly_off_days" id="ctWeeklyOff" class="form-control tabular-nums" min="0" max="3" value="<?= (int)($hrd_cfg['default_weekly_off'] ?? 1) ?>">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Jatah Cuti Tahunan (hari/tahun)</span>
+                            <input type="number" name="annual_leave_days" id="ctAnnualLeave" class="form-control tabular-nums" min="0" max="30" value="<?= (int)($hrd_cfg['default_annual_leave'] ?? 12) ?>">
                         </label>
                     </div>
 
@@ -1115,8 +1508,42 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             const est = Math.round((months / 12) * (base + allow));
             out.textContent = 'Rp ' + new Intl.NumberFormat('id-ID').format(est) + ' (' + months + ' bln)';
         }
+        function addWageItemRow(label, amount) {
+            const box = document.getElementById('ctWageItemsList');
+            if (!box) return;
+            const row = document.createElement('div');
+            row.className = 'grid grid-cols-[minmax(0,1fr)_140px_36px] items-center gap-2';
+            row.innerHTML =
+                '<input type="text" name="wage_item_label[]" class="form-control text-sm" placeholder="Contoh: Tunjangan Makan / Transport">' +
+                '<input type="number" name="wage_item_amount[]" class="form-control text-sm tabular-nums" min="0" step="any" placeholder="Rp" oninput="syncWageItemsTotal()">' +
+                '<button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-danger" onclick="this.parentElement.remove(); syncWageItemsTotal();" title="Hapus">&times;</button>';
+            row.querySelector('input[name="wage_item_label[]"]').value = label || '';
+            row.querySelector('input[name="wage_item_amount[]"]').value = (amount !== undefined && amount !== null && amount !== '') ? amount : '';
+            box.appendChild(row);
+        }
+        function syncWageItemsTotal() {
+            const rows = document.querySelectorAll('#ctWageItemsList > div');
+            if (!rows.length) { updatePkwtCalc(); return; }
+            let sum = 0;
+            const labels = [];
+            rows.forEach(function (r) {
+                const lbl = (r.querySelector('input[name="wage_item_label[]"]').value || '').trim();
+                const amt = parseFloat(r.querySelector('input[name="wage_item_amount[]"]').value) || 0;
+                if (lbl !== '' && amt > 0) {
+                    sum += amt;
+                    labels.push(lbl);
+                }
+            });
+            if (sum > 0) {
+                document.getElementById('ctAllowances').value = Math.round(sum);
+                if (labels.length) document.getElementById('ctAllowanceDetail').value = labels.join(', ');
+            }
+            updatePkwtCalc();
+        }
         function openContractModal(data) {
             const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+            const wageBox = document.getElementById('ctWageItemsList');
+            if (wageBox) wageBox.innerHTML = '';
             if (data) {
                 document.getElementById('contractModalTitle').textContent = 'Edit Kontrak ' + (data.contract_number || '');
                 set('ctId', data.id || 0);
@@ -1140,6 +1567,12 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 set('ctBaseSalary', data.base_salary ?? 0);
                 set('ctAllowances', data.allowances ?? 0);
                 set('ctAllowanceDetail', data.allowance_detail || '');
+                set('ctWeeklyOff', data.weekly_off_days ?? <?= (int)($hrd_cfg['default_weekly_off'] ?? 1) ?>);
+                set('ctAnnualLeave', data.annual_leave_days ?? <?= (int)($hrd_cfg['default_annual_leave'] ?? 12) ?>);
+                try {
+                    const items = data.wage_items_json ? JSON.parse(data.wage_items_json) : [];
+                    if (Array.isArray(items)) items.forEach(it => addWageItemRow(it.label || '', it.amount || ''));
+                } catch (e) {}
                 set('ctWorkHours', data.work_hours || '');
                 document.getElementById('ctBpjsKes').checked = !!parseInt(data.bpjs_kesehatan ?? 1, 10);
                 document.getElementById('ctBpjsTk').checked = !!parseInt(data.bpjs_ketenagakerjaan ?? 1, 10);
@@ -1172,6 +1605,8 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 set('ctBaseSalary', 0);
                 set('ctAllowances', 0);
                 set('ctAllowanceDetail', '');
+                set('ctWeeklyOff', <?= (int)($hrd_cfg['default_weekly_off'] ?? 1) ?>);
+                set('ctAnnualLeave', <?= (int)($hrd_cfg['default_annual_leave'] ?? 12) ?>);
                 set('ctWorkHours', 'Senin - Sabtu, 08:00 - 17:00 WIB (40 jam/minggu sesuai PP 35/2021)');
                 document.getElementById('ctBpjsKes').checked = true;
                 document.getElementById('ctBpjsTk').checked = true;
@@ -1514,6 +1949,17 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                             <input type="number" name="office_radius_m" class="form-control" min="0" max="50000" value="<?= (int)$hrd_cfg['office_radius_m'] ?>">
                         </label>
                     </div>
+                </div>
+
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Jatah Libur Default (hari / minggu)</span>
+                        <input type="number" name="default_weekly_off" class="form-control" min="0" max="3" value="<?= (int)($hrd_cfg['default_weekly_off'] ?? 1) ?>">
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Jatah Cuti Default (hari / tahun)</span>
+                        <input type="number" name="default_annual_leave" class="form-control" min="0" max="30" value="<?= (int)($hrd_cfg['default_annual_leave'] ?? 12) ?>">
+                    </label>
                 </div>
 
                 <div class="grid gap-3 sm:grid-cols-2">

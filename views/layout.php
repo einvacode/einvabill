@@ -246,8 +246,14 @@ function nav_heading(string $text): string {
                 $hrd_pending_reimb = in_array($role, ['admin', 'bendahara'], true) && function_exists('hrd_pending_reimbursement_count')
                     ? hrd_pending_reimbursement_count($db, (int)($_SESSION['tenant_id'] ?? 1))
                     : 0;
+                $hrd_pending_leave = in_array($role, ['admin', 'bendahara'], true) && function_exists('hrd_pending_leave_count')
+                    ? hrd_pending_leave_count($db, (int)($_SESSION['tenant_id'] ?? 1))
+                    : 0;
                 $hrd_reimb_badge = $hrd_pending_reimb > 0
                     ? '<span class="ml-auto rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">' . $hrd_pending_reimb . '</span>'
+                    : '';
+                $hrd_leave_badge = $hrd_pending_leave > 0
+                    ? '<span class="ml-auto rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">' . $hrd_pending_leave . '</span>'
                     : '';
                 $hrd_tab_nav = $_GET['tab'] ?? 'attendance';
                 $staff_tab_nav = $_GET['tab'] ?? 'attendance';
@@ -284,6 +290,7 @@ function nav_heading(string $text): string {
 
                 <?= nav_heading('HRD & Karyawan') ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=attendance', 'fas fa-user-check', 'Absensi Karyawan', $page == 'admin_hrd' && $hrd_tab_nav == 'attendance') ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=leaves', 'fas fa-calendar-check', 'Libur &amp; Cuti', $page == 'admin_hrd' && $hrd_tab_nav == 'leaves', $hrd_leave_badge) ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=contracts', 'fas fa-file-signature', 'Kontrak PKWT / PKWTT', $page == 'admin_hrd' && $hrd_tab_nav == 'contracts') ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=reimbursements', 'fas fa-receipt', 'Reimbursement', $page == 'admin_hrd' && $hrd_tab_nav == 'reimbursements', $hrd_reimb_badge) ?>
 
@@ -321,7 +328,8 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=admin_packages', 'fas fa-box', 'Manajemen Paket', $page == 'admin_packages') ?>
 
                 <?= nav_heading('HRD & Karyawan') ?>
-                <?= nav_item('index.php?page=admin_hrd&tab=reimbursements', 'fas fa-receipt', 'Reimbursement', $page == 'admin_hrd', $hrd_reimb_badge) ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=reimbursements', 'fas fa-receipt', 'Reimbursement', $page == 'admin_hrd' && $hrd_tab_nav == 'reimbursements', $hrd_reimb_badge) ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=leaves', 'fas fa-calendar-check', 'Libur &amp; Cuti', $page == 'admin_hrd' && $hrd_tab_nav == 'leaves', $hrd_leave_badge) ?>
                 <?= nav_item('index.php?page=staff_portal', 'fas fa-user-check', 'Absensi & Klaim Saya', $page == 'staff_portal') ?>
 
             <?php elseif ($role === 'collector'): ?>
@@ -361,6 +369,8 @@ function nav_heading(string $text): string {
             <?php elseif ($role === 'teknisi'): ?>
                 <?= nav_heading('Portal Karyawan') ?>
                 <?= nav_item('index.php?page=staff_portal&tab=attendance', 'fas fa-camera', 'Absensi Wajah', $page == 'staff_portal' && $staff_tab_nav == 'attendance') ?>
+                <?= nav_item('index.php?page=staff_portal&tab=leave', 'fas fa-calendar-check', 'Libur &amp; Cuti', $page == 'staff_portal' && $staff_tab_nav == 'leave') ?>
+                <?= nav_item('index.php?page=staff_portal&tab=wage', 'fas fa-money-bill-wave', 'Upah &amp; Rincian', $page == 'staff_portal' && $staff_tab_nav == 'wage') ?>
                 <?= nav_item('index.php?page=staff_portal&tab=reimbursement', 'fas fa-receipt', 'Reimbursement', $page == 'staff_portal' && $staff_tab_nav == 'reimbursement') ?>
                 <?= nav_item('index.php?page=staff_portal&tab=contract', 'fas fa-file-contract', 'Kontrak Kerja', $page == 'staff_portal' && $staff_tab_nav == 'contract') ?>
             <?php endif; ?>
@@ -455,10 +465,11 @@ function nav_heading(string $text): string {
     </div>
     <?php elseif ($role === 'teknisi'): ?>
     <?php $st_tab_mob = $_GET['tab'] ?? 'attendance'; ?>
-    <div class="grid grid-cols-5">
+    <div class="grid grid-cols-6">
         <a href="index.php?page=staff_portal&tab=attendance" class="bottom-nav-item <?= $page == 'staff_portal' && $st_tab_mob == 'attendance' ? 'active' : '' ?>"><i class="fas fa-camera"></i><span>Absensi</span></a>
-        <a href="index.php?page=staff_portal&tab=reimbursement" class="bottom-nav-item <?= $page == 'staff_portal' && $st_tab_mob == 'reimbursement' ? 'active' : '' ?>"><i class="fas fa-receipt"></i><span>Reimburse</span></a>
-        <a href="index.php?page=staff_portal&tab=contract" class="bottom-nav-item <?= $page == 'staff_portal' && $st_tab_mob == 'contract' ? 'active' : '' ?>"><i class="fas fa-file-contract"></i><span>Kontrak</span></a>
+        <a href="index.php?page=staff_portal&tab=leave" class="bottom-nav-item <?= $page == 'staff_portal' && $st_tab_mob == 'leave' ? 'active' : '' ?>"><i class="fas fa-calendar-check"></i><span>Libur</span></a>
+        <a href="index.php?page=staff_portal&tab=wage" class="bottom-nav-item <?= $page == 'staff_portal' && $st_tab_mob == 'wage' ? 'active' : '' ?>"><i class="fas fa-money-bill-wave"></i><span>Upah</span></a>
+        <a href="index.php?page=staff_portal&tab=reimbursement" class="bottom-nav-item <?= $page == 'staff_portal' && $st_tab_mob == 'reimbursement' ? 'active' : '' ?>"><i class="fas fa-receipt"></i><span>Klaim</span></a>
         <a href="#" class="bottom-nav-item" onclick="toggleSidebar(); return false;"><i class="fas fa-bars"></i><span>Menu</span></a>
         <a href="index.php?page=logout" class="bottom-nav-item text-danger"><i class="fas fa-sign-out-alt"></i><span>Keluar</span></a>
     </div>
@@ -635,6 +646,10 @@ window.addEventListener('DOMContentLoaded', () => {
         contract_deleted: 'Kontrak kerja dihapus',
         hrd_settings_saved: 'Pengaturan HRD tersimpan',
         attendance_saved: 'Data absensi diperbarui',
+        leave_submitted: 'Pengajuan libur / cuti terkirim',
+        leave_cancelled: 'Pengajuan libur / cuti dibatalkan',
+        leave_approved: 'Pengajuan libur / cuti disetujui',
+        leave_rejected: 'Pengajuan libur / cuti ditolak',
     };
     if (['bulk_paid', 'paid'].includes(msgParam)) {
         showToast('Pembayaran berhasil');

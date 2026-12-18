@@ -168,21 +168,28 @@ $ttl = trim(($contract['employee_birth_place'] ?? '') . (!empty($contract['emplo
     </div>
 
     <div class="pasal">
-        <div class="pasal-title">Pasal 3 — Waktu Kerja, Istirahat &amp; Cuti Tahunan</div>
+        <div class="pasal-title">Pasal 3 — Waktu Kerja, Libur Mingguan &amp; Cuti Tahunan</div>
         <ol>
-            <li>Waktu kerja yang berlaku adalah <strong><?= htmlspecialchars($contract['work_hours']) ?></strong> dengan tetap memperhatikan ketentuan istirahat mingguan dan hari libur resmi pemerintah.</li>
+            <li>Waktu kerja yang berlaku adalah <strong><?= htmlspecialchars($contract['work_hours']) ?></strong> dengan hak istirahat / libur mingguan sebanyak <strong><?= (int)($contract['weekly_off_days'] ?? 1) ?> (<?= htmlspecialchars(hrd_terbilang((int)($contract['weekly_off_days'] ?? 1))) ?>) hari dalam 1 (satu) minggu</strong> serta hari libur resmi pemerintah.</li>
             <li>PIHAK KEDUA wajib melakukan pencatatan kehadiran (absensi) melalui aplikasi resmi perusahaan setiap hari kerja.</li>
-            <li>Setelah bekerja selama 12 (dua belas) bulan secara terus menerus, PIHAK KEDUA berhak atas cuti tahunan sekurang-kurangnya 12 (dua belas) hari kerja sesuai peraturan perundang-undangan.</li>
+            <li>PIHAK KEDUA berhak atas cuti tahunan sebanyak <strong><?= (int)($contract['annual_leave_days'] ?? 12) ?> (<?= htmlspecialchars(hrd_terbilang((int)($contract['annual_leave_days'] ?? 12))) ?>) hari kerja dalam 1 (satu) tahun</strong> sesuai ketentuan peraturan perundang-undangan yang berlaku.</li>
         </ol>
     </div>
 
     <div class="pasal">
         <div class="pasal-title">Pasal 4 — Upah, Tunjangan, THR &amp; Jaminan Sosial</div>
+        <?php $print_wage_items = hrd_parse_wage_items($contract['wage_items_json'] ?? ''); ?>
         <ol>
-            <li>PIHAK PERTAMA memberikan upah bulanan kepada PIHAK KEDUA sebagai berikut:
+            <li>PIHAK PERTAMA memberikan upah bulanan kepada PIHAK KEDUA dengan rincian sebagai berikut:
                 <ul>
                     <li>Gaji Pokok: <strong>Rp <?= number_format((float)$contract['base_salary'], 0, ',', '.') ?></strong></li>
-                    <li>Tunjangan Tetap: <strong>Rp <?= number_format((float)$contract['allowances'], 0, ',', '.') ?></strong><?= !empty($contract['allowance_detail']) ? ' (' . htmlspecialchars($contract['allowance_detail']) . ')' : '' ?></li>
+                    <?php if (!empty($print_wage_items)): ?>
+                        <?php foreach ($print_wage_items as $pwi): ?>
+                            <li><?= htmlspecialchars($pwi['label']) ?>: <strong>Rp <?= number_format((float)$pwi['amount'], 0, ',', '.') ?></strong></li>
+                        <?php endforeach; ?>
+                    <?php else: ?>
+                        <li>Tunjangan Tetap: <strong>Rp <?= number_format((float)$contract['allowances'], 0, ',', '.') ?></strong><?= !empty($contract['allowance_detail']) ? ' (' . htmlspecialchars($contract['allowance_detail']) . ')' : '' ?></li>
+                    <?php endif; ?>
                     <li>Total Upah per Bulan: <strong>Rp <?= number_format($total_wage, 0, ',', '.') ?></strong> (<em><?= htmlspecialchars(ucfirst(hrd_terbilang((int)round($total_wage)))) ?> rupiah</em>)</li>
                 </ul>
             </li>

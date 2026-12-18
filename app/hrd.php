@@ -22,6 +22,8 @@ function hrd_settings_get(PDO $db, int $tenant_id): array {
         'work_days' => '1,2,3,4,5,6',
         'signer_name' => '',
         'signer_title' => 'Direktur / Pimpinan',
+        'default_weekly_off' => 1,
+        'default_annual_leave' => 12,
     ];
     try {
         $st = $db->prepare("SELECT * FROM hrd_settings WHERE tenant_id = ? LIMIT 1");
@@ -70,6 +72,8 @@ function hrd_settings_save(PDO $db, int $tenant_id, array $post): string {
 
     $signer_name = mb_substr(trim((string)($post['signer_name'] ?? '')), 0, 120);
     $signer_title = mb_substr(trim((string)($post['signer_title'] ?? 'Direktur / Pimpinan')), 0, 120) ?: 'Direktur / Pimpinan';
+    $default_weekly_off = max(0, min(3, intval($post['default_weekly_off'] ?? 1)));
+    $default_annual_leave = max(0, min(30, intval($post['default_annual_leave'] ?? 12)));
     $now = date('Y-m-d H:i:s');
 
     try {
@@ -77,8 +81,9 @@ function hrd_settings_save(PDO $db, int $tenant_id, array $post): string {
             INSERT INTO hrd_settings (
                 tenant_id, work_start, work_end, late_tolerance_minutes,
                 require_face_photo, require_gps, office_lat, office_lng,
-                office_radius_m, work_days, signer_name, signer_title, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                office_radius_m, work_days, signer_name, signer_title,
+                default_weekly_off, default_annual_leave, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(tenant_id) DO UPDATE SET
                 work_start = excluded.work_start,
                 work_end = excluded.work_end,
@@ -91,12 +96,15 @@ function hrd_settings_save(PDO $db, int $tenant_id, array $post): string {
                 work_days = excluded.work_days,
                 signer_name = excluded.signer_name,
                 signer_title = excluded.signer_title,
+                default_weekly_off = excluded.default_weekly_off,
+                default_annual_leave = excluded.default_annual_leave,
                 updated_at = excluded.updated_at
         ");
         $st->execute([
             $tenant_id, $work_start, $work_end, $tolerance,
             $require_face, $require_gps, $office_lat, $office_lng,
-            $office_radius, $work_days, $signer_name, $signer_title, $now,
+            $office_radius, $work_days, $signer_name, $signer_title,
+            $default_weekly_off, $default_annual_leave, $now,
         ]);
         return '';
     } catch (Exception $e) {
@@ -178,6 +186,43 @@ function hrd_reimbursement_categories(): array {
     ];
 }
 
+/** Return Monday..Sunday ISO week bounds ['start' => 'YYYY-MM-DD', 'end' => 'YYYY-MM-DD']. */
+function hrd_iso_week_bounds(?string $ref_date = null): array {
+    try {
+        $dt = new DateTimeImmutable($ref_date ?: date('Y-m-d'));
+    } catch (Exception $e) {
+        $dt = new DateTimeImmutable(date('Y-m-d'));
+    }
+    $dow = (int)$dt->format('N'); // 1 (Mon) .. 7 (Sun)
+    $start = $dt->modify('-' . ($dow - 1) . ' days');
+    $end = $start->modify('+6 days');
+    return ['start' => $start->format('Y-m-d'), 'end' => $end->format('Y-m-d')];
+}
+
+/** Parse and normalize wage allowance line items from JSON string or array. */
+function hrd_parse_wage_items($json_or_array): array {
+    $raw = [];
+    if (is_string($json_or_array)) {
+        $trim = trim($json_or_array);
+        if ($trim !== '') {
+            $decoded = json_decode($trim, true);
+            if (is_array($decoded)) $raw = $decoded;
+        }
+    } elseif (is_array($json_or_array)) {
+        $raw = $json_or_array;
+    }
+    $out = [];
+    foreach ($raw as $item) {
+        if (!is_array($item)) continue;
+        $label = mb_substr(trim((string)($item['label'] ?? '')), 0, 100);
+        $amount = max(0.0, (float)preg_replace('/[^0-9.]/', '', (string)($item['amount'] ?? 0)));
+        if ($label !== '' && $amount > 0) {
+            $out[] = ['label' => $label, 'amount' => round($amount, 2)];
+        }
+    }
+    return $out;
+}
+
 /** Calculate PKWT end-of-contract compensation per Pasal 15-16 PP 35/2021. */
 function hrd_contract_calc_compensation(float $base_salary, float $allowances, int $duration_months): float {
     if ($duration_months <= 0) return 0.0;
@@ -207,6 +252,30 @@ function hrd_contract_validate(array $data): array {
 
     $base_salary = max(0.0, (float)preg_replace('/[^0-9.]/', '', (string)($data['base_salary'] ?? 0)));
     $allowances = max(0.0, (float)preg_replace('/[^0-9.]/', '', (string)($data['allowances'] ?? 0)));
+    $allowance_detail = trim((string)($data['allowance_detail'] ?? ''));
+
+    $wage_items = [];
+    if (isset($data['wage_item_label']) && is_array($data['wage_item_label'])) {
+        $amounts_arr = is_array($data['wage_item_amount'] ?? null) ? $data['wage_item_amount'] : [];
+        $combined = [];
+        foreach ($data['wage_item_label'] as $idx => $lbl) {
+            $combined[] = ['label' => $lbl, 'amount' => $amounts_arr[$idx] ?? 0];
+        }
+        $wage_items = hrd_parse_wage_items($combined);
+    } elseif (!empty($data['wage_items_json'])) {
+        $wage_items = hrd_parse_wage_items($data['wage_items_json']);
+    }
+
+    if (!empty($wage_items)) {
+        $allowances = (float)array_sum(array_column($wage_items, 'amount'));
+        if ($allowance_detail === '') {
+            $allowance_detail = implode(', ', array_column($wage_items, 'label'));
+        }
+    }
+    $wage_items_json = !empty($wage_items) ? json_encode($wage_items, JSON_UNESCAPED_UNICODE) : null;
+
+    $weekly_off_days = max(0, min(3, intval($data['weekly_off_days'] ?? 1)));
+    $annual_leave_days = max(0, min(30, intval($data['annual_leave_days'] ?? 12)));
 
     $start_dt = new DateTimeImmutable($start_date);
     $end_date = null;
@@ -292,7 +361,10 @@ function hrd_contract_validate(array $data): array {
             'probation_months' => $probation_months,
             'base_salary' => $base_salary,
             'allowances' => $allowances,
-            'allowance_detail' => trim((string)($data['allowance_detail'] ?? '')),
+            'allowance_detail' => $allowance_detail,
+            'wage_items_json' => $wage_items_json,
+            'weekly_off_days' => $weekly_off_days,
+            'annual_leave_days' => $annual_leave_days,
             'work_hours' => trim((string)($data['work_hours'] ?? '')) ?: 'Senin - Sabtu, 08:00 - 17:00 WIB (40 jam/minggu sesuai PP 35/2021)',
             'job_scope' => trim((string)($data['job_scope'] ?? '')),
             'bpjs_kesehatan' => !empty($data['bpjs_kesehatan']) ? 1 : 0,
@@ -375,11 +447,117 @@ function hrd_reimbursement_status_meta(string $status): array {
     ][$status] ?? ['label' => $status, 'badge' => 'ui-badge-muted'];
 }
 
+/** Fetch the most relevant contract (preferring Aktif) for an employee. */
+function hrd_employee_active_contract(PDO $db, int $tenant_id, int $user_id): ?array {
+    try {
+        $st = $db->prepare("
+            SELECT * FROM hrd_contracts
+            WHERE tenant_id = ? AND user_id = ?
+            ORDER BY CASE status WHEN 'Aktif' THEN 0 ELSE 1 END, start_date DESC, id DESC
+            LIMIT 1
+        ");
+        $st->execute([$tenant_id, $user_id]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    } catch (Exception $e) {
+        return null;
+    }
+}
+
+/**
+ * Compute weekly off (1x/week default) and annual leave (12x/year default)
+ * quotas, usage, pending requests, and remaining balances for an employee.
+ */
+function hrd_employee_leave_summary(PDO $db, int $tenant_id, int $user_id, ?string $ref_date = null): array {
+    $ref_date = $ref_date ?: date('Y-m-d');
+    $wk = hrd_iso_week_bounds($ref_date);
+    $year = substr($ref_date, 0, 4);
+    $ym = substr($ref_date, 0, 7);
+
+    $cfg = hrd_settings_get($db, $tenant_id);
+    $weekly_quota = max(0, (int)($cfg['default_weekly_off'] ?? 1));
+    $annual_quota = max(0, (int)($cfg['default_annual_leave'] ?? 12));
+
+    $contract = hrd_employee_active_contract($db, $tenant_id, $user_id);
+    if ($contract) {
+        if (isset($contract['weekly_off_days']) && $contract['weekly_off_days'] !== null && $contract['weekly_off_days'] !== '') {
+            $weekly_quota = max(0, (int)$contract['weekly_off_days']);
+        }
+        if (isset($contract['annual_leave_days']) && $contract['annual_leave_days'] !== null && $contract['annual_leave_days'] !== '') {
+            $annual_quota = max(0, (int)$contract['annual_leave_days']);
+        }
+    }
+
+    $weekly_used = 0;
+    $monthly_off_used = 0;
+    $annual_used = 0;
+    $weekly_pending = 0;
+    $annual_pending = 0;
+
+    try {
+        $st_w = $db->prepare("SELECT COUNT(*) FROM hrd_attendances WHERE tenant_id = ? AND user_id = ? AND status = 'Libur' AND work_date BETWEEN ? AND ?");
+        $st_w->execute([$tenant_id, $user_id, $wk['start'], $wk['end']]);
+        $weekly_used = (int)$st_w->fetchColumn();
+
+        $st_m = $db->prepare("SELECT COUNT(*) FROM hrd_attendances WHERE tenant_id = ? AND user_id = ? AND status = 'Libur' AND work_date LIKE ?");
+        $st_m->execute([$tenant_id, $user_id, $ym . '%']);
+        $monthly_off_used = (int)$st_m->fetchColumn();
+
+        $st_y = $db->prepare("SELECT COUNT(*) FROM hrd_attendances WHERE tenant_id = ? AND user_id = ? AND status = 'Cuti' AND work_date BETWEEN ? AND ?");
+        $st_y->execute([$tenant_id, $user_id, $year . '-01-01', $year . '-12-31']);
+        $annual_used = (int)$st_y->fetchColumn();
+
+        $st_pw = $db->prepare("SELECT COALESCE(SUM(total_days), 0) FROM hrd_leave_requests WHERE tenant_id = ? AND user_id = ? AND leave_type = 'Libur' AND status = 'Menunggu' AND start_date <= ? AND end_date >= ?");
+        $st_pw->execute([$tenant_id, $user_id, $wk['end'], $wk['start']]);
+        $weekly_pending = (int)$st_pw->fetchColumn();
+
+        $st_py = $db->prepare("SELECT COALESCE(SUM(total_days), 0) FROM hrd_leave_requests WHERE tenant_id = ? AND user_id = ? AND leave_type = 'Cuti' AND status = 'Menunggu' AND start_date BETWEEN ? AND ?");
+        $st_py->execute([$tenant_id, $user_id, $year . '-01-01', $year . '-12-31']);
+        $annual_pending = (int)$st_py->fetchColumn();
+    } catch (Exception $e) {}
+
+    return [
+        'week_start' => $wk['start'],
+        'week_end' => $wk['end'],
+        'year' => $year,
+        'weekly_off_quota' => $weekly_quota,
+        'weekly_off_used' => $weekly_used,
+        'weekly_off_pending' => $weekly_pending,
+        'weekly_off_remaining' => max(0, $weekly_quota - $weekly_used),
+        'monthly_off_used' => $monthly_off_used,
+        'annual_leave_quota' => $annual_quota,
+        'annual_leave_used' => $annual_used,
+        'annual_leave_pending' => $annual_pending,
+        'annual_leave_remaining' => max(0, $annual_quota - $annual_used),
+    ];
+}
+
+/** Count pending leave/off requests for sidebar & tab badges. */
+function hrd_pending_leave_count(PDO $db, int $tenant_id): int {
+    try {
+        $st = $db->prepare("SELECT COUNT(*) FROM hrd_leave_requests WHERE tenant_id = ? AND status = 'Menunggu'");
+        $st->execute([$tenant_id]);
+        return (int)$st->fetchColumn();
+    } catch (Exception $e) {
+        return 0;
+    }
+}
+
+/** Badge label and UI class for leave request statuses. */
+function hrd_leave_status_meta(string $status): array {
+    return [
+        'Menunggu'  => ['label' => 'Menunggu',  'badge' => 'ui-badge-accent'],
+        'Disetujui' => ['label' => 'Disetujui', 'badge' => 'ui-badge-signal'],
+        'Ditolak'   => ['label' => 'Ditolak',   'badge' => 'ui-badge-danger'],
+    ][$status] ?? ['label' => $status, 'badge' => 'ui-badge-muted'];
+}
+
 /** Badge label and UI class for attendance statuses. */
 function hrd_attendance_status_meta(string $status): array {
     return [
         'Hadir'     => ['label' => 'Hadir',     'badge' => 'ui-badge-signal'],
         'Terlambat' => ['label' => 'Terlambat', 'badge' => 'ui-badge-accent'],
+        'Libur'     => ['label' => 'Libur',     'badge' => 'ui-badge-muted'],
         'Izin'      => ['label' => 'Izin',      'badge' => 'ui-badge-muted'],
         'Sakit'     => ['label' => 'Sakit',     'badge' => 'ui-badge-muted'],
         'Cuti'      => ['label' => 'Cuti',      'badge' => 'ui-badge-muted'],

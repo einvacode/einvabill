@@ -193,7 +193,7 @@ $role_blocked_actions = [
         'admin_assets'    => ['delete', 'invoice_delete_quick'],
         'admin_packages'  => ['delete', 'bulk_delete'],
         'admin_areas'     => ['delete'],
-        'admin_hrd'       => ['delete_contract', 'delete_attendance', 'delete_reimbursement', 'save_settings'],
+        'admin_hrd'       => ['delete_contract', 'delete_attendance', 'delete_reimbursement', 'delete_leave_request', 'save_settings'],
     ],
 ];
 if (isset($role_blocked_actions[$user_role][$page])) {
@@ -223,8 +223,8 @@ $post_only_actions = [
     'admin_router'    => ['delete_router'],
     'admin_users'     => ['delete'],
     'admin_temp_customers' => ['delete'],
-    'admin_hrd'       => ['save_settings', 'save_contract', 'delete_contract', 'update_contract_status', 'delete_attendance', 'manual_attendance', 'approve_reimbursement', 'reject_reimbursement', 'pay_reimbursement', 'delete_reimbursement'],
-    'staff_portal'    => ['clock_in', 'clock_out', 'submit_reimbursement', 'cancel_reimbursement'],
+    'admin_hrd'       => ['save_settings', 'save_contract', 'delete_contract', 'update_contract_status', 'delete_attendance', 'manual_attendance', 'approve_reimbursement', 'reject_reimbursement', 'pay_reimbursement', 'delete_reimbursement', 'approve_leave_request', 'reject_leave_request', 'delete_leave_request'],
+    'staff_portal'    => ['clock_in', 'clock_out', 'submit_reimbursement', 'cancel_reimbursement', 'submit_leave_request', 'cancel_leave_request'],
     'cleanup_orphans' => ['delete_invoices'],
     'partner'         => ['delete_customer', 'bulk_delete_customers', 'delete_all_customers'],
 ];

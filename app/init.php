@@ -201,7 +201,7 @@ $db->exec("PRAGMA wal_autocheckpoint=1000;");
 $db->exec("PRAGMA threads = 4;");
 
 // --- VERSIONED SCHEMA MANAGEMENT ---
-define('APP_DB_VERSION', 36); // Sync with database_setup.php
+define('APP_DB_VERSION', 37); // Sync with database_setup.php
 $__app_ver = app_version_info();
 define('APP_VERSION', $__app_ver['version']);
 

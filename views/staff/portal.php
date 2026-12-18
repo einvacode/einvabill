@@ -15,7 +15,7 @@ if ($u_id <= 0 || !in_array($u_role, ['teknisi', 'collector', 'bendahara', 'admi
 }
 
 $action = (string)($_GET['action'] ?? '');
-$tab = in_array($_GET['tab'] ?? '', ['attendance', 'reimbursement', 'contract'], true) ? $_GET['tab'] : 'attendance';
+$tab = in_array($_GET['tab'] ?? '', ['attendance', 'leave', 'wage', 'reimbursement', 'contract'], true) ? $_GET['tab'] : 'attendance';
 $hrd_cfg = hrd_settings_get($db, $tenant_id);
 $today = date('Y-m-d');
 $att_dir_fs = __DIR__ . '/../../public/uploads/hrd/attendance';
@@ -243,6 +243,101 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'cancel_reimbursement')
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'submit_leave_request') {
+    $redir = 'index.php?page=staff_portal&tab=leave';
+    $leave_type = trim((string)($_POST['leave_type'] ?? 'Libur'));
+    if (!in_array($leave_type, ['Libur', 'Cuti', 'Izin', 'Sakit'], true)) {
+        header('Location: ' . $redir . '&err=' . urlencode('Jenis pengajuan tidak valid.'));
+        exit;
+    }
+
+    $start_date = trim((string)($_POST['start_date'] ?? ''));
+    $end_date = trim((string)($_POST['end_date'] ?? ''));
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $start_date, $sm) || !checkdate((int)$sm[2], (int)$sm[3], (int)$sm[1])
+        || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $end_date, $em) || !checkdate((int)$em[2], (int)$em[3], (int)$em[1])) {
+        header('Location: ' . $redir . '&err=' . urlencode('Tanggal mulai atau selesai tidak valid.'));
+        exit;
+    }
+    if ($end_date < $start_date) {
+        header('Location: ' . $redir . '&err=' . urlencode('Tanggal selesai harus sama atau lebih besar dari tanggal mulai.'));
+        exit;
+    }
+
+    $s_dt = new DateTimeImmutable($start_date);
+    $e_dt = new DateTimeImmutable($end_date);
+    $total_days = ((int)$s_dt->diff($e_dt)->days) + 1;
+    if ($total_days > 14) {
+        header('Location: ' . $redir . '&err=' . urlencode('Maksimal 14 hari per satu kali pengajuan.'));
+        exit;
+    }
+
+    $reason = mb_substr(trim((string)($_POST['reason'] ?? '')), 0, 500);
+    if ($reason === '') {
+        header('Location: ' . $redir . '&err=' . urlencode('Alasan pengajuan wajib diisi.'));
+        exit;
+    }
+
+    if ($leave_type === 'Libur') {
+        $weeks_count = [];
+        for ($cur = $s_dt; $cur <= $e_dt; $cur = $cur->modify('+1 day')) {
+            $d_str = $cur->format('Y-m-d');
+            $wk = hrd_iso_week_bounds($d_str);
+            $wk_key = $wk['start'];
+            $weeks_count[$wk_key] = ($weeks_count[$wk_key] ?? 0) + 1;
+        }
+        foreach ($weeks_count as $wk_start => $req_days) {
+            $sum_wk = hrd_employee_leave_summary($db, $tenant_id, $u_id, $wk_start);
+            $used_plus_pending = $sum_wk['weekly_off_used'] + $sum_wk['weekly_off_pending'];
+            if (($used_plus_pending + $req_days) > $sum_wk['weekly_off_quota']) {
+                header('Location: ' . $redir . '&err=' . urlencode('Jatah libur minggu ' . hrd_format_date_id($sum_wk['week_start']) . ' s/d ' . hrd_format_date_id($sum_wk['week_end']) . ' hanya ' . $sum_wk['weekly_off_quota'] . 'x/minggu (terpakai ' . $sum_wk['weekly_off_used'] . ', menunggu ' . $sum_wk['weekly_off_pending'] . ').'));
+                exit;
+            }
+        }
+    } elseif ($leave_type === 'Cuti') {
+        $years_count = [];
+        for ($cur = $s_dt; $cur <= $e_dt; $cur = $cur->modify('+1 day')) {
+            $yr = $cur->format('Y');
+            $years_count[$yr] = ($years_count[$yr] ?? 0) + 1;
+        }
+        foreach ($years_count as $yr => $req_days) {
+            $sum_yr = hrd_employee_leave_summary($db, $tenant_id, $u_id, $yr . '-01-01');
+            $used_plus_pending = $sum_yr['annual_leave_used'] + $sum_yr['annual_leave_pending'];
+            if (($used_plus_pending + $req_days) > $sum_yr['annual_leave_quota']) {
+                header('Location: ' . $redir . '&err=' . urlencode('Jatah cuti tahun ' . $yr . ' tersisa ' . max(0, $sum_yr['annual_leave_quota'] - $used_plus_pending) . ' hari dari kuota ' . $sum_yr['annual_leave_quota'] . ' hari/tahun.'));
+                exit;
+            }
+        }
+    }
+
+    $now_str = date('Y-m-d H:i:s');
+    $db->prepare("
+        INSERT INTO hrd_leave_requests (
+            tenant_id, user_id, leave_type, start_date, end_date, total_days,
+            reason, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Menunggu', ?, ?)
+    ")->execute([$tenant_id, $u_id, $leave_type, $start_date, $end_date, $total_days, $reason, $now_str, $now_str]);
+
+    header('Location: ' . $redir . '&msg=leave_submitted');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'cancel_leave_request') {
+    $redir = 'index.php?page=staff_portal&tab=leave';
+    $lid = intval($_POST['id'] ?? 0);
+    if ($lid > 0) {
+        $st_l = $db->prepare("SELECT id, status FROM hrd_leave_requests WHERE id = ? AND tenant_id = ? AND user_id = ? LIMIT 1");
+        $st_l->execute([$lid, $tenant_id, $u_id]);
+        $row_l = $st_l->fetch(PDO::FETCH_ASSOC);
+        if ($row_l && $row_l['status'] === 'Menunggu') {
+            $db->prepare("DELETE FROM hrd_leave_requests WHERE id = ? AND tenant_id = ? AND user_id = ?")->execute([$lid, $tenant_id, $u_id]);
+            header('Location: ' . $redir . '&msg=leave_cancelled');
+            exit;
+        }
+    }
+    header('Location: ' . $redir . '&err=' . urlencode('Pengajuan tidak dapat dibatalkan.'));
+    exit;
+}
+
 // ---------------------------------------------------------------------
 // View Data Loading
 // ---------------------------------------------------------------------
@@ -295,6 +390,43 @@ $st_contracts = $db->prepare("SELECT * FROM hrd_contracts WHERE tenant_id = ? AN
 $st_contracts->execute([$tenant_id, $u_id]);
 $my_contracts = $st_contracts->fetchAll(PDO::FETCH_ASSOC);
 
+$leave_sum = hrd_employee_leave_summary($db, $tenant_id, $u_id);
+$active_contract = hrd_employee_active_contract($db, $tenant_id, $u_id);
+
+$st_my_leaves = $db->prepare("
+    SELECT l.*, u_rev.name AS reviewer_name
+    FROM hrd_leave_requests l
+    LEFT JOIN users u_rev ON u_rev.id = l.reviewed_by
+    WHERE l.tenant_id = ? AND l.user_id = ?
+    ORDER BY l.created_at DESC, l.id DESC
+    LIMIT 60
+");
+$st_my_leaves->execute([$tenant_id, $u_id]);
+$my_leaves = $st_my_leaves->fetchAll(PDO::FETCH_ASSOC);
+
+$st_month_att = $db->prepare("
+    SELECT
+        SUM(CASE WHEN status = 'Hadir' THEN 1 ELSE 0 END) AS hadir_n,
+        SUM(CASE WHEN status = 'Terlambat' THEN 1 ELSE 0 END) AS telat_n,
+        COALESCE(SUM(late_minutes), 0) AS telat_min,
+        SUM(CASE WHEN status = 'Libur' THEN 1 ELSE 0 END) AS libur_n,
+        SUM(CASE WHEN status = 'Cuti' THEN 1 ELSE 0 END) AS cuti_n,
+        SUM(CASE WHEN status IN ('Izin','Sakit') THEN 1 ELSE 0 END) AS izin_n,
+        SUM(CASE WHEN status = 'Alpha' THEN 1 ELSE 0 END) AS alpha_n
+    FROM hrd_attendances
+    WHERE tenant_id = ? AND user_id = ? AND work_date LIKE ?
+");
+$st_month_att->execute([$tenant_id, $u_id, $month_prefix]);
+$month_att_sum = $st_month_att->fetch(PDO::FETCH_ASSOC) ?: [];
+
+$st_month_reimb = $db->prepare("
+    SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS amt
+    FROM hrd_reimbursements
+    WHERE tenant_id = ? AND user_id = ? AND status = 'Dibayar' AND paid_at LIKE ?
+");
+$st_month_reimb->execute([$tenant_id, $u_id, $month_prefix]);
+$month_reimb_paid = $st_month_reimb->fetch(PDO::FETCH_ASSOC) ?: ['cnt' => 0, 'amt' => 0];
+
 $tab_active = 'rounded-sm bg-card px-3 py-1.5 text-sm font-semibold text-foreground shadow-card no-underline';
 $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground no-underline';
 ?>
@@ -314,6 +446,8 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
     <!-- Navigation tabs -->
     <div class="mb-5 flex w-full flex-wrap gap-1 rounded-md bg-muted p-1 sm:w-fit" role="tablist">
         <a href="index.php?page=staff_portal&tab=attendance" class="flex-1 text-center sm:flex-initial <?= $tab === 'attendance' ? $tab_active : $tab_idle ?>"><i class="fas fa-camera mr-1"></i> Absensi</a>
+        <a href="index.php?page=staff_portal&tab=leave" class="flex-1 text-center sm:flex-initial <?= $tab === 'leave' ? $tab_active : $tab_idle ?>"><i class="fas fa-calendar-check mr-1"></i> Libur &amp; Cuti</a>
+        <a href="index.php?page=staff_portal&tab=wage" class="flex-1 text-center sm:flex-initial <?= $tab === 'wage' ? $tab_active : $tab_idle ?>"><i class="fas fa-money-bill-wave mr-1"></i> Upah</a>
         <a href="index.php?page=staff_portal&tab=reimbursement" class="flex-1 text-center sm:flex-initial <?= $tab === 'reimbursement' ? $tab_active : $tab_idle ?>"><i class="fas fa-receipt mr-1"></i> Reimbursement</a>
         <a href="index.php?page=staff_portal&tab=contract" class="flex-1 text-center sm:flex-initial <?= $tab === 'contract' ? $tab_active : $tab_idle ?>"><i class="fas fa-file-contract mr-1"></i> Kontrak</a>
     </div>
@@ -331,6 +465,24 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             $done_today = $today_att && !empty($today_att['clock_in_at']) && !empty($today_att['clock_out_at']);
             $att_action = $need_clock_in ? 'clock_in' : 'clock_out';
         ?>
+        <!-- Quick leave & off quota summary -->
+        <div class="mb-5 grid grid-cols-2 gap-3">
+            <a href="index.php?page=staff_portal&tab=leave" class="ui-card block p-3.5 no-underline text-foreground hover:border-primary/40">
+                <div class="text-xs font-medium text-muted-foreground">Jatah Libur Minggu Ini</div>
+                <div class="mt-1 flex items-baseline justify-between gap-2">
+                    <span class="text-lg font-extrabold tabular-nums text-primary"><?= (int)$leave_sum['weekly_off_remaining'] ?> / <?= (int)$leave_sum['weekly_off_quota'] ?> <span class="text-xs font-normal text-muted-foreground">hari</span></span>
+                    <span class="text-[11px] text-muted-foreground">Terpakai <?= (int)$leave_sum['weekly_off_used'] ?></span>
+                </div>
+            </a>
+            <a href="index.php?page=staff_portal&tab=leave" class="ui-card block p-3.5 no-underline text-foreground hover:border-primary/40">
+                <div class="text-xs font-medium text-muted-foreground">Jatah Cuti Tahun <?= htmlspecialchars($leave_sum['year']) ?></div>
+                <div class="mt-1 flex items-baseline justify-between gap-2">
+                    <span class="text-lg font-extrabold tabular-nums text-signal"><?= (int)$leave_sum['annual_leave_remaining'] ?> / <?= (int)$leave_sum['annual_leave_quota'] ?> <span class="text-xs font-normal text-muted-foreground">hari</span></span>
+                    <span class="text-[11px] text-muted-foreground">Terpakai <?= (int)$leave_sum['annual_leave_used'] ?></span>
+                </div>
+            </a>
+        </div>
+
         <!-- Today summary card -->
         <section class="ui-card mb-5 p-4 sm:p-5">
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -484,6 +636,262 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 </div>
             <?php endif; ?>
         </section>
+
+    <?php elseif ($tab === 'leave'): ?>
+        <?php
+            $wk_pct = $leave_sum['weekly_off_quota'] > 0 ? min(100, (int)round(($leave_sum['weekly_off_used'] / $leave_sum['weekly_off_quota']) * 100)) : 0;
+            $yr_pct = $leave_sum['annual_leave_quota'] > 0 ? min(100, (int)round(($leave_sum['annual_leave_used'] / $leave_sum['annual_leave_quota']) * 100)) : 0;
+        ?>
+        <!-- Quota Cards -->
+        <div class="mb-5 grid gap-4 sm:grid-cols-2">
+            <div class="ui-card p-4 sm:p-5">
+                <div class="flex items-start justify-between gap-2">
+                    <div>
+                        <div class="text-xs font-medium text-muted-foreground">Jatah Libur Mingguan (<?= (int)$leave_sum['weekly_off_quota'] ?>x / minggu)</div>
+                        <div class="mt-1 text-2xl font-extrabold tabular-nums text-primary">Sisa <?= (int)$leave_sum['weekly_off_remaining'] ?> <span class="text-sm font-medium text-muted-foreground">dari <?= (int)$leave_sum['weekly_off_quota'] ?> hari</span></div>
+                    </div>
+                    <span class="ui-badge ui-badge-muted">Minggu ini</span>
+                </div>
+                <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted">
+                    <div class="h-full rounded-full bg-primary" style="width: <?= $wk_pct ?>%;"></div>
+                </div>
+                <div class="mt-2 flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+                    <span>Periode: <?= date('d/m', strtotime($leave_sum['week_start'])) ?> – <?= date('d/m/Y', strtotime($leave_sum['week_end'])) ?></span>
+                    <span>Terpakai: <strong><?= (int)$leave_sum['weekly_off_used'] ?></strong> · Menunggu: <strong><?= (int)$leave_sum['weekly_off_pending'] ?></strong> · Bulan ini: <strong><?= (int)$leave_sum['monthly_off_used'] ?></strong></span>
+                </div>
+            </div>
+
+            <div class="ui-card p-4 sm:p-5">
+                <div class="flex items-start justify-between gap-2">
+                    <div>
+                        <div class="text-xs font-medium text-muted-foreground">Jatah Cuti Tahunan (<?= (int)$leave_sum['annual_leave_quota'] ?>x / tahun)</div>
+                        <div class="mt-1 text-2xl font-extrabold tabular-nums text-signal">Sisa <?= (int)$leave_sum['annual_leave_remaining'] ?> <span class="text-sm font-medium text-muted-foreground">dari <?= (int)$leave_sum['annual_leave_quota'] ?> hari</span></div>
+                    </div>
+                    <span class="ui-badge ui-badge-signal">Tahun <?= htmlspecialchars($leave_sum['year']) ?></span>
+                </div>
+                <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-muted">
+                    <div class="h-full rounded-full bg-signal" style="width: <?= $yr_pct ?>%;"></div>
+                </div>
+                <div class="mt-2 flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+                    <span>Kuota tahun <?= htmlspecialchars($leave_sum['year']) ?>: <strong><?= (int)$leave_sum['annual_leave_quota'] ?> hari</strong></span>
+                    <span>Terpakai: <strong><?= (int)$leave_sum['annual_leave_used'] ?></strong> · Menunggu: <strong><?= (int)$leave_sum['annual_leave_pending'] ?></strong></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Leave Request Form -->
+        <section class="ui-card mb-5 p-4 sm:p-5">
+            <h3 class="m-0 mb-3 text-base font-bold">Ajukan Libur / Cuti / Izin</h3>
+            <form action="index.php?page=staff_portal&tab=leave&action=submit_leave_request" method="POST" class="grid gap-3">
+                <?= csrf_field() ?>
+                <div class="grid gap-3 sm:grid-cols-3">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Jenis pengajuan</span>
+                        <select name="leave_type" class="form-control" required>
+                            <option value="Libur">Libur Mingguan (jatah <?= (int)$leave_sum['weekly_off_quota'] ?>x/minggu)</option>
+                            <option value="Cuti">Cuti Tahunan (sisa <?= (int)$leave_sum['annual_leave_remaining'] ?> hari)</option>
+                            <option value="Izin">Izin</option>
+                            <option value="Sakit">Sakit</option>
+                        </select>
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Dari tanggal</span>
+                        <input type="date" name="start_date" class="form-control" value="<?= $today ?>" required>
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Sampai tanggal</span>
+                        <input type="date" name="end_date" class="form-control" value="<?= $today ?>" required>
+                    </label>
+                </div>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Keterangan / alasan</span>
+                    <textarea name="reason" rows="2" class="form-control" maxlength="500" placeholder="Misal: Libur mingguan rutin hari Minggu / Cuti keperluan keluarga" required></textarea>
+                </label>
+                <div class="flex justify-end">
+                    <button type="submit" class="ui-btn ui-btn-primary w-full sm:w-auto"><i class="fas fa-paper-plane"></i> Kirim Pengajuan</button>
+                </div>
+            </form>
+        </section>
+
+        <!-- Leave Request History -->
+        <section class="ui-card overflow-hidden">
+            <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
+                <h3 class="m-0 text-[15px] font-bold">Riwayat Pengajuan Libur &amp; Cuti</h3>
+            </div>
+            <?php if (empty($my_leaves)): ?>
+                <div class="px-5 py-8 text-center text-sm text-muted-foreground">Belum ada pengajuan libur atau cuti.</div>
+            <?php else: ?>
+                <div class="divide-y divide-border">
+                    <?php foreach ($my_leaves as $lv): $lm = hrd_leave_status_meta((string)$lv['status']); ?>
+                    <div class="p-4 sm:p-5">
+                        <div class="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="ui-badge <?= $lm['badge'] ?>"><?= htmlspecialchars($lm['label']) ?></span>
+                                    <span class="ui-badge ui-badge-muted"><?= htmlspecialchars($lv['leave_type']) ?> (<?= (int)$lv['total_days'] ?> hari)</span>
+                                </div>
+                                <div class="mt-1.5 text-sm font-semibold">
+                                    <?= hrd_format_date_id($lv['start_date']) ?><?= $lv['end_date'] !== $lv['start_date'] ? ' s/d ' . hrd_format_date_id($lv['end_date']) : '' ?>
+                                </div>
+                                <div class="mt-0.5 text-xs text-muted-foreground"><?= htmlspecialchars($lv['reason']) ?></div>
+                            </div>
+                            <?php if ($lv['status'] === 'Menunggu'): ?>
+                                <form action="index.php?page=staff_portal&tab=leave&action=cancel_leave_request" method="POST" onsubmit="return confirm('Batalkan pengajuan ini?')">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="id" value="<?= (int)$lv['id'] ?>">
+                                    <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline text-danger">Batalkan</button>
+                                </form>
+                            <?php endif; ?>
+                        </div>
+                        <?php if ($lv['status'] === 'Ditolak' && !empty($lv['reject_reason'])): ?>
+                            <div class="mt-2 rounded-md border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
+                                <strong>Alasan Penolakan:</strong> <?= htmlspecialchars($lv['reject_reason']) ?>
+                            </div>
+                        <?php elseif ($lv['status'] === 'Disetujui' && !empty($lv['reviewer_name'])): ?>
+                            <div class="mt-1.5 text-xs text-signal">Disetujui oleh <?= htmlspecialchars($lv['reviewer_name']) ?> dan tercatat di absensi.</div>
+                        <?php endif; ?>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </section>
+
+    <?php elseif ($tab === 'wage'): ?>
+        <?php if ($active_contract):
+            $w_base = (float)$active_contract['base_salary'];
+            $w_allow = (float)$active_contract['allowances'];
+            $w_total = $w_base + $w_allow;
+            $wage_items = hrd_parse_wage_items($active_contract['wage_items_json'] ?? '');
+            $est_comp_w = ($active_contract['contract_type'] === 'PKWT')
+                ? hrd_contract_calc_compensation($w_base, $w_allow, (int)$active_contract['duration_months'])
+                : 0.0;
+        ?>
+            <!-- Total Wage Banner -->
+            <section class="ui-card mb-5 p-5">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="ui-badge <?= $active_contract['contract_type'] === 'PKWTT' ? 'ui-badge-signal' : 'ui-badge-accent' ?>"><?= htmlspecialchars($active_contract['contract_type']) ?></span>
+                            <span class="font-mono text-xs text-muted-foreground"><?= htmlspecialchars($active_contract['contract_number']) ?></span>
+                        </div>
+                        <div class="mt-2 text-xs font-medium text-muted-foreground">Total Upah Tetap per Bulan</div>
+                        <div class="mt-0.5 text-3xl font-extrabold tabular-nums text-primary">Rp <?= number_format($w_total, 0, ',', '.') ?></div>
+                        <div class="mt-0.5 text-xs italic text-muted-foreground">(<?= htmlspecialchars(ucfirst(hrd_terbilang((int)round($w_total)))) ?> rupiah)</div>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-sm font-bold"><?= htmlspecialchars($active_contract['job_title']) ?></div>
+                        <?php if (!empty($active_contract['department'])): ?>
+                            <div class="text-xs text-muted-foreground"><?= htmlspecialchars($active_contract['department']) ?></div>
+                        <?php endif; ?>
+                        <a href="index.php?page=hrd_contract_print&id=<?= (int)$active_contract['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline mt-2"><i class="fas fa-print"></i> Cetak Kontrak</a>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Wage Breakdown Table -->
+            <section class="ui-card mb-5 overflow-hidden">
+                <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
+                    <h3 class="m-0 text-[15px] font-bold">Rincian Komponen Upah</h3>
+                </div>
+                <table class="w-full border-collapse text-sm">
+                    <tbody>
+                        <tr class="border-t border-solid border-border">
+                            <td class="px-4 py-3 font-medium sm:px-5">Gaji Pokok</td>
+                            <td class="px-4 py-3 text-right font-bold tabular-nums sm:px-5">Rp <?= number_format($w_base, 0, ',', '.') ?></td>
+                        </tr>
+                        <?php if (!empty($wage_items)): ?>
+                            <?php foreach ($wage_items as $wi): ?>
+                            <tr class="border-t border-solid border-border">
+                                <td class="px-4 py-3 sm:px-5"><?= htmlspecialchars($wi['label']) ?></td>
+                                <td class="px-4 py-3 text-right font-semibold tabular-nums sm:px-5">Rp <?= number_format((float)$wi['amount'], 0, ',', '.') ?></td>
+                            </tr>
+                            <?php endforeach; ?>
+                        <?php elseif ($w_allow > 0): ?>
+                            <tr class="border-t border-solid border-border">
+                                <td class="px-4 py-3 sm:px-5">
+                                    Tunjangan Tetap
+                                    <?php if (!empty($active_contract['allowance_detail'])): ?>
+                                        <div class="text-xs text-muted-foreground"><?= htmlspecialchars($active_contract['allowance_detail']) ?></div>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="px-4 py-3 text-right font-semibold tabular-nums sm:px-5">Rp <?= number_format($w_allow, 0, ',', '.') ?></td>
+                            </tr>
+                        <?php else: ?>
+                            <tr class="border-t border-solid border-border">
+                                <td class="px-4 py-3 text-muted-foreground sm:px-5">Tunjangan Tetap</td>
+                                <td class="px-4 py-3 text-right tabular-nums text-muted-foreground sm:px-5">Rp 0</td>
+                            </tr>
+                        <?php endif; ?>
+                    </tbody>
+                    <tfoot>
+                        <tr class="border-t border-solid border-border bg-muted/60 font-bold">
+                            <td class="px-4 py-3 sm:px-5">Total Upah Bulanan</td>
+                            <td class="px-4 py-3 text-right text-base tabular-nums text-primary sm:px-5">Rp <?= number_format($w_total, 0, ',', '.') ?></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </section>
+        <?php else: ?>
+            <div class="ui-card mb-5 p-6 text-center">
+                <h3 class="m-0 text-base font-bold">Rincian Upah Belum Tersedia</h3>
+                <p class="m-0 mt-1 text-sm text-muted-foreground">Belum ada kontrak kerja yang ditautkan ke akun Anda. Hubungi Admin/HRD agar kontrak Anda ditautkan.</p>
+            </div>
+        <?php endif; ?>
+
+        <!-- Entitlements, Benefits & Monthly Attendance/Reimbursement Summary -->
+        <div class="grid gap-4 sm:grid-cols-2">
+            <section class="ui-card p-4 sm:p-5">
+                <h3 class="m-0 mb-3 text-[15px] font-bold">Hak Libur, Cuti &amp; Fasilitas</h3>
+                <div class="grid gap-2.5 text-sm">
+                    <div class="flex items-center justify-between border-b border-solid border-border pb-2">
+                        <span class="text-muted-foreground">Jatah Libur Mingguan</span>
+                        <strong><?= (int)$leave_sum['weekly_off_quota'] ?>x / minggu <span class="text-xs font-normal text-muted-foreground">(sisa <?= (int)$leave_sum['weekly_off_remaining'] ?>)</span></strong>
+                    </div>
+                    <div class="flex items-center justify-between border-b border-solid border-border pb-2">
+                        <span class="text-muted-foreground">Jatah Cuti Tahunan</span>
+                        <strong><?= (int)$leave_sum['annual_leave_quota'] ?>x / tahun <span class="text-xs font-normal text-muted-foreground">(sisa <?= (int)$leave_sum['annual_leave_remaining'] ?>)</span></strong>
+                    </div>
+                    <?php if ($active_contract): ?>
+                    <div class="flex items-center justify-between border-b border-solid border-border pb-2">
+                        <span class="text-muted-foreground">BPJS Kesehatan</span>
+                        <span class="ui-badge <?= !empty($active_contract['bpjs_kesehatan']) ? 'ui-badge-signal' : 'ui-badge-muted' ?>"><?= !empty($active_contract['bpjs_kesehatan']) ? 'Ditanggung / Terdaftar' : 'Tidak Terdaftar' ?></span>
+                    </div>
+                    <div class="flex items-center justify-between <?= ($active_contract['contract_type'] === 'PKWT') ? 'border-b border-solid border-border pb-2' : '' ?>">
+                        <span class="text-muted-foreground">BPJS Ketenagakerjaan</span>
+                        <span class="ui-badge <?= !empty($active_contract['bpjs_ketenagakerjaan']) ? 'ui-badge-signal' : 'ui-badge-muted' ?>"><?= !empty($active_contract['bpjs_ketenagakerjaan']) ? 'Ditanggung / Terdaftar' : 'Tidak Terdaftar' ?></span>
+                    </div>
+                    <?php if ($active_contract['contract_type'] === 'PKWT'): ?>
+                    <div class="flex items-center justify-between pt-1">
+                        <span class="text-muted-foreground">Est. Kompensasi Akhir PKWT</span>
+                        <strong class="tabular-nums text-primary">Rp <?= number_format($est_comp_w, 0, ',', '.') ?></strong>
+                    </div>
+                    <?php endif; ?>
+                    <?php endif; ?>
+                </div>
+            </section>
+
+            <section class="ui-card p-4 sm:p-5">
+                <h3 class="m-0 mb-3 text-[15px] font-bold">Rekap Bulan <?= date('m/Y') ?></h3>
+                <div class="grid grid-cols-2 gap-2.5 text-sm">
+                    <div class="rounded-md bg-muted/50 p-2.5">
+                        <div class="text-xs text-muted-foreground">Hadir</div>
+                        <div class="text-lg font-bold tabular-nums text-signal"><?= (int)($month_att_sum['hadir_n'] ?? 0) ?> <span class="text-xs font-normal text-muted-foreground">hari</span></div>
+                    </div>
+                    <div class="rounded-md bg-muted/50 p-2.5">
+                        <div class="text-xs text-muted-foreground">Terlambat</div>
+                        <div class="text-lg font-bold tabular-nums text-accent-ink"><?= (int)($month_att_sum['telat_n'] ?? 0) ?> <span class="text-xs font-normal text-muted-foreground">(<?= (int)($month_att_sum['telat_min'] ?? 0) ?> mnt)</span></div>
+                    </div>
+                    <div class="rounded-md bg-muted/50 p-2.5">
+                        <div class="text-xs text-muted-foreground">Libur / Cuti</div>
+                        <div class="text-lg font-bold tabular-nums"><?= (int)($month_att_sum['libur_n'] ?? 0) ?> / <?= (int)($month_att_sum['cuti_n'] ?? 0) ?></div>
+                    </div>
+                    <div class="rounded-md bg-muted/50 p-2.5">
+                        <div class="text-xs text-muted-foreground">Reimburse Dibayar</div>
+                        <div class="text-base font-bold tabular-nums text-signal">Rp <?= number_format((float)($month_reimb_paid['amt'] ?? 0), 0, ',', '.') ?></div>
+                    </div>
+                </div>
+            </section>
+        </div>
 
     <?php elseif ($tab === 'reimbursement'): ?>
         <!-- Reimbursement Summary Cards -->
