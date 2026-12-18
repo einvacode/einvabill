@@ -95,7 +95,7 @@ if ($_SESSION['user_id'] == 1 && $action !== 'list') {
 <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
     <div>
         <h2 class="m-0 text-xl font-bold sm:text-2xl">Pengguna dan akses login</h2>
-        <p class="m-0 mt-1 text-sm text-muted-foreground">Akun admin, penagih, dan mitra yang dapat masuk ke aplikasi.</p>
+        <p class="m-0 mt-1 text-sm text-muted-foreground">Akun admin, bendahara, penagih, teknisi/karyawan, dan mitra yang dapat masuk ke aplikasi.</p>
     </div>
     <div class="flex flex-wrap gap-2">
         <a href="index.php?page=admin_users&action=create" class="ui-btn ui-btn-primary w-full sm:w-auto"><i class="fas fa-plus"></i> Tambah pengguna</a>
@@ -134,8 +134,12 @@ if ($_SESSION['user_id'] == 1 && $action !== 'list') {
                     <td class="px-3 py-3">
                         <?php if($u['role']=='admin'): ?>
                             <span class="ui-badge border-transparent bg-primary-soft text-primary">Admin</span>
+                        <?php elseif($u['role']=='bendahara'): ?>
+                            <span class="ui-badge ui-badge-muted">Bendahara</span>
                         <?php elseif($u['role']=='collector'): ?>
                             <span class="ui-badge ui-badge-accent">Penagih</span>
+                        <?php elseif($u['role']=='teknisi'): ?>
+                            <span class="ui-badge ui-badge-signal">Teknisi / Karyawan</span>
                         <?php else: ?>
                             <span class="ui-badge ui-badge-signal">Mitra</span>
                         <?php endif; ?>
@@ -216,6 +220,7 @@ if ($_SESSION['user_id'] == 1 && $action !== 'list') {
                     <?php endif; ?>
                     <option value="bendahara" <?= $current_role=='bendahara'?'selected':'' ?>>Bendahara (keuangan, tanpa hapus data)</option>
                     <option value="collector" <?= $current_role=='collector'?'selected':'' ?>>Penagih / collector</option>
+                    <option value="teknisi" <?= $current_role=='teknisi'?'selected':'' ?>>Teknisi / Karyawan (absensi &amp; reimbursement)</option>
                     <option value="partner" <?= $current_role=='partner'?'selected':'' ?>>Mitra (akses mandiri)</option>
                 </select>
             </label>

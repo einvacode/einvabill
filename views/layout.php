@@ -44,6 +44,8 @@ $page_titles = [
     'admin_banners' => 'Manajemen Banner Informasi',
     'admin_landing' => 'Pengaturan Web Profil',
     'admin_users' => 'Akses Pengguna',
+    'admin_hrd' => 'HRD & Karyawan',
+    'staff_portal' => 'Portal Karyawan',
     'admin_wa_gateway' => 'Manajemen Perangkat WhatsApp',
     'admin_settings' => 'Pengaturan Perusahaan',
     'admin_backup' => 'Backup & Restore Database',
@@ -240,6 +242,16 @@ function nav_heading(string $text): string {
         </div>
 
         <nav class="app-sidebar-nav flex-1 overflow-y-auto px-3 pb-4">
+            <?php
+                $hrd_pending_reimb = in_array($role, ['admin', 'bendahara'], true) && function_exists('hrd_pending_reimbursement_count')
+                    ? hrd_pending_reimbursement_count($db, (int)($_SESSION['tenant_id'] ?? 1))
+                    : 0;
+                $hrd_reimb_badge = $hrd_pending_reimb > 0
+                    ? '<span class="ml-auto rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">' . $hrd_pending_reimb . '</span>'
+                    : '';
+                $hrd_tab_nav = $_GET['tab'] ?? 'attendance';
+                $staff_tab_nav = $_GET['tab'] ?? 'attendance';
+            ?>
             <?php if ($role === 'admin'): ?>
                 <?= nav_heading('Operasional') ?>
                 <?= nav_item('index.php?page=admin_dashboard', 'fas fa-home', 'Dashboard', $page == 'admin_dashboard') ?>
@@ -269,6 +281,11 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=admin_packages', 'fas fa-box', 'Manajemen Paket', $page == 'admin_packages') ?>
                 <?= nav_item('index.php?page=admin_areas', 'fas fa-map-marker-alt', 'Manajemen Area', $page == 'admin_areas') ?>
                 <?= nav_item('index.php?page=admin_users', 'fas fa-user-shield', 'Akses Pengguna', $page == 'admin_users') ?>
+
+                <?= nav_heading('HRD & Karyawan') ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=attendance', 'fas fa-user-check', 'Absensi Karyawan', $page == 'admin_hrd' && $hrd_tab_nav == 'attendance') ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=contracts', 'fas fa-file-signature', 'Kontrak PKWT / PKWTT', $page == 'admin_hrd' && $hrd_tab_nav == 'contracts') ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=reimbursements', 'fas fa-receipt', 'Reimbursement', $page == 'admin_hrd' && $hrd_tab_nav == 'reimbursements', $hrd_reimb_badge) ?>
 
                 <?= nav_heading('Pengaturan') ?>
                 <?= nav_item('index.php?page=admin_settings&tab=profil', 'fas fa-building', 'Profil Perusahaan', $page == 'admin_settings' && ($_GET['tab'] ?? 'profil') == 'profil') ?>
@@ -303,6 +320,10 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=admin_customers&filter_type=customer', 'fas fa-users', 'Pelanggan Rumahan', $page == 'admin_customers' && ($_GET['filter_type'] ?? '') == 'customer') ?>
                 <?= nav_item('index.php?page=admin_packages', 'fas fa-box', 'Manajemen Paket', $page == 'admin_packages') ?>
 
+                <?= nav_heading('HRD & Karyawan') ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=reimbursements', 'fas fa-receipt', 'Reimbursement', $page == 'admin_hrd', $hrd_reimb_badge) ?>
+                <?= nav_item('index.php?page=staff_portal', 'fas fa-user-check', 'Absensi & Klaim Saya', $page == 'staff_portal') ?>
+
             <?php elseif ($role === 'collector'): ?>
                 <?php $cq = "&date_from=" . urlencode($date_from) . "&date_to=" . urlencode($date_to); $ct = $coll_tab ?? 'summary'; ?>
                 <?= nav_heading('Penagihan lapangan') ?>
@@ -312,6 +333,7 @@ function nav_heading(string $text): string {
                 <?= nav_item("index.php?page=collector&tab=pelanggan$cq", 'fas fa-users', 'Daftar Pelanggan', $page == 'collector' && $ct == 'pelanggan') ?>
 
                 <?= nav_heading('Utility') ?>
+                <?= nav_item('index.php?page=staff_portal', 'fas fa-user-check', 'Absensi &amp; Klaim', $page == 'staff_portal') ?>
                 <?= nav_item('index.php?page=admin_wa_gateway', 'fab fa-whatsapp', 'WhatsApp Perangkat', $page == 'admin_wa_gateway', '<span class="wa-status-sidebar-badge ml-auto"></span>') ?>
                 <?= nav_item('index.php?page=collector_settings', 'fas fa-user-cog', 'Profil & WhatsApp', $page == 'collector_settings') ?>
 
@@ -336,6 +358,11 @@ function nav_heading(string $text): string {
                 </div>
                 <?= nav_item('index.php?page=partner_settings', 'fas fa-cog', 'Profil & Branding', $page == 'partner_settings') ?>
                 <?= nav_item('index.php?page=partner_wa_device', 'fab fa-whatsapp', 'Perangkat WhatsApp', $page == 'partner_wa_device', '<span class="wa-status-sidebar-badge ml-auto"></span>') ?>
+            <?php elseif ($role === 'teknisi'): ?>
+                <?= nav_heading('Portal Karyawan') ?>
+                <?= nav_item('index.php?page=staff_portal&tab=attendance', 'fas fa-camera', 'Absensi Wajah', $page == 'staff_portal' && $staff_tab_nav == 'attendance') ?>
+                <?= nav_item('index.php?page=staff_portal&tab=reimbursement', 'fas fa-receipt', 'Reimbursement', $page == 'staff_portal' && $staff_tab_nav == 'reimbursement') ?>
+                <?= nav_item('index.php?page=staff_portal&tab=contract', 'fas fa-file-contract', 'Kontrak Kerja', $page == 'staff_portal' && $staff_tab_nav == 'contract') ?>
             <?php endif; ?>
         </nav>
 
@@ -364,7 +391,9 @@ function nav_heading(string $text): string {
                 <div class="hidden truncate text-[11px] text-muted-foreground sm:block"><?= htmlspecialchars($company_name) ?></div>
             </div>
             <button type="button" data-theme-btn="bar" onclick="cycleTheme()" class="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-solid border-border bg-card text-muted-foreground transition-colors hover:text-foreground" aria-label="Ganti tema" title="Ganti tema"><i class="fas fa-adjust"></i></button>
+            <?php if ($role !== 'teknisi'): ?>
             <div class="wa-status-indicator hidden sm:block cursor-pointer" onclick="location.href='<?= $role === 'partner' ? 'index.php?page=partner_wa_device' : 'index.php?page=admin_wa_gateway' ?>'" title="Status perangkat WhatsApp"></div>
+            <?php endif; ?>
             <div class="hidden items-center gap-2 lg:flex">
                 <div class="text-right leading-tight">
                     <div class="text-[13px] font-semibold"><?= htmlspecialchars($_SESSION['user_name'] ?? '') ?></div>
@@ -424,6 +453,15 @@ function nav_heading(string $text): string {
         <a href="#" class="bottom-nav-item" onclick="toggleSidebar(); return false;"><i class="fas fa-bars"></i><span>Menu</span></a>
         <a href="index.php?page=logout" class="bottom-nav-item text-danger"><i class="fas fa-sign-out-alt"></i><span>Keluar</span></a>
     </div>
+    <?php elseif ($role === 'teknisi'): ?>
+    <?php $st_tab_mob = $_GET['tab'] ?? 'attendance'; ?>
+    <div class="grid grid-cols-5">
+        <a href="index.php?page=staff_portal&tab=attendance" class="bottom-nav-item <?= $page == 'staff_portal' && $st_tab_mob == 'attendance' ? 'active' : '' ?>"><i class="fas fa-camera"></i><span>Absensi</span></a>
+        <a href="index.php?page=staff_portal&tab=reimbursement" class="bottom-nav-item <?= $page == 'staff_portal' && $st_tab_mob == 'reimbursement' ? 'active' : '' ?>"><i class="fas fa-receipt"></i><span>Reimburse</span></a>
+        <a href="index.php?page=staff_portal&tab=contract" class="bottom-nav-item <?= $page == 'staff_portal' && $st_tab_mob == 'contract' ? 'active' : '' ?>"><i class="fas fa-file-contract"></i><span>Kontrak</span></a>
+        <a href="#" class="bottom-nav-item" onclick="toggleSidebar(); return false;"><i class="fas fa-bars"></i><span>Menu</span></a>
+        <a href="index.php?page=logout" class="bottom-nav-item text-danger"><i class="fas fa-sign-out-alt"></i><span>Keluar</span></a>
+    </div>
     <?php endif; ?>
 </nav>
 
@@ -439,6 +477,7 @@ function nav_heading(string $text): string {
             <div class="grid grid-cols-3 gap-2">
                 <a href="index.php?page=admin_partner_dashboard" class="sheet-item <?= $page == 'admin_partner_dashboard' ? 'active' : '' ?>"><i class="fas fa-chart-pie"></i>Mitra</a>
                 <a href="index.php?page=admin_users" class="sheet-item <?= $page == 'admin_users' ? 'active' : '' ?>"><i class="fas fa-user-shield"></i>Pengguna</a>
+                <a href="index.php?page=admin_hrd" class="sheet-item <?= $page == 'admin_hrd' ? 'active' : '' ?>"><i class="fas fa-user-check"></i>HRD</a>
                 <a href="index.php?page=admin_invoices&filter_status=belum" class="sheet-item <?= $page == 'admin_invoices' && ($filter_status ?? '') == 'belum' ? 'active' : '' ?>"><i class="fas fa-user-clock" style="color:#B42318"></i>Tunggakan</a>
                 <a href="index.php?page=admin_packages" class="sheet-item <?= $page == 'admin_packages' ? 'active' : '' ?>"><i class="fas fa-box"></i>Paket</a>
                 <a href="index.php?page=admin_areas" class="sheet-item <?= $page == 'admin_areas' ? 'active' : '' ?>"><i class="fas fa-map-marker-alt"></i>Area</a>
@@ -584,11 +623,29 @@ window.addEventListener('DOMContentLoaded', () => {
     }
     const p = new URLSearchParams(window.location.search);
     const msgParam = p.get('msg');
+    const hrdToasts = {
+        clock_in_ok: 'Absen masuk berhasil dicatat',
+        clock_out_ok: 'Absen pulang berhasil dicatat',
+        reimb_submitted: 'Pengajuan reimbursement terkirim',
+        reimb_cancelled: 'Pengajuan reimbursement dibatalkan',
+        reimb_approved: 'Reimbursement disetujui',
+        reimb_rejected: 'Reimbursement ditolak',
+        reimb_paid: 'Reimbursement dibayar & dicatat',
+        contract_saved: 'Kontrak kerja tersimpan',
+        contract_deleted: 'Kontrak kerja dihapus',
+        hrd_settings_saved: 'Pengaturan HRD tersimpan',
+        attendance_saved: 'Data absensi diperbarui',
+    };
     if (['bulk_paid', 'paid'].includes(msgParam)) {
         showToast('Pembayaran berhasil');
         window.history.replaceState({}, '', window.location.href.replace(/[&?]msg=(bulk_paid|paid)/, ''));
     } else if (msgParam === 'payment_date_updated' || msgParam === 'invalid_payment_date') {
         showToast(msgParam === 'payment_date_updated' ? 'Tanggal pembayaran diperbarui' : 'Tanggal pembayaran tidak valid', msgParam === 'invalid_payment_date');
+        const u = new URL(window.location.href);
+        u.searchParams.delete('msg');
+        window.history.replaceState({}, '', u.toString());
+    } else if (msgParam && hrdToasts[msgParam]) {
+        showToast(hrdToasts[msgParam]);
         const u = new URL(window.location.href);
         u.searchParams.delete('msg');
         window.history.replaceState({}, '', u.toString());

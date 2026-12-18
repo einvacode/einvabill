@@ -1,0 +1,858 @@
+<?php
+/**
+ * Portal Karyawan & Teknisi (PWA Mobile-First):
+ * - Absensi Wajah (kamera live + fallback file capture, GPS opsional)
+ * - Pengajuan & pelacakan status Reimbursement (Menunggu / Disetujui / Dibayar / Ditolak)
+ * - Daftar Kontrak Kerja PKWT / PKWTT pribadi
+ */
+$u_id = (int)($_SESSION['user_id'] ?? 0);
+$u_role = (string)($_SESSION['user_role'] ?? 'guest');
+$tenant_id = (int)($_SESSION['tenant_id'] ?? 1);
+
+if ($u_id <= 0 || !in_array($u_role, ['teknisi', 'collector', 'bendahara', 'admin'], true)) {
+    echo "<div class='ui-card p-10 text-center'><h2 class='m-0 text-xl font-bold'>Akses ditolak</h2></div>";
+    return;
+}
+
+$action = (string)($_GET['action'] ?? '');
+$tab = in_array($_GET['tab'] ?? '', ['attendance', 'reimbursement', 'contract'], true) ? $_GET['tab'] : 'attendance';
+$hrd_cfg = hrd_settings_get($db, $tenant_id);
+$today = date('Y-m-d');
+$att_dir_fs = __DIR__ . '/../../public/uploads/hrd/attendance';
+$reimb_dir_fs = __DIR__ . '/../../public/uploads/hrd/reimbursements';
+
+// ---------------------------------------------------------------------
+// POST Handlers (before HTML output)
+// ---------------------------------------------------------------------
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'clock_in') {
+    $redir = 'index.php?page=staff_portal&tab=attendance';
+    $st_chk = $db->prepare("SELECT * FROM hrd_attendances WHERE tenant_id = ? AND user_id = ? AND work_date = ? LIMIT 1");
+    $st_chk->execute([$tenant_id, $u_id, $today]);
+    $existing = $st_chk->fetch(PDO::FETCH_ASSOC);
+    if ($existing && !empty($existing['clock_in_at'])) {
+        header('Location: ' . $redir . '&err=' . urlencode('Anda sudah melakukan absen masuk hari ini.'));
+        exit;
+    }
+
+    $photo_rel = null;
+    $face_b64 = trim((string)($_POST['face_photo_data'] ?? ''));
+    if ($face_b64 !== '') {
+        $up = hrd_save_base64_photo($face_b64, $att_dir_fs, 'in_' . $u_id);
+        if (!$up['ok']) {
+            header('Location: ' . $redir . '&err=' . urlencode($up['error']));
+            exit;
+        }
+        $photo_rel = 'public/uploads/hrd/attendance/' . $up['filename'];
+    } elseif (isset($_FILES['face_photo']) && $_FILES['face_photo']['error'] !== UPLOAD_ERR_NO_FILE) {
+        $up = save_uploaded_image($_FILES['face_photo'], $att_dir_fs, 'in_' . $u_id, 800);
+        if (!$up['ok']) {
+            header('Location: ' . $redir . '&err=' . urlencode('Foto wajah: ' . $up['error']));
+            exit;
+        }
+        $photo_rel = 'public/uploads/hrd/attendance/' . $up['filename'];
+    } elseif (!empty($hrd_cfg['require_face_photo'])) {
+        header('Location: ' . $redir . '&err=' . urlencode('Foto wajah wajib diambil sebelum absen masuk.'));
+        exit;
+    }
+
+    $lat = trim((string)($_POST['lat'] ?? ''));
+    $lng = trim((string)($_POST['lng'] ?? ''));
+    $acc = is_numeric($_POST['accuracy'] ?? null) ? (float)$_POST['accuracy'] : null;
+    $has_gps = ($lat !== '' && $lng !== '' && is_numeric($lat) && is_numeric($lng));
+
+    if (!empty($hrd_cfg['require_gps']) && !$has_gps) {
+        hrd_unlink_upload($photo_rel, 'attendance');
+        header('Location: ' . $redir . '&err=' . urlencode('Lokasi GPS wajib aktif untuk melakukan absensi.'));
+        exit;
+    }
+
+    $distance_m = null;
+    $office_lat = trim((string)($hrd_cfg['office_lat'] ?? ''));
+    $office_lng = trim((string)($hrd_cfg['office_lng'] ?? ''));
+    $office_radius = (int)($hrd_cfg['office_radius_m'] ?? 0);
+    if ($has_gps && $office_lat !== '' && $office_lng !== '' && is_numeric($office_lat) && is_numeric($office_lng)) {
+        $distance_m = hrd_haversine_meters((float)$lat, (float)$lng, (float)$office_lat, (float)$office_lng);
+        if ($office_radius > 0 && $distance_m > $office_radius) {
+            hrd_unlink_upload($photo_rel, 'attendance');
+            header('Location: ' . $redir . '&err=' . urlencode('Jarak Anda ' . round($distance_m) . ' m dari titik kantor (batas maksimal ' . $office_radius . ' m).'));
+            exit;
+        }
+    }
+
+    $now_str = date('Y-m-d H:i:s');
+    $now_ts = strtotime($now_str);
+    $sched_ts = strtotime($today . ' ' . ($hrd_cfg['work_start'] ?? '08:00') . ':00');
+    $tol_sec = max(0, (int)($hrd_cfg['late_tolerance_minutes'] ?? 15)) * 60;
+    $late_minutes = ($now_ts > ($sched_ts + $tol_sec)) ? (int)ceil(($now_ts - $sched_ts) / 60) : 0;
+    $status = $late_minutes > 0 ? 'Terlambat' : 'Hadir';
+    $note = mb_substr(trim((string)($_POST['note'] ?? '')), 0, 250);
+
+    if ($existing) {
+        $db->prepare("
+            UPDATE hrd_attendances
+            SET clock_in_at = ?, clock_in_photo = ?, clock_in_lat = ?, clock_in_lng = ?,
+                clock_in_accuracy = ?, clock_in_distance_m = ?, clock_in_note = ?,
+                status = ?, late_minutes = ?
+            WHERE id = ? AND tenant_id = ? AND user_id = ?
+        ")->execute([
+            $now_str, $photo_rel, $has_gps ? $lat : null, $has_gps ? $lng : null,
+            $acc, $distance_m, $note, $status, $late_minutes,
+            (int)$existing['id'], $tenant_id, $u_id,
+        ]);
+    } else {
+        $db->prepare("
+            INSERT INTO hrd_attendances (
+                tenant_id, user_id, work_date, clock_in_at, clock_in_photo,
+                clock_in_lat, clock_in_lng, clock_in_accuracy, clock_in_distance_m,
+                clock_in_note, status, late_minutes, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ")->execute([
+            $tenant_id, $u_id, $today, $now_str, $photo_rel,
+            $has_gps ? $lat : null, $has_gps ? $lng : null, $acc, $distance_m,
+            $note, $status, $late_minutes, $now_str,
+        ]);
+    }
+
+    header('Location: ' . $redir . '&msg=clock_in_ok');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'clock_out') {
+    $redir = 'index.php?page=staff_portal&tab=attendance';
+    $st_chk = $db->prepare("SELECT * FROM hrd_attendances WHERE tenant_id = ? AND user_id = ? AND work_date = ? LIMIT 1");
+    $st_chk->execute([$tenant_id, $u_id, $today]);
+    $existing = $st_chk->fetch(PDO::FETCH_ASSOC);
+
+    if (!$existing || empty($existing['clock_in_at'])) {
+        header('Location: ' . $redir . '&err=' . urlencode('Anda belum melakukan absen masuk hari ini.'));
+        exit;
+    }
+    if (!empty($existing['clock_out_at'])) {
+        header('Location: ' . $redir . '&err=' . urlencode('Anda sudah melakukan absen pulang hari ini.'));
+        exit;
+    }
+
+    $photo_rel = null;
+    $face_b64 = trim((string)($_POST['face_photo_data'] ?? ''));
+    if ($face_b64 !== '') {
+        $up = hrd_save_base64_photo($face_b64, $att_dir_fs, 'out_' . $u_id);
+        if (!$up['ok']) {
+            header('Location: ' . $redir . '&err=' . urlencode($up['error']));
+            exit;
+        }
+        $photo_rel = 'public/uploads/hrd/attendance/' . $up['filename'];
+    } elseif (isset($_FILES['face_photo']) && $_FILES['face_photo']['error'] !== UPLOAD_ERR_NO_FILE) {
+        $up = save_uploaded_image($_FILES['face_photo'], $att_dir_fs, 'out_' . $u_id, 800);
+        if (!$up['ok']) {
+            header('Location: ' . $redir . '&err=' . urlencode('Foto wajah: ' . $up['error']));
+            exit;
+        }
+        $photo_rel = 'public/uploads/hrd/attendance/' . $up['filename'];
+    } elseif (!empty($hrd_cfg['require_face_photo'])) {
+        header('Location: ' . $redir . '&err=' . urlencode('Foto wajah wajib diambil sebelum absen pulang.'));
+        exit;
+    }
+
+    $lat = trim((string)($_POST['lat'] ?? ''));
+    $lng = trim((string)($_POST['lng'] ?? ''));
+    $has_gps = ($lat !== '' && $lng !== '' && is_numeric($lat) && is_numeric($lng));
+    if (!empty($hrd_cfg['require_gps']) && !$has_gps) {
+        hrd_unlink_upload($photo_rel, 'attendance');
+        header('Location: ' . $redir . '&err=' . urlencode('Lokasi GPS wajib aktif untuk melakukan absen pulang.'));
+        exit;
+    }
+
+    $now_str = date('Y-m-d H:i:s');
+    $work_minutes = max(0, (int)round((strtotime($now_str) - strtotime($existing['clock_in_at'])) / 60));
+    $note = mb_substr(trim((string)($_POST['note'] ?? '')), 0, 250);
+
+    $db->prepare("
+        UPDATE hrd_attendances
+        SET clock_out_at = ?, clock_out_photo = ?, clock_out_lat = ?, clock_out_lng = ?,
+            clock_out_note = ?, work_minutes = ?
+        WHERE id = ? AND tenant_id = ? AND user_id = ?
+    ")->execute([
+        $now_str, $photo_rel, $has_gps ? $lat : null, $has_gps ? $lng : null,
+        $note, $work_minutes, (int)$existing['id'], $tenant_id, $u_id,
+    ]);
+
+    header('Location: ' . $redir . '&msg=clock_out_ok');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'submit_reimbursement') {
+    $redir = 'index.php?page=staff_portal&tab=reimbursement';
+    $expense_date = trim((string)($_POST['expense_date'] ?? $today));
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $expense_date, $dm) || !checkdate((int)$dm[2], (int)$dm[3], (int)$dm[1])) {
+        header('Location: ' . $redir . '&err=' . urlencode('Tanggal pengeluaran tidak valid.'));
+        exit;
+    }
+
+    $category = mb_substr(trim((string)($_POST['category'] ?? '')), 0, 80);
+    if ($category === '') $category = 'Lainnya';
+
+    $amount = (float)preg_replace('/[^0-9.]/', '', (string)($_POST['amount'] ?? 0));
+    if ($amount <= 0) {
+        header('Location: ' . $redir . '&err=' . urlencode('Nominal reimbursement harus lebih dari 0.'));
+        exit;
+    }
+
+    $description = mb_substr(trim((string)($_POST['description'] ?? '')), 0, 500);
+    if ($description === '') {
+        header('Location: ' . $redir . '&err=' . urlencode('Keterangan pengeluaran wajib diisi.'));
+        exit;
+    }
+
+    $receipt_rel = null;
+    if (isset($_FILES['receipt']) && $_FILES['receipt']['error'] !== UPLOAD_ERR_NO_FILE) {
+        $up = save_uploaded_image($_FILES['receipt'], $reimb_dir_fs, 'reimb_' . $u_id, 1400);
+        if (!$up['ok']) {
+            header('Location: ' . $redir . '&err=' . urlencode('Foto struk: ' . $up['error']));
+            exit;
+        }
+        $receipt_rel = 'public/uploads/hrd/reimbursements/' . $up['filename'];
+    }
+
+    $now_str = date('Y-m-d H:i:s');
+    $db->prepare("
+        INSERT INTO hrd_reimbursements (
+            tenant_id, user_id, expense_date, category, amount, description,
+            receipt_path, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Menunggu', ?, ?)
+    ")->execute([$tenant_id, $u_id, $expense_date, $category, $amount, $description, $receipt_rel, $now_str, $now_str]);
+
+    header('Location: ' . $redir . '&msg=reimb_submitted');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'cancel_reimbursement') {
+    $redir = 'index.php?page=staff_portal&tab=reimbursement';
+    $rid = intval($_POST['id'] ?? 0);
+    if ($rid > 0) {
+        $st_r = $db->prepare("SELECT id, status, receipt_path FROM hrd_reimbursements WHERE id = ? AND tenant_id = ? AND user_id = ? LIMIT 1");
+        $st_r->execute([$rid, $tenant_id, $u_id]);
+        $row_r = $st_r->fetch(PDO::FETCH_ASSOC);
+        if ($row_r && $row_r['status'] === 'Menunggu') {
+            hrd_unlink_upload($row_r['receipt_path'] ?? null, 'reimbursements');
+            $db->prepare("DELETE FROM hrd_reimbursements WHERE id = ? AND tenant_id = ? AND user_id = ?")->execute([$rid, $tenant_id, $u_id]);
+            header('Location: ' . $redir . '&msg=reimb_cancelled');
+            exit;
+        }
+    }
+    header('Location: ' . $redir . '&err=' . urlencode('Pengajuan tidak dapat dibatalkan karena sudah diproses.'));
+    exit;
+}
+
+// ---------------------------------------------------------------------
+// View Data Loading
+// ---------------------------------------------------------------------
+$flash_err = trim((string)($_GET['err'] ?? ''));
+
+$st_today = $db->prepare("SELECT * FROM hrd_attendances WHERE tenant_id = ? AND user_id = ? AND work_date = ? LIMIT 1");
+$st_today->execute([$tenant_id, $u_id, $today]);
+$today_att = $st_today->fetch(PDO::FETCH_ASSOC) ?: null;
+
+$month_prefix = date('Y-m') . '%';
+$st_att_hist = $db->prepare("SELECT * FROM hrd_attendances WHERE tenant_id = ? AND user_id = ? AND work_date LIKE ? ORDER BY work_date DESC LIMIT 31");
+$st_att_hist->execute([$tenant_id, $u_id, $month_prefix]);
+$att_history = $st_att_hist->fetchAll(PDO::FETCH_ASSOC);
+
+$reimb_filter = trim((string)($_GET['status'] ?? ''));
+$reimb_sql = "
+    SELECT r.*, u_rev.name AS reviewer_name, u_pay.name AS payer_name, ca.name AS account_name
+    FROM hrd_reimbursements r
+    LEFT JOIN users u_rev ON u_rev.id = r.reviewed_by
+    LEFT JOIN users u_pay ON u_pay.id = r.paid_by
+    LEFT JOIN cash_accounts ca ON ca.id = r.payment_account_id
+    WHERE r.tenant_id = ? AND r.user_id = ?
+";
+$reimb_params = [$tenant_id, $u_id];
+if (in_array($reimb_filter, ['Menunggu', 'Disetujui', 'Dibayar', 'Ditolak'], true)) {
+    $reimb_sql .= " AND r.status = ?";
+    $reimb_params[] = $reimb_filter;
+}
+$reimb_sql .= " ORDER BY r.created_at DESC, r.id DESC LIMIT 100";
+$st_reimb = $db->prepare($reimb_sql);
+$st_reimb->execute($reimb_params);
+$my_reimbursements = $st_reimb->fetchAll(PDO::FETCH_ASSOC);
+
+$st_reimb_sum = $db->prepare("
+    SELECT
+        SUM(CASE WHEN status = 'Menunggu' THEN 1 ELSE 0 END) AS wait_cnt,
+        COALESCE(SUM(CASE WHEN status = 'Menunggu' THEN amount ELSE 0 END), 0) AS wait_amt,
+        SUM(CASE WHEN status = 'Disetujui' THEN 1 ELSE 0 END) AS app_cnt,
+        COALESCE(SUM(CASE WHEN status = 'Disetujui' THEN amount ELSE 0 END), 0) AS app_amt,
+        SUM(CASE WHEN status = 'Dibayar' THEN 1 ELSE 0 END) AS paid_cnt,
+        COALESCE(SUM(CASE WHEN status = 'Dibayar' THEN amount ELSE 0 END), 0) AS paid_amt,
+        SUM(CASE WHEN status = 'Ditolak' THEN 1 ELSE 0 END) AS rej_cnt
+    FROM hrd_reimbursements
+    WHERE tenant_id = ? AND user_id = ?
+");
+$st_reimb_sum->execute([$tenant_id, $u_id]);
+$reimb_sum = $st_reimb_sum->fetch(PDO::FETCH_ASSOC) ?: [];
+
+$st_contracts = $db->prepare("SELECT * FROM hrd_contracts WHERE tenant_id = ? AND user_id = ? ORDER BY start_date DESC, id DESC");
+$st_contracts->execute([$tenant_id, $u_id]);
+$my_contracts = $st_contracts->fetchAll(PDO::FETCH_ASSOC);
+
+$tab_active = 'rounded-sm bg-card px-3 py-1.5 text-sm font-semibold text-foreground shadow-card no-underline';
+$tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground no-underline';
+?>
+
+<div class="mx-auto max-w-4xl">
+    <!-- Header + PWA Install Prompt -->
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+            <h2 class="m-0 text-xl font-bold sm:text-2xl">Halo, <?= htmlspecialchars($_SESSION['user_name'] ?? 'Karyawan') ?></h2>
+            <p class="m-0 mt-0.5 text-xs text-muted-foreground sm:text-sm">Absensi wajah, pengajuan reimbursement, dan kontrak kerja Anda.</p>
+        </div>
+        <button type="button" data-pwa-install hidden onclick="pwaInstall()" class="ui-btn ui-btn-sm ui-btn-primary">
+            <i class="fas fa-download"></i> Pasang Aplikasi PWA
+        </button>
+    </div>
+
+    <!-- Navigation tabs -->
+    <div class="mb-5 flex w-full flex-wrap gap-1 rounded-md bg-muted p-1 sm:w-fit" role="tablist">
+        <a href="index.php?page=staff_portal&tab=attendance" class="flex-1 text-center sm:flex-initial <?= $tab === 'attendance' ? $tab_active : $tab_idle ?>"><i class="fas fa-camera mr-1"></i> Absensi</a>
+        <a href="index.php?page=staff_portal&tab=reimbursement" class="flex-1 text-center sm:flex-initial <?= $tab === 'reimbursement' ? $tab_active : $tab_idle ?>"><i class="fas fa-receipt mr-1"></i> Reimbursement</a>
+        <a href="index.php?page=staff_portal&tab=contract" class="flex-1 text-center sm:flex-initial <?= $tab === 'contract' ? $tab_active : $tab_idle ?>"><i class="fas fa-file-contract mr-1"></i> Kontrak</a>
+    </div>
+
+    <?php if ($flash_err !== ''): ?>
+        <div class="ui-card mb-5 border-danger/40 p-4 text-sm">
+            <span class="font-semibold text-danger">Perhatian:</span> <?= htmlspecialchars($flash_err) ?>
+        </div>
+    <?php endif; ?>
+
+    <?php if ($tab === 'attendance'): ?>
+        <?php
+            $need_clock_in = !$today_att || empty($today_att['clock_in_at']);
+            $need_clock_out = $today_att && !empty($today_att['clock_in_at']) && empty($today_att['clock_out_at']);
+            $done_today = $today_att && !empty($today_att['clock_in_at']) && !empty($today_att['clock_out_at']);
+            $att_action = $need_clock_in ? 'clock_in' : 'clock_out';
+        ?>
+        <!-- Today summary card -->
+        <section class="ui-card mb-5 p-4 sm:p-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <div class="text-xs font-medium text-muted-foreground"><?= hrd_format_date_id($today) ?></div>
+                    <div class="mt-0.5 text-2xl font-extrabold tabular-nums" id="liveClockWib"><?= date('H:i:s') ?> <span class="text-xs font-semibold text-muted-foreground">WIB</span></div>
+                </div>
+                <div class="text-right">
+                    <div class="text-xs text-muted-foreground">Jadwal kerja</div>
+                    <div class="text-sm font-bold tabular-nums"><?= htmlspecialchars($hrd_cfg['work_start']) ?> – <?= htmlspecialchars($hrd_cfg['work_end']) ?></div>
+                    <div class="text-[11px] text-muted-foreground">Toleransi telat <?= (int)$hrd_cfg['late_tolerance_minutes'] ?> mnt</div>
+                </div>
+            </div>
+
+            <?php if ($today_att && !empty($today_att['clock_in_at'])): ?>
+                <?php $t_meta = hrd_attendance_status_meta((string)$today_att['status']); ?>
+                <div class="mt-4 grid grid-cols-2 gap-3 rounded-lg border border-solid border-border bg-muted/40 p-3 sm:grid-cols-3">
+                    <div>
+                        <div class="text-[11px] text-muted-foreground">Absen masuk</div>
+                        <div class="text-sm font-bold tabular-nums text-signal"><?= date('H:i', strtotime($today_att['clock_in_at'])) ?> WIB</div>
+                        <span class="mt-1 inline-block ui-badge <?= $t_meta['badge'] ?>"><?= htmlspecialchars($t_meta['label']) ?></span>
+                    </div>
+                    <div>
+                        <div class="text-[11px] text-muted-foreground">Absen pulang</div>
+                        <div class="text-sm font-bold tabular-nums"><?= !empty($today_att['clock_out_at']) ? date('H:i', strtotime($today_att['clock_out_at'])) . ' WIB' : 'Belum absen' ?></div>
+                        <?php if (!empty($today_att['work_minutes'])): ?>
+                            <div class="mt-1 text-[11px] text-muted-foreground">Durasi: <?= intdiv((int)$today_att['work_minutes'], 60) ?>j <?= (int)$today_att['work_minutes'] % 60 ?>m</div>
+                        <?php endif; ?>
+                    </div>
+                    <?php if (!empty($today_att['clock_in_photo'])): ?>
+                        <div class="col-span-2 flex items-center gap-2 sm:col-span-1 sm:justify-end">
+                            <img src="<?= htmlspecialchars($today_att['clock_in_photo']) ?>" alt="Selfie masuk" onclick="openImagePreview(this.src)" class="h-12 w-12 cursor-pointer rounded-md object-cover border border-solid border-border">
+                            <?php if (!empty($today_att['clock_out_photo'])): ?>
+                                <img src="<?= htmlspecialchars($today_att['clock_out_photo']) ?>" alt="Selfie pulang" onclick="openImagePreview(this.src)" class="h-12 w-12 cursor-pointer rounded-md object-cover border border-solid border-border">
+                            <?php endif; ?>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
+        </section>
+
+        <?php if ($done_today): ?>
+            <div class="ui-card mb-5 p-6 text-center">
+                <div class="mx-auto mb-2 grid h-12 w-12 place-items-center rounded-full bg-signal-soft text-xl text-signal"><i class="fas fa-check"></i></div>
+                <h3 class="m-0 text-base font-bold">Absensi hari ini lengkap</h3>
+                <p class="m-0 mt-1 text-sm text-muted-foreground">Terima kasih, absen masuk dan pulang Anda sudah tercatat.</p>
+            </div>
+        <?php else: ?>
+            <!-- Face Attendance Camera Widget -->
+            <section class="ui-card mb-5 p-4 sm:p-5">
+                <div class="mb-3 flex items-center justify-between gap-2">
+                    <h3 class="m-0 text-base font-bold"><?= $need_clock_in ? 'Absen Masuk (Verifikasi Wajah)' : 'Absen Pulang (Verifikasi Wajah)' ?></h3>
+                    <span class="ui-badge <?= $need_clock_in ? 'ui-badge-signal' : 'ui-badge-accent' ?>"><?= $need_clock_in ? 'Masuk' : 'Pulang' ?></span>
+                </div>
+
+                <form id="faceAttendanceForm" action="index.php?page=staff_portal&tab=attendance&action=<?= $att_action ?>" method="POST" enctype="multipart/form-data">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="face_photo_data" id="facePhotoData" value="">
+                    <input type="hidden" name="lat" id="attLat" value="">
+                    <input type="hidden" name="lng" id="attLng" value="">
+                    <input type="hidden" name="accuracy" id="attAccuracy" value="">
+
+                    <!-- Live Camera Preview -->
+                    <div id="liveCameraBox">
+                        <div class="relative mx-auto aspect-square w-full max-w-[300px] overflow-hidden rounded-xl bg-black border border-solid border-border">
+                            <video id="faceVideo" playsinline autoplay muted class="h-full w-full object-cover" style="transform: scaleX(-1);"></video>
+                            <img id="facePreviewImg" src="" alt="Preview wajah" class="hidden h-full w-full object-cover">
+                            <!-- Oval face guide -->
+                            <div id="faceGuideOverlay" class="pointer-events-none absolute inset-0 flex items-center justify-center">
+                                <div class="h-[68%] w-[56%] rounded-full border-2 border-dashed border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.32)]"></div>
+                            </div>
+                            <div id="faceDetectorBadge" class="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-[11px] font-medium text-white whitespace-nowrap">
+                                Posisikan wajah di dalam oval
+                            </div>
+                        </div>
+
+                        <div class="mt-3 flex flex-wrap justify-center gap-2">
+                            <button type="button" id="btnCaptureFace" class="ui-btn ui-btn-primary">
+                                <i class="fas fa-camera"></i> Ambil Foto Wajah
+                            </button>
+                            <button type="button" id="btnRetakeFace" class="ui-btn ui-btn-outline hidden">
+                                <i class="fas fa-redo"></i> Foto Ulang
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Automatic Fallback when getUserMedia is unavailable (e.g. non-HTTPS LAN) -->
+                    <div id="fallbackCameraBox" class="hidden rounded-lg border border-dashed border-border bg-muted/40 p-4 text-center">
+                        <p class="m-0 mb-2 text-xs text-muted-foreground">Kamera live tidak tersedia pada koneksi ini. Gunakan kamera perangkat langsung:</p>
+                        <input type="file" name="face_photo" id="faceFileFallback" accept="image/*" capture="user" class="form-control mx-auto max-w-xs text-sm">
+                        <img id="faceFallbackPreview" src="" alt="Preview foto wajah" class="mx-auto mt-3 hidden h-44 w-44 rounded-xl object-cover border border-solid border-border">
+                    </div>
+
+                    <div class="mt-4 grid gap-3 sm:grid-cols-2">
+                        <div class="rounded-md border border-solid border-border bg-muted/40 px-3 py-2 text-xs">
+                            <div class="font-semibold text-foreground"><i class="fas fa-map-marker-alt mr-1 text-primary"></i> Lokasi GPS<?= !empty($hrd_cfg['require_gps']) ? ' (Wajib)' : ' (Opsional)' ?></div>
+                            <div id="gpsStatusText" class="mt-0.5 text-muted-foreground">Mendeteksi lokasi...</div>
+                        </div>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Catatan (opsional)</span>
+                            <input type="text" name="note" class="form-control" maxlength="250" placeholder="Misal: Tugas pemasangan area Utara">
+                        </label>
+                    </div>
+
+                    <div class="mt-4">
+                        <button type="submit" id="btnSubmitAttendance" class="ui-btn w-full py-3 text-base font-bold <?= $need_clock_in ? 'ui-btn-primary' : 'ui-btn-outline' ?>">
+                            <i class="fas <?= $need_clock_in ? 'fa-sign-in-alt' : 'fa-sign-out-alt' ?>"></i>
+                            <?= $need_clock_in ? 'Absen Masuk Sekarang' : 'Absen Pulang Sekarang' ?>
+                        </button>
+                    </div>
+                </form>
+            </section>
+        <?php endif; ?>
+
+        <!-- Monthly Attendance History -->
+        <section class="ui-card overflow-hidden">
+            <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
+                <h3 class="m-0 text-[15px] font-bold">Riwayat Absensi Bulan Ini</h3>
+            </div>
+            <?php if (empty($att_history)): ?>
+                <div class="px-5 py-8 text-center text-sm text-muted-foreground">Belum ada catatan absensi di bulan ini.</div>
+            <?php else: ?>
+                <div class="divide-y divide-border">
+                    <?php foreach ($att_history as $ah): $am = hrd_attendance_status_meta((string)$ah['status']); ?>
+                    <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+                        <div class="flex items-center gap-3 min-w-0">
+                            <?php if (!empty($ah['clock_in_photo'])): ?>
+                                <img src="<?= htmlspecialchars($ah['clock_in_photo']) ?>" alt="Selfie" onclick="openImagePreview(this.src)" class="h-10 w-10 shrink-0 cursor-pointer rounded-md object-cover border border-solid border-border">
+                            <?php else: ?>
+                                <div class="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"><i class="fas fa-user"></i></div>
+                            <?php endif; ?>
+                            <div class="min-w-0">
+                                <div class="text-sm font-semibold"><?= hrd_format_date_id($ah['work_date']) ?></div>
+                                <div class="text-xs text-muted-foreground tabular-nums">
+                                    Masuk: <?= !empty($ah['clock_in_at']) ? date('H:i', strtotime($ah['clock_in_at'])) : '-' ?>
+                                    · Pulang: <?= !empty($ah['clock_out_at']) ? date('H:i', strtotime($ah['clock_out_at'])) : '-' ?>
+                                    <?php if (!empty($ah['work_minutes'])): ?>
+                                        · <?= intdiv((int)$ah['work_minutes'], 60) ?>j <?= (int)$ah['work_minutes'] % 60 ?>m
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="text-right">
+                            <span class="ui-badge <?= $am['badge'] ?>"><?= htmlspecialchars($am['label']) ?></span>
+                            <?php if ((int)($ah['late_minutes'] ?? 0) > 0): ?>
+                                <div class="mt-0.5 text-[11px] text-danger">Telat <?= (int)$ah['late_minutes'] ?> mnt</div>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </section>
+
+    <?php elseif ($tab === 'reimbursement'): ?>
+        <!-- Reimbursement Summary Cards -->
+        <div class="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div class="ui-card p-3.5">
+                <div class="text-xs font-medium text-muted-foreground">Menunggu</div>
+                <div class="mt-1 text-lg font-extrabold tabular-nums"><?= (int)($reimb_sum['wait_cnt'] ?? 0) ?></div>
+                <div class="text-[11px] text-muted-foreground tabular-nums">Rp <?= number_format((float)($reimb_sum['wait_amt'] ?? 0), 0, ',', '.') ?></div>
+            </div>
+            <div class="ui-card p-3.5">
+                <div class="text-xs font-medium text-muted-foreground">Disetujui</div>
+                <div class="mt-1 text-lg font-extrabold tabular-nums"><?= (int)($reimb_sum['app_cnt'] ?? 0) ?></div>
+                <div class="text-[11px] text-muted-foreground tabular-nums">Rp <?= number_format((float)($reimb_sum['app_amt'] ?? 0), 0, ',', '.') ?></div>
+            </div>
+            <div class="ui-card p-3.5">
+                <div class="text-xs font-medium text-muted-foreground">Sudah Dibayar</div>
+                <div class="mt-1 text-lg font-extrabold tabular-nums text-signal"><?= (int)($reimb_sum['paid_cnt'] ?? 0) ?></div>
+                <div class="text-[11px] text-signal font-semibold tabular-nums">Rp <?= number_format((float)($reimb_sum['paid_amt'] ?? 0), 0, ',', '.') ?></div>
+            </div>
+            <div class="ui-card p-3.5">
+                <div class="text-xs font-medium text-muted-foreground">Ditolak</div>
+                <div class="mt-1 text-lg font-extrabold tabular-nums text-danger"><?= (int)($reimb_sum['rej_cnt'] ?? 0) ?></div>
+                <div class="text-[11px] text-muted-foreground">Lihat alasan di kartu</div>
+            </div>
+        </div>
+
+        <!-- Submit Reimbursement Form -->
+        <section class="ui-card mb-5 p-4 sm:p-5">
+            <h3 class="m-0 mb-3 text-base font-bold">Ajukan Reimbursement Baru</h3>
+            <form action="index.php?page=staff_portal&tab=reimbursement&action=submit_reimbursement" method="POST" enctype="multipart/form-data" class="grid gap-3">
+                <?= csrf_field() ?>
+                <div class="grid gap-3 sm:grid-cols-3">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal belanja</span>
+                        <input type="date" name="expense_date" class="form-control" value="<?= $today ?>" required>
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Kategori</span>
+                        <select name="category" class="form-control" required>
+                            <?php foreach (hrd_reimbursement_categories() as $cat): ?>
+                                <option value="<?= htmlspecialchars($cat) ?>"><?= htmlspecialchars($cat) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Nominal (Rp)</span>
+                        <input type="number" name="amount" class="form-control font-bold tabular-nums" min="1000" step="any" placeholder="50000" required>
+                    </label>
+                </div>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Keterangan / keperluan lapangan</span>
+                    <textarea name="description" rows="2" class="form-control" maxlength="500" placeholder="Contoh: Beli BBM motor dinas untuk perbaikan ODP Blok C" required></textarea>
+                </label>
+                <div class="flex flex-wrap items-end justify-between gap-3">
+                    <label class="block flex-1 min-w-[220px]">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Foto struk / nota (opsional, maks 5 MB)</span>
+                        <input type="file" name="receipt" id="reimbReceiptInput" accept="image/*" class="form-control text-sm">
+                    </label>
+                    <button type="submit" class="ui-btn ui-btn-primary w-full sm:w-auto">
+                        <i class="fas fa-paper-plane"></i> Kirim Pengajuan
+                    </button>
+                </div>
+                <img id="reimbReceiptPreview" src="" alt="Preview struk" class="hidden h-32 w-auto rounded-md border border-solid border-border object-contain">
+            </form>
+        </section>
+
+        <!-- Reimbursement List & Status -->
+        <section class="ui-card overflow-hidden">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-solid border-border px-4 py-3 sm:px-5">
+                <h3 class="m-0 text-[15px] font-bold">Riwayat Pengajuan Saya</h3>
+                <div class="flex flex-wrap gap-1">
+                    <?php foreach (['' => 'Semua', 'Menunggu' => 'Menunggu', 'Disetujui' => 'Disetujui', 'Dibayar' => 'Dibayar', 'Ditolak' => 'Ditolak'] as $fval => $flab): ?>
+                        <a href="index.php?page=staff_portal&tab=reimbursement<?= $fval !== '' ? '&status=' . urlencode($fval) : '' ?>" class="ui-btn ui-btn-sm <?= $reimb_filter === $fval ? 'ui-btn-primary' : 'ui-btn-outline' ?>"><?= $flab ?></a>
+                    <?php endforeach; ?>
+                </div>
+            </div>
+
+            <?php if (empty($my_reimbursements)): ?>
+                <div class="px-5 py-8 text-center text-sm text-muted-foreground">Belum ada pengajuan reimbursement<?= $reimb_filter ? ' dengan status ' . htmlspecialchars($reimb_filter) : '' ?>.</div>
+            <?php else: ?>
+                <div class="divide-y divide-border">
+                    <?php foreach ($my_reimbursements as $r): $rm = hrd_reimbursement_status_meta((string)$r['status']); ?>
+                    <div class="p-4 sm:p-5">
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                            <div class="min-w-0 flex-1">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="ui-badge <?= $rm['badge'] ?>"><?= htmlspecialchars($rm['label']) ?></span>
+                                    <span class="text-xs font-medium text-muted-foreground"><?= hrd_format_date_id($r['expense_date']) ?> · <?= htmlspecialchars($r['category']) ?></span>
+                                </div>
+                                <div class="mt-1.5 text-sm font-semibold"><?= htmlspecialchars($r['description']) ?></div>
+                            </div>
+                            <div class="text-right">
+                                <div class="text-base font-extrabold tabular-nums">Rp <?= number_format((float)$r['amount'], 0, ',', '.') ?></div>
+                            </div>
+                        </div>
+
+                        <?php if ($r['status'] === 'Ditolak'): ?>
+                            <div class="mt-3 rounded-md border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
+                                <strong>Alasan Penolakan:</strong> <?= htmlspecialchars($r['reject_reason'] ?: 'Tidak ada keterangan.') ?>
+                                <?php if (!empty($r['reviewer_name'])): ?>
+                                    <span class="block mt-0.5 text-[11px] opacity-80">Oleh <?= htmlspecialchars($r['reviewer_name']) ?> · <?= !empty($r['reviewed_at']) ? date('d/m/Y H:i', strtotime($r['reviewed_at'])) : '' ?></span>
+                                <?php endif; ?>
+                            </div>
+                        <?php elseif ($r['status'] === 'Disetujui'): ?>
+                            <div class="mt-2 text-xs text-muted-foreground">
+                                Disetujui oleh <?= htmlspecialchars($r['reviewer_name'] ?: 'Admin') ?>, menunggu pencairan pembayaran.
+                            </div>
+                        <?php elseif ($r['status'] === 'Dibayar'): ?>
+                            <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-signal font-medium">
+                                <span><i class="fas fa-check-circle"></i> Sudah dibayar <?= !empty($r['paid_at']) ? date('d/m/Y H:i', strtotime($r['paid_at'])) : '' ?><?= !empty($r['account_name']) ? ' (' . htmlspecialchars($r['account_name']) . ')' : '' ?></span>
+                                <?php if (!empty($r['payment_proof_path'])): ?>
+                                    <button type="button" onclick="openImagePreview('<?= htmlspecialchars($r['payment_proof_path'], ENT_QUOTES) ?>')" class="ui-btn ui-btn-sm ui-btn-outline text-xs">Lihat bukti transfer</button>
+                                <?php endif; ?>
+                            </div>
+                        <?php endif; ?>
+
+                        <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2">
+                                <?php if (!empty($r['receipt_path'])): ?>
+                                    <button type="button" onclick="openImagePreview('<?= htmlspecialchars($r['receipt_path'], ENT_QUOTES) ?>')" class="ui-btn ui-btn-sm ui-btn-outline text-xs">
+                                        <i class="fas fa-image"></i> Lihat Struk
+                                    </button>
+                                <?php endif; ?>
+                            </div>
+                            <?php if ($r['status'] === 'Menunggu'): ?>
+                                <form action="index.php?page=staff_portal&tab=reimbursement&action=cancel_reimbursement" method="POST" onsubmit="return confirm('Batalkan pengajuan reimbursement ini?')">
+                                    <?= csrf_field() ?>
+                                    <input type="hidden" name="id" value="<?= (int)$r['id'] ?>">
+                                    <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline text-danger">Batalkan</button>
+                                </form>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </section>
+
+    <?php elseif ($tab === 'contract'): ?>
+        <section class="ui-card overflow-hidden">
+            <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
+                <h3 class="m-0 text-[15px] font-bold">Kontrak Kerja Saya (PKWT / PKWTT)</h3>
+            </div>
+            <?php if (empty($my_contracts)): ?>
+                <div class="px-5 py-10 text-center text-sm text-muted-foreground">Belum ada kontrak kerja yang ditautkan ke akun Anda. Hubungi HRD/Admin bila diperlukan.</div>
+            <?php else: ?>
+                <div class="divide-y divide-border">
+                    <?php foreach ($my_contracts as $ct): ?>
+                    <div class="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+                        <div class="min-w-0">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="ui-badge <?= $ct['contract_type'] === 'PKWTT' ? 'ui-badge-signal' : 'ui-badge-accent' ?>"><?= htmlspecialchars($ct['contract_type']) ?></span>
+                                <span class="ui-badge <?= $ct['status'] === 'Aktif' ? 'ui-badge-signal' : 'ui-badge-muted' ?>"><?= htmlspecialchars($ct['status']) ?></span>
+                                <span class="font-mono text-xs text-muted-foreground"><?= htmlspecialchars($ct['contract_number']) ?></span>
+                            </div>
+                            <div class="mt-1.5 text-sm font-bold"><?= htmlspecialchars($ct['job_title']) ?><?= !empty($ct['department']) ? ' · ' . htmlspecialchars($ct['department']) : '' ?></div>
+                            <div class="mt-0.5 text-xs text-muted-foreground">
+                                Mulai: <?= hrd_format_date_id($ct['start_date']) ?>
+                                <?php if ($ct['contract_type'] === 'PKWT' && !empty($ct['end_date'])): ?>
+                                    · Berakhir: <?= hrd_format_date_id($ct['end_date']) ?> (<?= (int)$ct['duration_months'] ?> bulan)
+                                <?php else: ?>
+                                    · Perjanjian Kerja Waktu Tidak Tertentu (Tetap)
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                        <a href="index.php?page=hrd_contract_print&id=<?= (int)$ct['id'] ?>" class="ui-btn ui-btn-sm ui-btn-primary">
+                            <i class="fas fa-print"></i> Lihat / Cetak Kontrak
+                        </a>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </section>
+    <?php endif; ?>
+</div>
+
+<script>
+(function () {
+    // Live WIB clock
+    const clockEl = document.getElementById('liveClockWib');
+    if (clockEl) {
+        setInterval(function () {
+            const d = new Date();
+            const hh = String(d.getHours()).padStart(2, '0');
+            const mm = String(d.getMinutes()).padStart(2, '0');
+            const ss = String(d.getSeconds()).padStart(2, '0');
+            clockEl.innerHTML = hh + ':' + mm + ':' + ss + ' <span class="text-xs font-semibold text-muted-foreground">WIB</span>';
+        }, 1000);
+    }
+
+    // Reimbursement receipt preview
+    const receiptIn = document.getElementById('reimbReceiptInput');
+    const receiptPrev = document.getElementById('reimbReceiptPreview');
+    if (receiptIn && receiptPrev) {
+        receiptIn.addEventListener('change', function () {
+            const f = this.files && this.files[0];
+            if (!f) { receiptPrev.classList.add('hidden'); return; }
+            const r = new FileReader();
+            r.onload = function (ev) {
+                receiptPrev.src = ev.target.result;
+                receiptPrev.classList.remove('hidden');
+            };
+            r.readAsDataURL(f);
+        });
+    }
+
+    // Face attendance camera & GPS widget
+    const form = document.getElementById('faceAttendanceForm');
+    if (!form) return;
+
+    const requirePhoto = <?= !empty($hrd_cfg['require_face_photo']) ? 'true' : 'false' ?>;
+    const requireGps = <?= !empty($hrd_cfg['require_gps']) ? 'true' : 'false' ?>;
+    const video = document.getElementById('faceVideo');
+    const previewImg = document.getElementById('facePreviewImg');
+    const guide = document.getElementById('faceGuideOverlay');
+    const badge = document.getElementById('faceDetectorBadge');
+    const btnCapture = document.getElementById('btnCaptureFace');
+    const btnRetake = document.getElementById('btnRetakeFace');
+    const dataInput = document.getElementById('facePhotoData');
+    const liveBox = document.getElementById('liveCameraBox');
+    const fallbackBox = document.getElementById('fallbackCameraBox');
+    const fileInput = document.getElementById('faceFileFallback');
+    const fallbackPrev = document.getElementById('faceFallbackPreview');
+    const gpsText = document.getElementById('gpsStatusText');
+    const latEl = document.getElementById('attLat');
+    const lngEl = document.getElementById('attLng');
+    const accEl = document.getElementById('attAccuracy');
+
+    let stream = null;
+    let detectorTimer = null;
+
+    function switchToFallback(reason) {
+        if (liveBox) liveBox.classList.add('hidden');
+        if (fallbackBox) fallbackBox.classList.remove('hidden');
+        if (reason && badge) badge.textContent = reason;
+    }
+
+    async function startCamera() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            switchToFallback();
+            return;
+        }
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: { ideal: 'user' }, width: { ideal: 720 }, height: { ideal: 720 } },
+                audio: false
+            });
+            video.srcObject = stream;
+            await video.play();
+
+            // Progressive enhancement: use browser FaceDetector API when available
+            if ('FaceDetector' in window) {
+                try {
+                    const detector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 1 });
+                    detectorTimer = setInterval(async function () {
+                        if (!video || video.readyState < 2 || !previewImg.classList.contains('hidden')) return;
+                        try {
+                            const faces = await detector.detect(video);
+                            if (faces && faces.length > 0) {
+                                badge.textContent = 'Wajah terdeteksi — siap foto';
+                                badge.style.background = 'rgba(16, 185, 129, 0.85)';
+                            } else {
+                                badge.textContent = 'Posisikan wajah di dalam oval';
+                                badge.style.background = 'rgba(0, 0, 0, 0.7)';
+                            }
+                        } catch (e) { clearInterval(detectorTimer); }
+                    }, 600);
+                } catch (e) {}
+            }
+        } catch (err) {
+            switchToFallback();
+        }
+    }
+
+    startCamera();
+
+    if (btnCapture) {
+        btnCapture.addEventListener('click', function () {
+            if (!video || !video.videoWidth) return;
+            const size = 640;
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            const side = Math.min(vw, vh);
+            const sx = (vw - side) / 2;
+            const sy = (vh - side) / 2;
+
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            // Mirror horizontally to match preview
+            ctx.translate(size, 0);
+            ctx.scale(-1, 1);
+            ctx.drawImage(video, sx, sy, side, side, 0, 0, size, size);
+
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+            dataInput.value = dataUrl;
+            previewImg.src = dataUrl;
+            previewImg.classList.remove('hidden');
+            video.classList.add('hidden');
+            if (guide) guide.classList.add('hidden');
+            badge.textContent = 'Foto wajah siap dikirim';
+            badge.style.background = 'rgba(16, 185, 129, 0.9)';
+            btnCapture.classList.add('hidden');
+            btnRetake.classList.remove('hidden');
+        });
+    }
+
+    if (btnRetake) {
+        btnRetake.addEventListener('click', function () {
+            dataInput.value = '';
+            previewImg.src = '';
+            previewImg.classList.add('hidden');
+            video.classList.remove('hidden');
+            if (guide) guide.classList.remove('hidden');
+            badge.textContent = 'Posisikan wajah di dalam oval';
+            badge.style.background = 'rgba(0, 0, 0, 0.7)';
+            btnRetake.classList.add('hidden');
+            btnCapture.classList.remove('hidden');
+        });
+    }
+
+    if (fileInput) {
+        fileInput.addEventListener('change', function () {
+            const f = this.files && this.files[0];
+            if (!f) { fallbackPrev.classList.add('hidden'); return; }
+            const r = new FileReader();
+            r.onload = function (ev) {
+                fallbackPrev.src = ev.target.result;
+                fallbackPrev.classList.remove('hidden');
+            };
+            r.readAsDataURL(f);
+        });
+    }
+
+    if (navigator.geolocation && gpsText) {
+        navigator.geolocation.getCurrentPosition(
+            function (pos) {
+                latEl.value = pos.coords.latitude.toFixed(6);
+                lngEl.value = pos.coords.longitude.toFixed(6);
+                accEl.value = Math.round(pos.coords.accuracy || 0);
+                gpsText.textContent = latEl.value + ', ' + lngEl.value + ' (akurasi ±' + accEl.value + ' m)';
+            },
+            function () {
+                gpsText.textContent = requireGps ? 'GPS gagal dideteksi — aktifkan izin lokasi browser.' : 'GPS tidak aktif (opsional).';
+            },
+            { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+        );
+    } else if (gpsText) {
+        gpsText.textContent = 'Browser tidak mendukung GPS.';
+    }
+
+    form.addEventListener('submit', function (e) {
+        const hasLivePhoto = dataInput && dataInput.value.trim() !== '';
+        const hasFilePhoto = fileInput && fileInput.files && fileInput.files.length > 0;
+        if (requirePhoto && !hasLivePhoto && !hasFilePhoto) {
+            e.preventDefault();
+            alert('Silakan ambil foto wajah terlebih dahulu sebelum mengirim absensi.');
+            return;
+        }
+        if (requireGps && (!latEl.value || !lngEl.value)) {
+            e.preventDefault();
+            alert('Lokasi GPS wajib aktif sebelum mengirim absensi.');
+        }
+    });
+
+    window.addEventListener('beforeunload', function () {
+        if (detectorTimer) clearInterval(detectorTimer);
+        if (stream) stream.getTracks().forEach(t => t.stop());
+    });
+})();
+</script>

@@ -60,7 +60,7 @@ if ($page === 'login_post' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($user && password_verify($password, $user['password'])) {
         // One login for everyone: the account's own role decides where it lands
         // (see "Default page based on role" below), so no portal to pick.
-        if (!in_array($user['role'], ['admin', 'bendahara', 'collector', 'partner'])) {
+        if (!in_array($user['role'], ['admin', 'bendahara', 'collector', 'partner', 'teknisi'])) {
             $error = 'Akun ini tidak punya akses ke aplikasi. Hubungi admin.';
             $page = 'login';
         } else {
@@ -146,6 +146,7 @@ if ($page === 'home') {
         if (in_array($_SESSION['user_role'], ['admin', 'bendahara'])) $page = 'admin_dashboard';
         elseif ($_SESSION['user_role'] === 'collector') $page = 'collector';
         elseif ($_SESSION['user_role'] === 'partner') $page = 'partner';
+        elseif ($_SESSION['user_role'] === 'teknisi') $page = 'staff_portal';
     } else {
         $page = 'landing';
     }
@@ -157,10 +158,12 @@ $permissions = [
     // Bendahara: seluruh sisi keuangan, tanpa pengaturan sistem, pengguna, dan backup.
     'bendahara' => ['admin_dashboard', 'admin_cash', 'admin_expenses', 'admin_receivables', 'admin_reports', 'admin_report_assets',
         'admin_invoices', 'admin_create_invoice', 'admin_edit_quick_invoice', 'admin_customers', 'admin_new_customers',
-        'admin_partner_dashboard', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_audit',
+        'admin_partner_dashboard', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_audit', 'admin_hrd',
+        'hrd_contract_print', 'staff_portal',
         'invoice_print', 'admin_wa_gateway', 'change_password', 'change_password_post'],
-    'collector' => ['collector', 'admin_customers', 'admin_invoices', 'invoice_print', 'router_data', 'admin_areas', 'admin_wa_gateway', 'collector_settings', 'change_password', 'change_password_post'],
-    'partner' => ['partner', 'partner_collection', 'partner_settings', 'partner_isp_invoices', 'partner_reports', 'admin_expenses', 'admin_packages', 'invoice_print', 'admin_invoices', 'partner_wa_device', 'change_password', 'change_password_post']
+    'collector' => ['collector', 'admin_customers', 'admin_invoices', 'invoice_print', 'router_data', 'admin_areas', 'admin_wa_gateway', 'collector_settings', 'staff_portal', 'hrd_contract_print', 'change_password', 'change_password_post'],
+    'partner' => ['partner', 'partner_collection', 'partner_settings', 'partner_isp_invoices', 'partner_reports', 'admin_expenses', 'admin_packages', 'invoice_print', 'admin_invoices', 'partner_wa_device', 'change_password', 'change_password_post'],
+    'teknisi' => ['staff_portal', 'hrd_contract_print', 'change_password', 'change_password_post']
 ];
 
 $user_role = $_SESSION['user_role'] ?? 'guest';
@@ -190,6 +193,7 @@ $role_blocked_actions = [
         'admin_assets'    => ['delete', 'invoice_delete_quick'],
         'admin_packages'  => ['delete', 'bulk_delete'],
         'admin_areas'     => ['delete'],
+        'admin_hrd'       => ['delete_contract', 'delete_attendance', 'delete_reimbursement', 'save_settings'],
     ],
 ];
 if (isset($role_blocked_actions[$user_role][$page])) {
@@ -219,6 +223,8 @@ $post_only_actions = [
     'admin_router'    => ['delete_router'],
     'admin_users'     => ['delete'],
     'admin_temp_customers' => ['delete'],
+    'admin_hrd'       => ['save_settings', 'save_contract', 'delete_contract', 'update_contract_status', 'delete_attendance', 'manual_attendance', 'approve_reimbursement', 'reject_reimbursement', 'pay_reimbursement', 'delete_reimbursement'],
+    'staff_portal'    => ['clock_in', 'clock_out', 'submit_reimbursement', 'cancel_reimbursement'],
     'cleanup_orphans' => ['delete_invoices'],
     'partner'         => ['delete_customer', 'bulk_delete_customers', 'delete_all_customers'],
 ];
@@ -315,6 +321,15 @@ switch ($page) {
     case 'admin_users':
         require __DIR__ . '/views/admin/users.php';
         break;
+    case 'admin_hrd':
+        require __DIR__ . '/views/admin/hrd.php';
+        break;
+    case 'staff_portal':
+        require __DIR__ . '/views/staff/portal.php';
+        break;
+    case 'hrd_contract_print':
+        require __DIR__ . '/views/hrd_contract_print.php';
+        exit;
     case 'admin_wa_gateway':
         require __DIR__ . '/views/admin/wa_gateway.php';
         break;
@@ -475,7 +490,7 @@ switch ($page) {
 $content = ob_get_clean();
 
 // Print / Modal actions don't need layout if we want, but let's just wrap everything in layout except login
-if ($page === 'login' || $page === 'landing' || $page === 'customer_portal' || $page === 'invoice_print') {
+if ($page === 'login' || $page === 'landing' || $page === 'customer_portal' || $page === 'invoice_print' || $page === 'hrd_contract_print') {
     echo $content;
 } else {
     require __DIR__ . '/views/layout.php';

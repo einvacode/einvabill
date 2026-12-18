@@ -298,6 +298,111 @@ function run_database_setup($db) {
             ip TEXT,
             attempted_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
+
+        CREATE TABLE IF NOT EXISTS hrd_settings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER UNIQUE NOT NULL,
+            work_start TEXT DEFAULT '08:00',
+            work_end TEXT DEFAULT '17:00',
+            late_tolerance_minutes INTEGER DEFAULT 15,
+            require_face_photo INTEGER DEFAULT 1,
+            require_gps INTEGER DEFAULT 0,
+            office_lat TEXT,
+            office_lng TEXT,
+            office_radius_m INTEGER DEFAULT 0,
+            work_days TEXT DEFAULT '1,2,3,4,5,6',
+            signer_name TEXT,
+            signer_title TEXT DEFAULT 'Direktur / Pimpinan',
+            updated_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS hrd_attendances (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER DEFAULT 1,
+            user_id INTEGER NOT NULL,
+            work_date TEXT NOT NULL,
+            clock_in_at TEXT,
+            clock_in_photo TEXT,
+            clock_in_lat TEXT,
+            clock_in_lng TEXT,
+            clock_in_accuracy REAL,
+            clock_in_distance_m REAL,
+            clock_in_note TEXT,
+            clock_out_at TEXT,
+            clock_out_photo TEXT,
+            clock_out_lat TEXT,
+            clock_out_lng TEXT,
+            clock_out_note TEXT,
+            status TEXT DEFAULT 'Hadir',
+            late_minutes INTEGER DEFAULT 0,
+            work_minutes INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(tenant_id, user_id, work_date),
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS hrd_contracts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER DEFAULT 1,
+            user_id INTEGER,
+            contract_number TEXT NOT NULL,
+            contract_type TEXT NOT NULL,
+            employee_name TEXT NOT NULL,
+            employee_nik TEXT,
+            employee_birth_place TEXT,
+            employee_birth_date TEXT,
+            employee_gender TEXT DEFAULT 'Laki-laki',
+            employee_address TEXT,
+            employee_phone TEXT,
+            job_title TEXT NOT NULL,
+            department TEXT,
+            work_location TEXT,
+            start_date TEXT NOT NULL,
+            end_date TEXT,
+            duration_months INTEGER DEFAULT 0,
+            probation_months INTEGER DEFAULT 0,
+            base_salary REAL DEFAULT 0,
+            allowances REAL DEFAULT 0,
+            allowance_detail TEXT,
+            work_hours TEXT DEFAULT 'Senin - Sabtu, 08:00 - 17:00 WIB (40 jam/minggu sesuai PP 35/2021)',
+            job_scope TEXT,
+            bpjs_kesehatan INTEGER DEFAULT 1,
+            bpjs_ketenagakerjaan INTEGER DEFAULT 1,
+            pkwt_compensation_note TEXT,
+            custom_clauses TEXT,
+            signer_name TEXT,
+            signer_title TEXT,
+            signed_place TEXT,
+            signed_date TEXT,
+            status TEXT DEFAULT 'Aktif',
+            created_by INTEGER,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT,
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE SET NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS hrd_reimbursements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER DEFAULT 1,
+            user_id INTEGER NOT NULL,
+            expense_date TEXT NOT NULL,
+            category TEXT NOT NULL,
+            amount REAL NOT NULL,
+            description TEXT NOT NULL,
+            receipt_path TEXT,
+            status TEXT DEFAULT 'Menunggu',
+            reviewed_by INTEGER,
+            reviewed_at TEXT,
+            reject_reason TEXT,
+            paid_by INTEGER,
+            paid_at TEXT,
+            payment_account_id INTEGER,
+            payment_proof_path TEXT,
+            expense_id INTEGER,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT,
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
     ");
 
     // 2. Incremental Schema Migrations (Safety check for existing databases)
@@ -383,15 +488,20 @@ function run_database_setup($db) {
     $db->exec("CREATE INDEX IF NOT EXISTS idx_wa_message_logs_tenant_sent ON wa_message_logs(tenant_id, sent_at)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_wa_message_logs_status ON wa_message_logs(status)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_login_attempts_time ON login_attempts(attempted_at)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_att_tenant_date ON hrd_attendances(tenant_id, work_date)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_att_user_date ON hrd_attendances(user_id, work_date)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_contracts_tenant_user ON hrd_contracts(tenant_id, user_id)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_reimb_tenant_status ON hrd_reimbursements(tenant_id, status, expense_date)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_reimb_user ON hrd_reimbursements(user_id, created_at)");
 
     // 4. Seed Data
     // Default Settings
     $check_settings = $db->query("SELECT COUNT(*) FROM settings")->fetchColumn();
     if ($check_settings == 0) {
         $db->exec("INSERT INTO settings (id, company_name, company_tagline, company_address, wa_template, landing_hero_title, landing_hero_text, db_version) 
-                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 34)");
+                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 36)");
     } else {
-        $db->exec("UPDATE settings SET db_version = 35 WHERE id = 1");
+        $db->exec("UPDATE settings SET db_version = 36 WHERE id = 1");
     }
 
     // Default Users

@@ -243,6 +243,8 @@ if (!function_exists('app_home_url')) {
                 return 'index.php?page=collector';
             case 'partner':
                 return 'index.php?page=partner';
+            case 'teknisi':
+                return 'index.php?page=staff_portal';
             default:
                 return 'index.php';
         }
@@ -311,7 +313,7 @@ if (!function_exists('app_sanitize_back_url')) {
         }
         $q_page = (string) ($q['page'] ?? '');
         $q_action = (string) ($q['action'] ?? '');
-        if ($q_page === 'invoice_print' || in_array($q_action, ['print', 'print_profit_loss', 'print_position'], true)) {
+        if ($q_page === 'invoice_print' || $q_page === 'hrd_contract_print' || in_array($q_action, ['print', 'print_profit_loss', 'print_position'], true)) {
             return null;
         }
 

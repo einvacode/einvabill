@@ -43,18 +43,25 @@ function audit_action_label(string $action): string {
         'cash_transfer_delete' => 'Mutasi kas dihapus',
         'cash_reassign'  => 'Transaksi pindah akun',
         'customer_delete' => 'Pelanggan dihapus',
-        'user_save'      => 'Akun pengguna disimpan',
-        'user_delete'    => 'Akun pengguna dihapus',
-        'data_restore'   => 'Database dipulihkan',
-        'data_reset'     => 'Data direset',
+        'user_save'           => 'Akun pengguna disimpan',
+        'user_delete'         => 'Akun pengguna dihapus',
+        'hrd_contract_save'   => 'Kontrak kerja disimpan',
+        'hrd_contract_delete' => 'Kontrak kerja dihapus',
+        'hrd_reimb_approve'   => 'Reimbursement disetujui',
+        'hrd_reimb_reject'    => 'Reimbursement ditolak',
+        'hrd_reimb_pay'       => 'Reimbursement dibayar',
+        'hrd_reimb_delete'    => 'Reimbursement dihapus',
+        'data_restore'        => 'Database dipulihkan',
+        'data_reset'          => 'Data direset',
     ][$action] ?? $action;
 }
 
 /** Warna badge per jenis aksi: merah untuk penghapusan, hijau untuk uang masuk. */
 function audit_action_tone(string $action): string {
-    if (str_contains($action, 'delete') || str_contains($action, 'reset') || $action === 'invoice_unpay') return 'ui-badge-danger';
-    if ($action === 'payment_date_update') return 'ui-badge-accent';
+    if (str_contains($action, 'delete') || str_contains($action, 'reset') || $action === 'invoice_unpay' || $action === 'hrd_reimb_reject') return 'ui-badge-danger';
+    if ($action === 'payment_date_update' || $action === 'hrd_contract_save') return 'ui-badge-accent';
     if (str_contains($action, 'restore') || str_contains($action, 'reassign')) return 'ui-badge-accent';
+    if ($action === 'hrd_reimb_pay' || $action === 'hrd_reimb_approve') return 'ui-badge-signal';
     if (str_contains($action, 'payment') || str_contains($action, 'cash')) return 'ui-badge-signal';
     return 'ui-badge-muted';
 }
