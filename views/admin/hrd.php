@@ -96,17 +96,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'manual_attendance') {
     $in_time = trim((string)($_POST['clock_in_time'] ?? ''));
     $out_time = trim((string)($_POST['clock_out_time'] ?? ''));
 
-    $st_u = $db->prepare("SELECT id FROM users WHERE id = ? AND tenant_id = ? LIMIT 1");
+    $st_u = $db->prepare("SELECT id FROM users WHERE id = ? AND tenant_id = ? AND role IN ('teknisi', 'collector') LIMIT 1");
     $st_u->execute([$emp_id, $tenant_id]);
     if (!$st_u->fetchColumn()) {
-        header('Location: ' . $redir . '&err=' . urlencode('Karyawan tidak ditemukan pada tenant ini.'));
+        header('Location: ' . $redir . '&err=' . urlencode('Karyawan teknisi/penagih tidak ditemukan pada tenant ini.'));
         exit;
     }
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $work_date)) {
         header('Location: ' . $redir . '&err=' . urlencode('Tanggal absensi tidak valid.'));
         exit;
     }
-    if (!in_array($status, ['Hadir', 'Terlambat', 'Izin', 'Sakit', 'Cuti', 'Alpha'], true)) {
+    if (!in_array($status, ['Hadir', 'Terlambat', 'Libur', 'Izin', 'Sakit', 'Cuti', 'Alpha'], true)) {
         $status = 'Hadir';
     }
 
@@ -161,92 +161,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_attendance') {
     exit;
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'approve_leave_request') {
-    $redir = 'index.php?page=admin_hrd&tab=leaves';
-    $lid = intval($_POST['id'] ?? 0);
-    $db->beginTransaction();
-    try {
-        $st = $db->prepare("SELECT l.*, u.name AS emp_name FROM hrd_leave_requests l JOIN users u ON u.id = l.user_id WHERE l.id = ? AND l.tenant_id = ? LIMIT 1");
-        $st->execute([$lid, $tenant_id]);
-        $lr = $st->fetch(PDO::FETCH_ASSOC);
-        if (!$lr || $lr['status'] !== 'Menunggu') {
-            $db->rollBack();
-            header('Location: ' . $redir . '&err=' . urlencode('Pengajuan tidak ditemukan atau sudah diproses.'));
-            exit;
-        }
-
-        $now_str = date('Y-m-d H:i:s');
-        $db->prepare("UPDATE hrd_leave_requests SET status = 'Disetujui', reviewed_by = ?, reviewed_at = ?, reject_reason = NULL, updated_at = ? WHERE id = ? AND tenant_id = ?")
-           ->execute([$u_id, $now_str, $now_str, $lid, $tenant_id]);
-
-        $s_dt = new DateTimeImmutable($lr['start_date']);
-        $e_dt = new DateTimeImmutable($lr['end_date']);
-        $att_note = mb_substr('[Disetujui] ' . $lr['reason'], 0, 250);
-        $st_ins = $db->prepare("
-            INSERT INTO hrd_attendances (tenant_id, user_id, work_date, clock_in_note, status, late_minutes, work_minutes, created_at)
-            VALUES (?, ?, ?, ?, ?, 0, 0, ?)
-            ON CONFLICT(tenant_id, user_id, work_date) DO UPDATE SET
-                status = excluded.status,
-                clock_in_note = excluded.clock_in_note,
-                late_minutes = 0
-        ");
-        for ($cur = $s_dt; $cur <= $e_dt; $cur = $cur->modify('+1 day')) {
-            $st_ins->execute([$tenant_id, (int)$lr['user_id'], $cur->format('Y-m-d'), $att_note, $lr['leave_type'], $now_str]);
-        }
-
-        $db->commit();
-        audit_log($db, 'hrd_leave_approve', 'hrd_leave_requests', $lid, 'Menyetujui ' . $lr['leave_type'] . ' (' . $lr['total_days'] . ' hari) untuk ' . $lr['emp_name'] . ' (' . $lr['start_date'] . ' s/d ' . $lr['end_date'] . ')', ['leave_type' => $lr['leave_type'], 'days' => (int)$lr['total_days']]);
-    } catch (Exception $e) {
-        if ($db->inTransaction()) $db->rollBack();
-        header('Location: ' . $redir . '&err=' . urlencode('Gagal menyetujui pengajuan libur/cuti.'));
-        exit;
-    }
-
-    header('Location: ' . $redir . '&msg=leave_approved');
-    exit;
-}
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'reject_leave_request') {
-    $redir = 'index.php?page=admin_hrd&tab=leaves';
-    $lid = intval($_POST['id'] ?? 0);
-    $reason = mb_substr(trim((string)($_POST['reject_reason'] ?? '')), 0, 500);
-    if ($reason === '') {
-        header('Location: ' . $redir . '&err=' . urlencode('Alasan penolakan wajib diisi.'));
-        exit;
-    }
-    $st = $db->prepare("SELECT l.*, u.name AS emp_name FROM hrd_leave_requests l JOIN users u ON u.id = l.user_id WHERE l.id = ? AND l.tenant_id = ? LIMIT 1");
-    $st->execute([$lid, $tenant_id]);
-    $lr = $st->fetch(PDO::FETCH_ASSOC);
-    if ($lr && $lr['status'] === 'Menunggu') {
-        $now_str = date('Y-m-d H:i:s');
-        $db->prepare("UPDATE hrd_leave_requests SET status = 'Ditolak', reviewed_by = ?, reviewed_at = ?, reject_reason = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
-           ->execute([$u_id, $now_str, $reason, $now_str, $lid, $tenant_id]);
-        audit_log($db, 'hrd_leave_reject', 'hrd_leave_requests', $lid, 'Menolak ' . $lr['leave_type'] . ' untuk ' . $lr['emp_name'] . ': ' . $reason, ['reason' => $reason]);
-        header('Location: ' . $redir . '&msg=leave_rejected');
-        exit;
-    }
-    header('Location: ' . $redir . '&err=' . urlencode('Pengajuan tidak dapat ditolak.'));
-    exit;
-}
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_leave_request') {
-    $redir = 'index.php?page=admin_hrd&tab=leaves';
-    if (!$is_super_hrd) {
-        header('Location: ' . $redir . '&msg=forbidden_role');
-        exit;
-    }
-    $lid = intval($_POST['id'] ?? 0);
-    $st = $db->prepare("SELECT l.*, u.name AS emp_name FROM hrd_leave_requests l LEFT JOIN users u ON u.id = l.user_id WHERE l.id = ? AND l.tenant_id = ? LIMIT 1");
-    $st->execute([$lid, $tenant_id]);
-    $before = $st->fetch(PDO::FETCH_ASSOC);
-    if ($before) {
-        $db->prepare("DELETE FROM hrd_leave_requests WHERE id = ? AND tenant_id = ?")->execute([$lid, $tenant_id]);
-        audit_log($db, 'hrd_leave_delete', 'hrd_leave_requests', $lid, 'Menghapus pengajuan ' . $before['leave_type'] . ' atas nama ' . ($before['emp_name'] ?? '-'), $before);
-    }
-    header('Location: ' . $redir . '&msg=deleted');
-    exit;
-}
-
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
     $redir = 'index.php?page=admin_hrd&tab=contracts';
     $cid = intval($_POST['id'] ?? 0);
@@ -257,7 +171,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
     }
     $c = $res['clean'];
     if ($c['user_id']) {
-        $st_u = $db->prepare("SELECT id FROM users WHERE id = ? AND tenant_id = ? LIMIT 1");
+        $st_u = $db->prepare("SELECT id FROM users WHERE id = ? AND tenant_id = ? AND role IN ('teknisi', 'collector') LIMIT 1");
         $st_u->execute([$c['user_id'], $tenant_id]);
         if (!$st_u->fetchColumn()) {
             $c['user_id'] = null;
@@ -611,8 +525,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_leave_request')
 // View Queries
 // ---------------------------------------------------------------------
 $flash_err = trim((string)($_GET['err'] ?? ''));
-$employees = $db->query("SELECT id, name, username, role FROM users WHERE tenant_id = $tenant_id AND role IN ('teknisi', 'collector', 'bendahara', 'admin') ORDER BY CASE role WHEN 'teknisi' THEN 0 WHEN 'collector' THEN 1 WHEN 'bendahara' THEN 2 ELSE 3 END, name ASC")->fetchAll(PDO::FETCH_ASSOC);
-$staff_only_count = count(array_filter($employees, fn($e) => in_array($e['role'], ['teknisi', 'collector'], true)));
+$employees = $db->query("SELECT id, name, username, role FROM users WHERE tenant_id = $tenant_id AND role IN ('teknisi', 'collector') ORDER BY CASE role WHEN 'teknisi' THEN 0 ELSE 1 END, name ASC")->fetchAll(PDO::FETCH_ASSOC);
+$staff_only_count = count($employees);
 
 $pending_reimb_count = hrd_pending_reimbursement_count($db, $tenant_id);
 $pending_leave_count = hrd_pending_leave_count($db, $tenant_id);
@@ -1060,6 +974,9 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                         </tr>
                     </thead>
                     <tbody>
+                        <?php if (empty($employees)): ?>
+                            <tr><td colspan="4" class="px-5 py-8 text-center text-sm text-muted-foreground">Belum ada akun teknisi atau penagih pada organisasi ini.</td></tr>
+                        <?php endif; ?>
                         <?php foreach ($employees as $emp):
                             $esum = hrd_employee_leave_summary($db, $tenant_id, (int)$emp['id']);
                             $ect = hrd_employee_active_contract($db, $tenant_id, (int)$emp['id']);

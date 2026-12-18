@@ -9,7 +9,7 @@ $u_id = (int)($_SESSION['user_id'] ?? 0);
 $u_role = (string)($_SESSION['user_role'] ?? 'guest');
 $tenant_id = (int)($_SESSION['tenant_id'] ?? 1);
 
-if ($u_id <= 0 || !in_array($u_role, ['teknisi', 'collector', 'bendahara', 'admin'], true)) {
+if ($u_id <= 0 || !in_array($u_role, ['teknisi', 'collector'], true)) {
     echo "<div class='ui-card p-10 text-center'><h2 class='m-0 text-xl font-bold'>Akses ditolak</h2></div>";
     return;
 }

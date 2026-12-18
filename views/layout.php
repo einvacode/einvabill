@@ -330,7 +330,6 @@ function nav_heading(string $text): string {
                 <?= nav_heading('HRD & Karyawan') ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=reimbursements', 'fas fa-receipt', 'Reimbursement', $page == 'admin_hrd' && $hrd_tab_nav == 'reimbursements', $hrd_reimb_badge) ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=leaves', 'fas fa-calendar-check', 'Libur &amp; Cuti', $page == 'admin_hrd' && $hrd_tab_nav == 'leaves', $hrd_leave_badge) ?>
-                <?= nav_item('index.php?page=staff_portal', 'fas fa-user-check', 'Absensi & Klaim Saya', $page == 'staff_portal') ?>
 
             <?php elseif ($role === 'collector'): ?>
                 <?php $cq = "&date_from=" . urlencode($date_from) . "&date_to=" . urlencode($date_to); $ct = $coll_tab ?? 'summary'; ?>
