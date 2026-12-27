@@ -296,12 +296,11 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=admin_settings&tab=profil', 'fas fa-building', 'Profil Perusahaan', $page == 'admin_settings' && ($_GET['tab'] ?? 'profil') == 'profil') ?>
                 <?= nav_item('index.php?page=admin_settings&tab=whatsapp', 'fas fa-comment-dots', 'Template WhatsApp', $page == 'admin_settings' && ($_GET['tab'] ?? '') == 'whatsapp') ?>
                 <?= nav_item('index.php?page=admin_wa_gateway', 'fab fa-whatsapp', 'WA Perangkat', $page == 'admin_wa_gateway', '<span class="wa-status-sidebar-badge ml-auto"></span>') ?>
-                <?= nav_item('index.php?page=admin_auto_invoice', 'fas fa-magic', 'Auto Tagihan', $page == 'admin_auto_invoice') ?>
                 <?= nav_item('index.php?page=admin_landing', 'fas fa-globe', 'Web Profil', $page == 'admin_landing') ?>
                 <?= nav_item('index.php?page=admin_banners', 'fas fa-scroll', 'Banner Informasi', $page == 'admin_banners') ?>
                 <?= nav_item('index.php?page=admin_backup', 'fas fa-shield-alt', 'Backup & Restore', $page == 'admin_backup') ?>
                 <?= nav_item('index.php?page=admin_audit', 'fas fa-clipboard-list', 'Jejak Audit', $page == 'admin_audit') ?>
-                <?= nav_item('index.php?page=admin_settings&tab=system', 'fas fa-sliders-h', 'Sistem & Update', ($page == 'admin_settings' && ($_GET['tab'] ?? '') == 'system') || $page == 'admin_updater' || $page == 'admin_updater_run') ?>
+                <?= nav_item('index.php?page=admin_settings&tab=system', 'fas fa-sliders-h', 'Sistem & Update', ($page == 'admin_settings' && ($_GET['tab'] ?? '') == 'system') || $page == 'admin_updater' || $page == 'admin_updater_run' || $page == 'admin_auto_invoice') ?>
 
             <?php elseif ($role === 'bendahara'): ?>
                 <?= nav_heading('Keuangan') ?>
@@ -500,7 +499,6 @@ function nav_heading(string $text): string {
                 <a href="index.php?page=admin_reports" class="sheet-item <?= $page == 'admin_reports' ? 'active' : '' ?>"><i class="fas fa-chart-line"></i>Laporan Keuangan</a>
                 <a href="index.php?page=admin_report_assets" class="sheet-item <?= $page == 'admin_report_assets' ? 'active' : '' ?>"><i class="fas fa-file-contract"></i>Laporan Aset</a>
                 <a href="index.php?page=admin_wa_gateway" class="sheet-item <?= $page == 'admin_wa_gateway' ? 'active' : '' ?>"><i class="fab fa-whatsapp"></i>WA Perangkat</a>
-                <a href="index.php?page=admin_auto_invoice" class="sheet-item <?= $page == 'admin_auto_invoice' ? 'active' : '' ?>"><i class="fas fa-magic"></i>Auto Tagihan</a>
                 <a href="index.php?page=admin_landing" class="sheet-item <?= $page == 'admin_landing' ? 'active' : '' ?>"><i class="fas fa-globe"></i>Web Profil</a>
                 <a href="index.php?page=admin_settings&tab=profil" class="sheet-item <?= $page == 'admin_settings' && ($_GET['tab'] ?? 'profil') == 'profil' ? 'active' : '' ?>"><i class="fas fa-building"></i>Profil</a>
                 <a href="index.php?page=admin_settings&tab=whatsapp" class="sheet-item <?= $page == 'admin_settings' && ($_GET['tab'] ?? '') == 'whatsapp' ? 'active' : '' ?>"><i class="fas fa-comment-dots"></i>Template WA</a>

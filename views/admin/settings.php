@@ -22,6 +22,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
            ->execute([$wa_template, $wa_template_paid, $tenant_id]);
         $active_tab = 'whatsapp';
         $success = "Template WhatsApp berhasil disimpan.";
+    } elseif ($posted_tab === 'auto_invoice') {
+        $auto_enabled = !empty($_POST['auto_invoice_enabled']) ? 1 : 0;
+        $auto_lead = max(0, min(15, intval($_POST['auto_invoice_lead_days'] ?? 3)));
+        try {
+            $db->prepare("UPDATE settings SET auto_invoice_enabled = ?, auto_invoice_lead_days = ? WHERE tenant_id = ?")
+               ->execute([$auto_enabled, $auto_lead, $tenant_id]);
+            unset($_SESSION['auto_invoice_last_run_' . $tenant_id]);
+            $success = "Pengaturan auto tagihan berhasil disimpan.";
+        } catch (Exception $e) {
+            $error = "Gagal menyimpan pengaturan auto tagihan.";
+        }
+        $active_tab = 'system';
     } elseif ($posted_tab === 'profil') {
         $company_name = $_POST['company_name'] ?? '';
         $company_tagline = $_POST['company_tagline'] ?? '';
@@ -83,7 +95,7 @@ if (!$settings) {
 $tab_meta = [
     'profil'   => ['title' => 'Profil perusahaan', 'desc' => 'Identitas branding, kontak, logo, rekening, QRIS, dan parameter laporan keuangan.'],
     'whatsapp' => ['title' => 'Template WhatsApp', 'desc' => 'Format pesan pengingat tagihan belum lunas dan kuitansi pembayaran lunas.'],
-    'system'   => ['title' => 'Sistem & update',   'desc' => 'Pembaruan aplikasi otomatis, versi terpasang, dan status lisensi.'],
+    'system'   => ['title' => 'Sistem & update',   'desc' => 'Auto tagihan, pembaruan aplikasi otomatis, versi terpasang, dan status lisensi.'],
 ];
 ?>
 
@@ -221,8 +233,39 @@ $tab_meta = [
     </form>
 
     <?php elseif ($active_tab === 'system'): ?>
+    <?php
+        $auto_cfg = function_exists('auto_invoice_settings')
+            ? auto_invoice_settings($db, $tenant_id)
+            : [
+                'enabled' => isset($settings['auto_invoice_enabled']) ? (int)$settings['auto_invoice_enabled'] : 1,
+                'lead_days' => max(0, min(15, (int)($settings['auto_invoice_lead_days'] ?? 3))),
+            ];
+    ?>
     <div class="ui-card p-5 sm:p-6">
         <div class="grid gap-4">
+            <form method="POST" action="index.php?page=admin_settings&tab=system" class="rounded-md border border-solid border-border bg-background p-4">
+<?= csrf_field() ?>
+                <input type="hidden" name="settings_tab" value="auto_invoice">
+                <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                        <div class="text-sm font-semibold">Auto tagihan</div>
+                        <p class="m-0 mt-0.5 text-xs text-muted-foreground">Pembuatan tagihan bulanan otomatis sebelum jatuh tempo agar pengingat H-3 sempat terkirim.</p>
+                    </div>
+                    <a href="index.php?page=admin_auto_invoice" class="ui-btn ui-btn-sm ui-btn-outline shrink-0">Simulasi &amp; riwayat</a>
+                </div>
+                <div class="mt-3 grid gap-3 sm:grid-cols-[1fr_200px_auto] sm:items-end">
+                    <label class="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                        <input type="checkbox" name="auto_invoice_enabled" value="1" <?= !empty($auto_cfg['enabled']) ? 'checked' : '' ?>>
+                        Buat tagihan otomatis saat admin membuka dashboard
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Dibuat (hari sebelum jatuh tempo)</span>
+                        <input type="number" name="auto_invoice_lead_days" class="form-control" min="0" max="15" value="<?= (int)$auto_cfg['lead_days'] ?>">
+                    </label>
+                    <button type="submit" class="ui-btn ui-btn-primary w-full sm:w-auto">Simpan</button>
+                </div>
+            </form>
+
             <div class="flex flex-col gap-3 rounded-md border border-solid border-border bg-background p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                     <div class="text-sm font-semibold">Update aplikasi otomatis</div>
