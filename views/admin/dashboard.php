@@ -72,6 +72,9 @@ function rp($n): string { return 'Rp ' . number_format((float) ($n ?: 0), 0, ','
 if (isset($_GET['ajax']) && $_GET['ajax'] === 'stats') {
     header('Content-Type: application/json');
     $s = get_dashboard_stats($db, $scope_where, $c_scope);
+    $cash_m_total = ($s['cash_r'] ?: 0) + ($s['cash_m'] ?: 0);
+    $est_m_total = ($s['retail_est'] ?: 0) + ($s['mitra_est'] ?: 0);
+    $cash_pct = $est_m_total > 0 ? min(100, (int)round(($cash_m_total / $est_m_total) * 100)) : 0;
     echo json_encode([
         'retail_count' => number_format($s['retail_count'] ?: 0, 0),
         'retail_est'   => rp($s['retail_est']),
@@ -81,7 +84,9 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === 'stats') {
         'piutang_all'  => rp(($s['piutang_r'] ?: 0) + ($s['piutang_m'] ?: 0)),
         'piutang_c'    => number_format(($s['piutang_r_c'] ?: 0) + ($s['piutang_m_c'] ?: 0)),
         'koleksi_all'  => rp(($s['koleksi_r'] ?: 0) + ($s['koleksi_m'] ?: 0)),
-        'cash_all'     => rp(($s['cash_r'] ?: 0) + ($s['cash_m'] ?: 0)),
+        'cash_all'     => rp($cash_m_total),
+        'cash_pct'     => $cash_pct,
+        'est_total'    => rp($est_m_total),
         'ext_count'    => intval($s['ext_count'] ?? 0),
         'ext_total'    => rp($s['ext_total'] ?? 0),
         // Kept for older callers
@@ -164,30 +169,46 @@ if ($u_role === 'admin' && function_exists('cash_accounts_with_balances')) {
         $cash_tile = ['id' => 'stat-cash-balance', 'label' => 'Saldo kas & bank', 'value' => rp($cash_total), 'sub_id' => '', 'sub' => $cash_held > 0 ? rp($cash_held) . ' masih di petugas' : 'Semua akun aktif', 'href' => 'index.php?page=admin_cash', 'icon' => 'fa-vault'];
     } catch (Exception $e) { $cash_tile = null; }
 }
-$stat_cards = [
-    ['id' => 'stat-retail-count', 'label' => 'Total pelanggan', 'value' => number_format($total_customers, 0), 'sub_id' => 'stat-retail-est', 'sub' => 'Estimasi ' . rp($est_revenue_cust) . ' / bulan', 'href' => 'index.php?page=admin_customers&filter_type=customer', 'icon' => 'fa-users'],
-    ['id' => 'stat-mitra-count', 'label' => 'Total mitra', 'value' => number_format($total_partners, 0), 'sub_id' => 'stat-mitra-est', 'sub' => 'Estimasi ' . rp($est_revenue_part) . ' / bulan', 'href' => 'index.php?page=admin_customers&filter_type=partner', 'icon' => 'fa-handshake'],
-    ['id' => 'stat-baru-count', 'label' => 'Pelanggan baru bulan ini', 'value' => number_format($new_customers_month, 0), 'sub_id' => '', 'sub' => 'Registrasi bulan berjalan', 'href' => 'index.php?page=admin_new_customers', 'icon' => 'fa-star'],
-    ['id' => 'stat-piutang-all', 'label' => 'Total piutang', 'value' => rp($total_unpaid_all), 'sub_id' => 'stat-piutang-c', 'sub' => number_format($count_unpaid_all, 0) . ' pelanggan menunggak', 'href' => 'index.php?page=admin_receivables', 'icon' => 'fa-user-clock', 'tone' => 'danger'],
-    ['id' => 'stat-koleksi-all', 'label' => 'Total penerimaan', 'value' => rp($total_received_all), 'sub_id' => '', 'sub' => 'Akumulasi pembayaran masuk', 'href' => 'index.php?page=admin_reports', 'icon' => 'fa-coins'],
-    ['id' => 'stat-cash-all', 'label' => 'Kas masuk bulan ini', 'value' => rp($cash_monthly_all), 'sub_id' => '', 'sub' => 'Arus kas periode berjalan', 'href' => 'index.php?page=admin_reports', 'icon' => 'fa-arrow-trend-up', 'tone' => 'signal'],
-    ['id' => 'stat-inv-external', 'label' => 'Invoice eksternal', 'value' => rp($s['ext_total'] ?? 0), 'sub_id' => 'stat-ext-count', 'sub' => number_format($s['ext_count'] ?? 0) . ' invoice', 'href' => 'index.php?page=admin_invoices', 'icon' => 'fa-file-export'],
-];
-if ($cash_tile) $stat_cards[] = $cash_tile;
+
+$mon_id_dash = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+$period_label = ($mon_id_dash[(int)date('n')] ?? date('F')) . ' ' . date('Y');
+$est_total_monthly = ($est_revenue_cust ?: 0) + ($est_revenue_part ?: 0);
+$cash_progress_pct = $est_total_monthly > 0 ? min(100, (int)round(($cash_monthly_all / $est_total_monthly) * 100)) : 0;
+
+$hrd_staff_total = 0;
+$hrd_present_today = 0;
+$hrd_pending_reimb = 0;
+$hrd_pending_leave = 0;
+try {
+    $st_hrd_tot = $db->prepare("SELECT COUNT(*) FROM users WHERE tenant_id = ? AND role IN ('collector', 'teknisi')");
+    $st_hrd_tot->execute([(int)$tenant_id]);
+    $hrd_staff_total = (int)$st_hrd_tot->fetchColumn();
+
+    $st_hrd_att = $db->prepare("SELECT COUNT(DISTINCT a.user_id) FROM hrd_attendances a JOIN users u ON u.id = a.user_id WHERE a.tenant_id = ? AND a.work_date = ? AND a.status IN ('Hadir', 'Terlambat') AND u.role IN ('collector', 'teknisi')");
+    $st_hrd_att->execute([(int)$tenant_id, date('Y-m-d')]);
+    $hrd_present_today = (int)$st_hrd_att->fetchColumn();
+
+    if (function_exists('hrd_pending_reimbursement_count')) {
+        $hrd_pending_reimb = hrd_pending_reimbursement_count($db, (int)$tenant_id);
+    }
+    if (function_exists('hrd_pending_leave_count')) {
+        $hrd_pending_leave = hrd_pending_leave_count($db, (int)$tenant_id);
+    }
+} catch (Exception $e) {}
 ?>
 
 <?php if (!empty($auto_created)): ?>
-<div class="ui-card mb-5 p-4 text-sm"><span class="font-semibold text-signal">Auto Tagihan.</span> <?= (int)$auto_created ?> tagihan bulan ini dibuat otomatis karena tanggal tagihannya sudah dekat. Pengingat H-3 ada di bagian Broadcast di bawah.</div>
+<div class="bento-card mb-3.5 p-4 text-sm"><span class="font-semibold text-signal">Auto Tagihan.</span> <?= (int)$auto_created ?> tagihan bulan ini dibuat otomatis karena tanggal tagihannya sudah dekat. Pengingat H-3 ada di bagian Broadcast di bawah.</div>
 <?php endif; ?>
 
 <?php if ($success_data): ?>
-<div class="ui-card mb-5 p-4 sm:p-5">
+<div class="bento-card mb-3.5 p-4 sm:p-5">
     <div class="flex items-start justify-between gap-4">
         <div>
             <div class="flex items-center gap-2 text-[15px] font-bold text-signal"><i class="fas fa-check-circle"></i> Pembayaran berhasil</div>
             <p class="mt-1 text-sm text-muted-foreground">Tagihan <strong class="text-foreground"><?= htmlspecialchars($success_data['name']) ?></strong> diperbarui.</p>
         </div>
-        <button type="button" class="grid h-8 w-8 place-items-center rounded-md text-muted-foreground hover:bg-muted bg-transparent border-0" onclick="this.closest('.ui-card').remove()" aria-label="Tutup"><i class="fas fa-times"></i></button>
+        <button type="button" class="grid h-8 w-8 place-items-center rounded-md text-muted-foreground hover:bg-muted bg-transparent border-0 cursor-pointer" onclick="this.closest('.bento-card').remove()" aria-label="Tutup"><i class="fas fa-times"></i></button>
     </div>
     <div class="mt-4">
         <button type="button" onclick="sendWAGateway('<?= $wa_num_paid ?>', <?= htmlspecialchars(json_encode($receipt_msg)) ?>, '<?= $success_data['wa_link'] ?>', this)" class="ui-btn ui-btn-wa"><i class="fab fa-whatsapp"></i> Kirim notifikasi WhatsApp</button>
@@ -196,15 +217,15 @@ if ($cash_tile) $stat_cards[] = $cash_tile;
 <?php endif; ?>
 
 <?php if (LICENSE_ST === 'TRIAL'): ?>
-<div class="ui-card mb-5 flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+<div class="bento-card mb-3.5 flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
     <div class="flex items-center gap-3 text-sm font-semibold text-accent-ink"><i class="fas fa-clock text-accent"></i> <?= LICENSE_MSG ?></div>
     <a href="index.php?page=admin_license" class="ui-btn ui-btn-sm ui-btn-primary">Aktivasi sekarang</a>
 </div>
 <?php endif; ?>
 
 <!-- Page header -->
-<div class="mb-5 flex flex-wrap items-end justify-between gap-3">
-    <div>
+<div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+    <div class="min-w-0">
         <h2 class="m-0 text-xl font-bold sm:text-2xl">Ringkasan perusahaan</h2>
         <p class="m-0 mt-1 text-sm text-muted-foreground">Operasional, piutang, dan arus kas <?= htmlspecialchars($settings['company_name']) ?> hari ini.</p>
     </div>
@@ -213,34 +234,185 @@ if ($cash_tile) $stat_cards[] = $cash_tile;
             <span class="ui-badge ui-badge-accent"><i class="fas fa-crown"></i> Lisensi unlimited</span>
         <?php endif; ?>
         <span class="wa-status-indicator cursor-pointer sm:hidden" onclick="location.href='index.php?page=admin_wa_gateway'"></span>
-        <span id="statsUpdated" class="ui-badge ui-badge-muted" title="Angka diperbarui otomatis tiap 45 detik"><i class="fas fa-rotate"></i> Live</span>
+        <span id="statsUpdated" class="ui-badge ui-badge-muted inline-flex items-center gap-1.5" title="Angka diperbarui otomatis tiap 45 detik">
+            <span class="bento-pulse-dot" aria-hidden="true"></span>
+            <span id="statsUpdatedText">Live</span>
+        </span>
     </div>
 </div>
 
-<!-- Quick links -->
-<div class="mb-5 flex flex-wrap gap-2">
-    <a href="index.php?page=admin_customers" class="ui-btn ui-btn-sm ui-btn-outline"><i class="fas fa-users"></i> Data pelanggan</a>
-    <a href="index.php?page=admin_invoices" class="ui-btn ui-btn-sm ui-btn-outline"><i class="fas fa-file-invoice"></i> Data tagihan</a>
-    <a href="index.php?page=admin_reports" class="ui-btn ui-btn-sm ui-btn-outline"><i class="fas fa-chart-line"></i> Laporan</a>
-    <a href="index.php?page=admin_expenses" class="ui-btn ui-btn-sm ui-btn-outline"><i class="fas fa-receipt"></i> Pengeluaran</a>
-    <a href="index.php?page=admin_create_invoice" class="ui-btn ui-btn-sm ui-btn-primary"><i class="fas fa-file-invoice"></i> Invoice eksternal</a>
+<!-- Bento Section 1: Primary Asymmetric KPI Grid -->
+<div class="grid grid-cols-2 md:grid-cols-6 xl:grid-cols-12 gap-3.5">
+
+    <!-- Hero Tile: Arus Kas & Saldo -->
+    <article class="bento-card bento-hero col-span-2 md:col-span-6 xl:col-span-5 xl:row-span-2 p-4 sm:p-5 flex flex-col justify-between gap-4">
+        <div class="flex items-center justify-between gap-2">
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-white/95">
+                <i class="fas fa-arrow-trend-up text-[10px]"></i> Arus Kas &middot; <?= htmlspecialchars($period_label) ?>
+            </span>
+            <a href="index.php?page=admin_reports" class="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white no-underline transition-colors hover:bg-white/25">
+                Laporan <i class="fas fa-arrow-right text-[10px]"></i>
+            </a>
+        </div>
+
+        <div class="min-w-0">
+            <div class="text-xs font-medium text-white/80">Kas masuk bulan ini</div>
+            <div id="stat-cash-all" class="bento-value-xl mt-1 text-white"><?= rp($cash_monthly_all) ?></div>
+            <div class="mt-3">
+                <div class="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-white/80">
+                    <span id="stat-cash-pct-label"><?= $cash_progress_pct ?>% dari estimasi <?= rp($est_total_monthly) ?> / bln</span>
+                    <span class="font-semibold text-white"><?= $cash_progress_pct ?>%</span>
+                </div>
+                <div class="h-2 w-full overflow-hidden rounded-full bg-white/20">
+                    <div id="stat-cash-bar" class="h-full rounded-full bg-white transition-[width] duration-500" style="width: <?= $cash_progress_pct ?>%;"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <?php if ($cash_tile): ?>
+            <a href="<?= htmlspecialchars($cash_tile['href']) ?>" class="bento-hero-glass min-w-0">
+                <div class="flex items-center justify-between gap-2 text-[11px] font-medium text-white/75">
+                    <span class="truncate"><?= $cash_tile['label'] ?></span>
+                    <i class="fas <?= $cash_tile['icon'] ?> text-[11px] text-white/80 shrink-0"></i>
+                </div>
+                <div id="<?= $cash_tile['id'] ?>" class="bento-value-md mt-0.5 text-white"><?= $cash_tile['value'] ?></div>
+                <div class="truncate text-[11px] text-white/70"><?= $cash_tile['sub'] ?></div>
+            </a>
+            <?php endif; ?>
+            <a href="index.php?page=admin_reports" class="bento-hero-glass min-w-0 <?= $cash_tile ? '' : 'sm:col-span-2' ?>">
+                <div class="flex items-center justify-between gap-2 text-[11px] font-medium text-white/75">
+                    <span class="truncate">Total penerimaan</span>
+                    <i class="fas fa-coins text-[11px] text-white/80 shrink-0"></i>
+                </div>
+                <div id="stat-koleksi-all" class="bento-value-md mt-0.5 text-white"><?= rp($total_received_all) ?></div>
+                <div class="truncate text-[11px] text-white/70">Akumulasi pembayaran masuk</div>
+            </a>
+        </div>
+    </article>
+
+    <!-- Total Piutang Alert Tile -->
+    <a href="index.php?page=admin_receivables" class="bento-card bento-card-link bento-tone-danger col-span-2 md:col-span-3 xl:col-span-4 p-4 justify-between gap-3">
+        <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+                <div class="text-xs font-semibold text-muted-foreground">Total piutang</div>
+                <div class="mt-0.5 text-[11px] text-danger/80">Perlu penagihan</div>
+            </div>
+            <span class="bento-icon bg-danger-soft text-danger"><i class="fas fa-user-clock"></i></span>
+        </div>
+        <div id="stat-piutang-all" class="bento-value-lg text-danger"><?= rp($total_unpaid_all) ?></div>
+        <div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span id="stat-piutang-c" class="truncate"><?= number_format($count_unpaid_all, 0) ?> pelanggan menunggak</span>
+            <span class="shrink-0 font-semibold text-danger">Kelola &rarr;</span>
+        </div>
+    </a>
+
+    <!-- Pelanggan Baru Tile -->
+    <a href="index.php?page=admin_new_customers" class="bento-card bento-card-link bento-tone-signal col-span-1 md:col-span-3 xl:col-span-3 p-4 justify-between gap-3">
+        <div class="flex items-start justify-between gap-2">
+            <span class="min-w-0 text-xs font-semibold text-muted-foreground">Pelanggan baru</span>
+            <span class="bento-icon bg-signal-soft text-signal"><i class="fas fa-star"></i></span>
+        </div>
+        <div id="stat-baru-count" class="bento-value-lg text-signal"><?= number_format($new_customers_month, 0) ?></div>
+        <div class="text-xs text-muted-foreground">Registrasi bulan berjalan</div>
+    </a>
+
+    <!-- Total Pelanggan Retail Tile -->
+    <a href="index.php?page=admin_customers&filter_type=customer" class="bento-card bento-card-link col-span-1 md:col-span-2 xl:col-span-2 p-4 justify-between gap-2.5">
+        <div class="flex items-center justify-between gap-2">
+            <span class="min-w-0 text-xs font-semibold text-muted-foreground">Pelanggan</span>
+            <span class="bento-icon bg-primary-soft text-primary"><i class="fas fa-users"></i></span>
+        </div>
+        <div id="stat-retail-count" class="bento-value-md text-foreground"><?= number_format($total_customers, 0) ?></div>
+        <div id="stat-retail-est" class="text-[11px] leading-snug text-muted-foreground">Estimasi <?= rp($est_revenue_cust) ?> / bulan</div>
+    </a>
+
+    <!-- Total Mitra Tile -->
+    <a href="index.php?page=admin_customers&filter_type=partner" class="bento-card bento-card-link col-span-1 md:col-span-2 xl:col-span-2 p-4 justify-between gap-2.5">
+        <div class="flex items-center justify-between gap-2">
+            <span class="min-w-0 text-xs font-semibold text-muted-foreground">Mitra</span>
+            <span class="bento-icon bg-accent-soft text-accent-ink"><i class="fas fa-handshake"></i></span>
+        </div>
+        <div id="stat-mitra-count" class="bento-value-md text-foreground"><?= number_format($total_partners, 0) ?></div>
+        <div id="stat-mitra-est" class="text-[11px] leading-snug text-muted-foreground">Estimasi <?= rp($est_revenue_part) ?> / bulan</div>
+    </a>
+
+    <!-- Invoice Eksternal Tile -->
+    <a href="index.php?page=admin_invoices" class="bento-card bento-card-link col-span-1 md:col-span-2 xl:col-span-3 p-4 justify-between gap-2.5">
+        <div class="flex items-center justify-between gap-2">
+            <span class="min-w-0 text-xs font-semibold text-muted-foreground">Invoice eksternal</span>
+            <span class="bento-icon bg-muted text-muted-foreground"><i class="fas fa-file-export"></i></span>
+        </div>
+        <div id="stat-inv-external" class="bento-value-md text-foreground"><?= rp($s['ext_total'] ?? 0) ?></div>
+        <div id="stat-ext-count" class="text-[11px] leading-snug text-muted-foreground"><?= number_format($s['ext_count'] ?? 0) ?> invoice</div>
+    </a>
+
 </div>
 
-<!-- Stats -->
-<div class="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
-    <?php foreach ($stat_cards as $c):
-        $tone = $c['tone'] ?? '';
-        $valueCls = $tone === 'danger' ? 'text-danger' : ($tone === 'signal' ? 'text-signal' : 'text-foreground');
-    ?>
-    <a href="<?= htmlspecialchars($c['href']) ?>" class="ui-card group flex flex-col gap-1 p-4 no-underline text-foreground hover:border-primary/40 transition-colors">
-        <div class="flex items-start justify-between gap-2">
-            <span class="min-w-0 text-xs font-medium text-muted-foreground"><?= $c['label'] ?></span>
-            <i class="fas <?= $c['icon'] ?> mt-0.5 shrink-0 text-[13px] text-muted-foreground/70"></i>
+<!-- Bento Section 2: Command & HRD Strip -->
+<div class="mt-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+
+    <!-- Aksi Cepat -->
+    <section class="bento-card lg:col-span-7 p-4">
+        <div class="mb-3 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+                <span class="bento-icon bg-primary-soft text-primary" style="width:1.75rem;height:1.75rem;border-radius:0.5rem;font-size:0.75rem;"><i class="fas fa-bolt"></i></span>
+                <h3 class="m-0 text-sm font-bold">Aksi cepat</h3>
+            </div>
+            <span class="text-[11px] text-muted-foreground">Pintasan operasional harian</span>
         </div>
-        <div id="<?= $c['id'] ?>" class="mt-1 text-xl font-extrabold leading-tight tabular-nums sm:text-2xl <?= $valueCls ?>"><?= $c['value'] ?></div>
-        <div <?= $c['sub_id'] ? 'id="' . $c['sub_id'] . '"' : '' ?> class="text-xs text-muted-foreground"><?= $c['sub'] ?></div>
-    </a>
-    <?php endforeach; ?>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            <a href="index.php?page=admin_customers" class="bento-action">
+                <i class="fas fa-users text-sm text-primary"></i>
+                <span class="text-xs font-semibold leading-tight">Pelanggan</span>
+            </a>
+            <a href="index.php?page=admin_invoices" class="bento-action">
+                <i class="fas fa-file-invoice text-sm text-primary"></i>
+                <span class="text-xs font-semibold leading-tight">Tagihan</span>
+            </a>
+            <a href="index.php?page=admin_reports" class="bento-action">
+                <i class="fas fa-chart-line text-sm text-primary"></i>
+                <span class="text-xs font-semibold leading-tight">Laporan</span>
+            </a>
+            <a href="index.php?page=admin_expenses" class="bento-action">
+                <i class="fas fa-receipt text-sm text-primary"></i>
+                <span class="text-xs font-semibold leading-tight">Pengeluaran</span>
+            </a>
+            <a href="index.php?page=admin_create_invoice" class="bento-action bento-action-primary col-span-2 sm:col-span-1">
+                <i class="fas fa-plus-circle text-sm"></i>
+                <span class="text-xs font-semibold leading-tight">Invoice Ekst.</span>
+            </a>
+        </div>
+    </section>
+
+    <!-- HRD & Tim Lapangan -->
+    <section class="bento-card lg:col-span-5 p-4">
+        <div class="mb-3 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+                <span class="bento-icon bg-signal-soft text-signal" style="width:1.75rem;height:1.75rem;border-radius:0.5rem;font-size:0.75rem;"><i class="fas fa-id-badge"></i></span>
+                <h3 class="m-0 truncate text-sm font-bold">HRD &amp; Tim Lapangan</h3>
+            </div>
+            <a href="index.php?page=admin_hrd" class="shrink-0 text-xs font-semibold text-primary no-underline hover:underline">Kelola HRD &rarr;</a>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+            <a href="index.php?page=admin_hrd&tab=attendance" class="bento-subtile block p-2.5 no-underline text-foreground">
+                <div class="truncate text-[11px] font-medium text-muted-foreground">Hadir hari ini</div>
+                <div class="mt-1 text-base font-extrabold tabular-nums text-signal"><?= $hrd_present_today ?><span class="text-xs font-semibold text-muted-foreground">/<?= $hrd_staff_total ?></span></div>
+                <div class="truncate text-[10px] text-muted-foreground">Kolektor &amp; teknisi</div>
+            </a>
+            <a href="index.php?page=admin_hrd&tab=reimbursements" class="bento-subtile block p-2.5 no-underline text-foreground">
+                <div class="truncate text-[11px] font-medium text-muted-foreground">Reimburse</div>
+                <div class="mt-1 text-base font-extrabold tabular-nums <?= $hrd_pending_reimb > 0 ? 'text-danger' : 'text-foreground' ?>"><?= $hrd_pending_reimb ?></div>
+                <div class="truncate text-[10px] text-muted-foreground">menunggu</div>
+            </a>
+            <a href="index.php?page=admin_hrd&tab=leaves" class="bento-subtile block p-2.5 no-underline text-foreground">
+                <div class="truncate text-[11px] font-medium text-muted-foreground">Libur/Cuti</div>
+                <div class="mt-1 text-base font-extrabold tabular-nums <?= $hrd_pending_leave > 0 ? 'text-accent-ink' : 'text-foreground' ?>"><?= $hrd_pending_leave ?></div>
+                <div class="truncate text-[10px] text-muted-foreground">menunggu</div>
+            </a>
+        </div>
+    </section>
+
 </div>
 
 <?php require __DIR__ . '/../components/finance_trend.php'; ?>
@@ -248,16 +420,20 @@ if ($cash_tile) $stat_cards[] = $cash_tile;
 <!-- Reminder / broadcast widget (existing component) -->
 <?php require __DIR__ . '/../components/wa_broadcast.php'; ?>
 
-<div class="mt-6 grid gap-5 xl:grid-cols-[1.15fr_0.85fr]">
+<!-- Bento Section 4: Operational Row -->
+<div class="mt-3.5 grid grid-cols-1 xl:grid-cols-12 gap-3.5">
 
     <!-- Arrears per customer -->
-    <section class="ui-card overflow-hidden">
+    <section class="bento-card xl:col-span-7">
         <div class="flex items-center justify-between gap-3 border-b border-solid border-border px-4 py-3 sm:px-5">
-            <div>
-                <h3 class="m-0 text-[15px] font-bold">Tunggakan pelanggan</h3>
-                <p class="m-0 text-xs text-muted-foreground">Lima pelanggan dengan tunggakan terbanyak</p>
+            <div class="flex items-center gap-2.5 min-w-0">
+                <span class="bento-icon bg-danger-soft text-danger"><i class="fas fa-exclamation-triangle"></i></span>
+                <div class="min-w-0">
+                    <h3 class="m-0 text-[15px] font-bold">Tunggakan pelanggan</h3>
+                    <p class="m-0 truncate text-xs text-muted-foreground">Lima pelanggan dengan tunggakan terbanyak</p>
+                </div>
             </div>
-            <a href="index.php?page=admin_invoices&filter_status=belum" class="ui-btn ui-btn-sm ui-btn-outline">Lihat semua</a>
+            <a href="index.php?page=admin_invoices&filter_status=belum" class="ui-btn ui-btn-sm ui-btn-outline shrink-0">Lihat semua</a>
         </div>
         <?php if (empty($late_summary)): ?>
             <div class="px-5 py-10 text-center text-sm text-muted-foreground">Tidak ada tunggakan saat ini.</div>
@@ -299,24 +475,27 @@ if ($cash_tile) $stat_cards[] = $cash_tile;
     </section>
 
     <!-- Latest payments -->
-    <section class="ui-card overflow-hidden">
+    <section class="bento-card xl:col-span-5">
         <div class="flex items-center justify-between gap-3 border-b border-solid border-border px-4 py-3 sm:px-5">
-            <div>
-                <h3 class="m-0 text-[15px] font-bold">Pembayaran terbaru</h3>
-                <p class="m-0 text-xs text-muted-foreground">Sepuluh transaksi terakhir yang tercatat</p>
+            <div class="flex items-center gap-2.5 min-w-0">
+                <span class="bento-icon bg-signal-soft text-signal"><i class="fas fa-receipt"></i></span>
+                <div class="min-w-0">
+                    <h3 class="m-0 text-[15px] font-bold">Pembayaran terbaru</h3>
+                    <p class="m-0 truncate text-xs text-muted-foreground">Sepuluh transaksi terakhir yang tercatat</p>
+                </div>
             </div>
-            <a href="index.php?page=admin_reports" class="ui-btn ui-btn-sm ui-btn-outline">Laporan</a>
+            <a href="index.php?page=admin_reports" class="ui-btn ui-btn-sm ui-btn-outline shrink-0">Laporan</a>
         </div>
         <?php if (empty($latest)): ?>
             <div class="px-5 py-10 text-center text-sm text-muted-foreground">Belum ada pembayaran yang tercatat.</div>
         <?php else: ?>
-        <ul class="m-0 list-none p-0 max-h-[480px] overflow-y-auto">
+        <ul class="bento-scroll m-0 list-none p-0 max-h-[440px]">
             <?php foreach ($latest as $l): ?>
             <li class="flex items-center gap-3 border-t border-solid border-border px-4 py-3 first:border-t-0 sm:px-5">
-                <span class="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-signal-soft text-signal"><i class="fas fa-check text-xs"></i></span>
+                <span class="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-signal-soft text-signal"><i class="fas fa-check text-xs"></i></span>
                 <div class="min-w-0 flex-1">
                     <div class="truncate text-sm font-semibold"><?= htmlspecialchars($l['customer_name']) ?></div>
-                    <div class="truncate text-xs text-muted-foreground">Diterima <?= htmlspecialchars($l['receiver_name'] ?? 'Sistem') ?> · <?= date('d M, H:i', strtotime($l['payment_date'])) ?></div>
+                    <div class="truncate text-xs text-muted-foreground">Diterima <?= htmlspecialchars($l['receiver_name'] ?? 'Sistem') ?> &middot; <?= date('d M, H:i', strtotime($l['payment_date'])) ?></div>
                 </div>
                 <div class="shrink-0 text-right text-sm font-bold tabular-nums text-signal">+<?= rp($l['amount']) ?></div>
             </li>
@@ -433,7 +612,8 @@ async function updateDashboardStats() {
             if (!el || el.innerText === val) return;
             el.innerText = val;
             el.style.transition = 'background-color .6s ease';
-            el.style.backgroundColor = '#FFF3D6';
+            el.style.borderRadius = '6px';
+            el.style.backgroundColor = 'rgba(227, 155, 10, 0.28)';
             setTimeout(() => { el.style.backgroundColor = ''; }, 900);
         };
         updateEl('stat-retail-count', data.retail_count);
@@ -447,8 +627,14 @@ async function updateDashboardStats() {
         updateEl('stat-cash-all', data.cash_all);
         updateEl('stat-inv-external', data.ext_total);
         updateEl('stat-ext-count', data.ext_count + ' invoice');
-        const badge = document.getElementById('statsUpdated');
-        if (badge) badge.innerHTML = '<i class="fas fa-rotate"></i> Diperbarui ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+        if (typeof data.cash_pct !== 'undefined') {
+            const bar = document.getElementById('stat-cash-bar');
+            if (bar) bar.style.width = data.cash_pct + '%';
+            const lbl = document.getElementById('stat-cash-pct-label');
+            if (lbl && data.est_total) lbl.innerText = data.cash_pct + '% dari estimasi ' + data.est_total + ' / bln';
+        }
+        const badgeText = document.getElementById('statsUpdatedText');
+        if (badgeText) badgeText.innerText = 'Diperbarui ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
     } catch (error) {
         console.error('Failed to update stats:', error);
     }

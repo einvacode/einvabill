@@ -14,11 +14,14 @@ $rp6 = fn($n) => 'Rp ' . number_format((float)$n, 0, ',', '.');
 $d_rev = $pct($last['revenue'], $prev['revenue'] ?? 0); $d_exp = $pct($last['expenses'], $prev['expenses'] ?? 0);
 $sum6_rev = array_sum(array_column($trend, 'revenue')); $sum6_exp = array_sum(array_column($trend, 'expenses'));
 ?>
-<section class="ui-card mt-6 overflow-hidden">
+<section class="bento-card mt-3.5">
     <div class="flex flex-wrap items-center justify-between gap-3 border-b border-solid border-border px-4 py-3 sm:px-5">
-        <div>
-            <h3 class="m-0 text-[15px] font-bold">Tren enam bulan</h3>
-            <p class="m-0 text-xs text-muted-foreground">Pendapatan diterima vs pengeluaran dibayar, tingkat tagih, dan pelanggan baru. Keuangan mitra tidak termasuk.</p>
+        <div class="flex items-center gap-2.5 min-w-0">
+            <span class="bento-icon bg-primary-soft text-primary"><i class="fas fa-chart-area"></i></span>
+            <div class="min-w-0">
+                <h3 class="m-0 text-[15px] font-bold">Tren enam bulan</h3>
+                <p class="m-0 text-xs text-muted-foreground">Pendapatan diterima vs pengeluaran dibayar, tingkat tagih, dan pelanggan baru. Keuangan mitra tidak termasuk.</p>
+            </div>
         </div>
         <div class="flex flex-wrap gap-2">
             <button type="button" class="ui-btn ui-btn-sm ui-btn-outline" onclick="toggleTrendTable()" id="trendTableBtn">Tabel</button>
@@ -39,26 +42,26 @@ $sum6_rev = array_sum(array_column($trend, 'revenue')); $sum6_exp = array_sum(ar
             <div class="mt-4 text-xs font-medium text-muted-foreground">Tingkat tagih (tagihan jatuh tempo bulan itu yang sudah lunas)</div>
             <?= finance_rate_svg($trend) ?>
         </div>
-        <div class="grid content-start gap-3 border-t border-solid border-border p-4 sm:p-5 xl:border-l xl:border-t-0">
-            <div>
+        <div class="grid grid-cols-2 xl:grid-cols-1 content-start gap-2.5 border-t border-solid border-border p-4 sm:p-5 xl:border-l xl:border-t-0">
+            <div class="bento-subtile p-3">
                 <div class="text-xs font-medium text-muted-foreground">Pendapatan <?= htmlspecialchars($last['label_long']) ?></div>
-                <div class="text-xl font-extrabold tabular-nums"><?= $rp6($last['revenue']) ?></div>
-                <div class="text-xs <?= $d_rev === null ? 'text-muted-foreground' : ($d_rev >= 0 ? 'text-signal' : 'text-danger') ?>"><?= $d_rev === null ? 'Belum ada pembanding' : ($d_rev >= 0 ? '+' : '') . $d_rev . '% dari bulan sebelumnya' ?></div>
+                <div class="bento-value-md mt-0.5"><?= $rp6($last['revenue']) ?></div>
+                <div class="mt-0.5 text-xs <?= $d_rev === null ? 'text-muted-foreground' : ($d_rev >= 0 ? 'text-signal' : 'text-danger') ?>"><?= $d_rev === null ? 'Belum ada pembanding' : ($d_rev >= 0 ? '+' : '') . $d_rev . '% dari bulan sebelumnya' ?></div>
             </div>
-            <div>
+            <div class="bento-subtile p-3">
                 <div class="text-xs font-medium text-muted-foreground">Pengeluaran <?= htmlspecialchars($last['label_long']) ?></div>
-                <div class="text-xl font-extrabold tabular-nums"><?= $rp6($last['expenses']) ?></div>
-                <div class="text-xs <?= $d_exp === null ? 'text-muted-foreground' : ($d_exp <= 0 ? 'text-signal' : 'text-danger') ?>"><?= $d_exp === null ? 'Belum ada pembanding' : ($d_exp >= 0 ? '+' : '') . $d_exp . '% dari bulan sebelumnya' ?></div>
+                <div class="bento-value-md mt-0.5"><?= $rp6($last['expenses']) ?></div>
+                <div class="mt-0.5 text-xs <?= $d_exp === null ? 'text-muted-foreground' : ($d_exp <= 0 ? 'text-signal' : 'text-danger') ?>"><?= $d_exp === null ? 'Belum ada pembanding' : ($d_exp >= 0 ? '+' : '') . $d_exp . '% dari bulan sebelumnya' ?></div>
             </div>
-            <div>
+            <div class="bento-subtile p-3">
                 <div class="text-xs font-medium text-muted-foreground">Laba enam bulan</div>
-                <div class="text-xl font-extrabold tabular-nums <?= $sum6_rev - $sum6_exp < 0 ? 'text-danger' : '' ?>"><?= $rp6($sum6_rev - $sum6_exp) ?></div>
-                <div class="text-xs text-muted-foreground">Pendapatan <?= $rp6($sum6_rev) ?> · pengeluaran <?= $rp6($sum6_exp) ?></div>
+                <div class="bento-value-md mt-0.5 <?= $sum6_rev - $sum6_exp < 0 ? 'text-danger' : '' ?>"><?= $rp6($sum6_rev - $sum6_exp) ?></div>
+                <div class="mt-0.5 text-xs text-muted-foreground">Pendapatan <?= $rp6($sum6_rev) ?> &middot; pengeluaran <?= $rp6($sum6_exp) ?></div>
             </div>
-            <div>
+            <div class="bento-subtile p-3">
                 <div class="text-xs font-medium text-muted-foreground">Pelanggan baru enam bulan</div>
-                <div class="text-xl font-extrabold tabular-nums"><?= number_format(array_sum(array_column($trend, 'new_customers'))) ?></div>
-                <div class="text-xs text-muted-foreground"><?= (int)$last['new_customers'] ?> bulan ini</div>
+                <div class="bento-value-md mt-0.5"><?= number_format(array_sum(array_column($trend, 'new_customers'))) ?></div>
+                <div class="mt-0.5 text-xs text-muted-foreground"><?= (int)$last['new_customers'] ?> bulan ini</div>
             </div>
         </div>
     </div>

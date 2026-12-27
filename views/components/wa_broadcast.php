@@ -109,17 +109,23 @@ foreach($targets as $t) {
 }
 ?>
 
-<section class="ui-card mb-6 p-4 sm:p-5">
+<section class="bento-card mt-3.5 p-4 sm:p-5">
     <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0 flex-1">
-            <h3 class="m-0 text-[15px] font-bold">Broadcast pengingat WhatsApp</h3>
-            <p class="m-0 mt-1 text-xs text-muted-foreground">Mengirim tagihan H-3 jatuh tempo secara massal ke WA Web.</p>
+        <div class="flex items-start gap-2.5 min-w-0 flex-1">
+            <span class="bento-icon bg-signal-soft text-signal"><i class="fab fa-whatsapp"></i></span>
+            <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="m-0 text-[15px] font-bold">Broadcast pengingat WhatsApp</h3>
+                    <span class="ui-badge <?= count($broadcast_data) > 0 ? 'ui-badge-accent' : 'ui-badge-signal' ?>"><?= count($broadcast_data) ?> antrean</span>
+                </div>
+                <p class="m-0 mt-0.5 text-xs text-muted-foreground">Mengirim tagihan H-3 jatuh tempo secara massal ke WA Web.</p>
 
-            <label class="switch mt-3 inline-flex cursor-pointer items-center gap-2">
-                <input type="checkbox" id="manualMode" class="peer sr-only">
-                <span class="relative inline-block h-5 w-9 rounded-full bg-muted transition-colors before:absolute before:bottom-[3px] before:left-[3px] before:h-3.5 before:w-3.5 before:rounded-full before:bg-white before:shadow before:transition-transform before:content-[''] peer-checked:bg-primary peer-checked:before:translate-x-4"></span>
-                <span class="text-xs font-medium text-foreground">Mode konfirmasi manual (lebih akurat)</span>
-            </label>
+                <label class="switch mt-2.5 inline-flex cursor-pointer items-center gap-2">
+                    <input type="checkbox" id="manualMode" class="peer sr-only">
+                    <span class="relative inline-block h-5 w-9 rounded-full bg-muted transition-colors before:absolute before:bottom-[3px] before:left-[3px] before:h-3.5 before:w-3.5 before:rounded-full before:bg-white before:shadow before:transition-transform before:content-[''] peer-checked:bg-primary peer-checked:before:translate-x-4"></span>
+                    <span class="text-xs font-medium text-foreground">Mode konfirmasi manual (lebih akurat)</span>
+                </label>
+            </div>
         </div>
         <?php if(count($broadcast_data) > 0): ?>
             <button id="btnStartBroadcast" class="ui-btn ui-btn-wa w-full sm:w-auto" onclick="startBroadcast()">
@@ -145,7 +151,7 @@ foreach($targets as $t) {
             </div>
         </div>
 
-        <div class="table-container max-h-64 overflow-y-auto rounded-lg border border-solid border-border">
+        <div class="table-container bento-scroll max-h-64 rounded-xl border border-solid border-border">
             <table class="w-full border-collapse text-sm" style="margin:0;">
                 <?php foreach($broadcast_data as $idx => $bd): ?>
                 <tr id="bc_row_<?= $idx ?>" class="border-t border-solid border-border first:border-t-0">
