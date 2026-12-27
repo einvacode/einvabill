@@ -8,100 +8,103 @@
    line; the legacy variables the older pages read are in public/style.css. */
 :root,
 [data-theme="light"] {
-  --c-background: 250 250 250;      /* #FAFAFA */
-  --c-foreground: 9 9 11;           /* #09090B */
+  --c-background: 248 250 252;      /* #F8FAFC Slate-50 */
+  --c-foreground: 15 23 42;         /* #0F172A Slate-900 */
   --c-card: 255 255 255;            /* #FFFFFF */
-  --c-border: 228 228 231;          /* #E4E4E7 */
-  --c-input: 228 228 231;           /* #E4E4E7 */
-  --c-ring: 24 24 27;               /* #18181B */
-  --c-primary: 24 24 27;            /* #18181B */
-  --c-primary-foreground: 250 250 250; /* #FAFAFA */
-  --c-primary-deep: 39 39 42;       /* #27272A */
-  --c-primary-soft: 244 244 245;    /* #F4F4F5 */
-  --c-primary-ink: 24 24 27;        /* #18181B */
+  --c-border: 226 232 240;          /* #E2E8F0 Slate-200 */
+  --c-input: 226 232 240;           /* #E2E8F0 Slate-200 */
+  --c-ring: 37 99 235;              /* #2563EB Blue-600 */
+  --c-primary: 37 99 235;           /* #2563EB Blue-600 */
+  --c-primary-foreground: 255 255 255; /* #FFFFFF */
+  --c-primary-deep: 29 78 216;      /* #1D4ED8 Blue-700 */
+  --c-primary-soft: 239 246 255;    /* #EFF6FF Blue-50 */
+  --c-primary-ink: 29 78 216;       /* #1D4ED8 Blue-700 */
   --c-sidebar: 255 255 255;         /* #FFFFFF */
-  --c-sidebar-foreground: 24 24 27; /* #18181B */
-  --c-sidebar-muted: 113 113 122;   /* #71717A */
-  --c-sidebar-accent: 244 244 245;  /* #F4F4F5 */
-  --c-sidebar-active: 236 236 240;  /* #ECECF0 */
-  --c-sidebar-border: 228 228 231;  /* #E4E4E7 */
-  --c-muted: 244 244 245;           /* #F4F4F5 */
-  --c-muted-foreground: 113 113 122;/* #71717A */
+  --c-sidebar-foreground: 15 23 42; /* #0F172A */
+  --c-sidebar-muted: 100 116 139;   /* #64748B */
+  --c-sidebar-accent: 241 245 249;  /* #F1F5F9 */
+  --c-sidebar-active: 239 246 255;  /* #EFF6FF */
+  --c-sidebar-active-foreground: 29 78 216; /* #1D4ED8 */
+  --c-sidebar-border: 226 232 240;  /* #E2E8F0 */
+  --c-muted: 241 245 249;           /* #F1F5F9 Slate-100 */
+  --c-muted-foreground: 100 116 139;/* #64748B Slate-500 */
   --c-accent: 217 119 6;            /* #D97706 */
   --c-accent-foreground: 255 255 255;
   --c-accent-soft: 255 251 235;     /* #FFFBEB */
-  --c-accent-ink: 146 64 14;        /* #92400E */
-  --c-signal: 21 128 61;            /* #15803D */
-  --c-signal-soft: 240 253 244;     /* #F0FDF4 */
+  --c-accent-ink: 180 83 9;         /* #B45309 */
+  --c-signal: 5 150 105;            /* #059669 */
+  --c-signal-soft: 236 253 245;     /* #ECFDF5 */
   --c-danger: 220 38 38;            /* #DC2626 */
   --c-danger-soft: 254 242 242;     /* #FEF2F2 */
   --c-wa: 22 163 74;                /* #16A34A */
   --c-wa-hover: 21 128 61;          /* #15803D */
 
-  --shadow-card: 0 1px 2px 0 rgba(9, 9, 11, 0.04);
-  --shadow-lift: 0 10px 26px -12px rgba(9, 9, 11, 0.16);
+  --shadow-card: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+  --shadow-lift: 0 12px 28px -12px rgba(37, 99, 235, 0.22);
 
-  /* Charts: crisp accessible blue & amber-orange on neutral zinc furniture. */
+  /* Charts: crisp accessible blue & amber-orange on cool slate furniture. */
   --chart-1: #2563EB;
   --chart-2: #EA580C;
-  --chart-grid: #F4F4F5;
-  --chart-axis: #E4E4E7;
-  --chart-label: #71717A;
-  --chart-value: #09090B;
+  --chart-grid: #F1F5F9;
+  --chart-axis: #E2E8F0;
+  --chart-label: #64748B;
+  --chart-value: #0F172A;
   --chart-dot-ring: #FFFFFF;
-  /* Receivables ageing ramp: neutral zinc warming into crimson. */
-  --age-0: #E4E4E7;
+  /* Receivables ageing ramp: cool slate warming into crimson. */
+  --age-0: #E2E8F0;
   --age-1: #FECACA;
   --age-2: #FCA5A5;
   --age-3: #F87171;
   --age-4: #DC2626;
 }
 
-/* Official shadcn/ui Neutral-Zinc Dark palette. Deep neutral obsidian canvas,
-   crisp hairline borders, lifted white primary controls with dark ink. */
+/* High-clarity Corporate Navy-Slate Dark palette. Distinct 3-step elevation
+   (#0B1120 canvas -> #0F172A sidebar -> #131C31 card), crisp #2A3950 borders,
+   bright #F8FAFC / #94A3B8 text, and vibrant #3B82F6 blue controls. */
 [data-theme="dark"] {
-  --c-background: 9 9 11;           /* #09090B */
-  --c-foreground: 250 250 250;      /* #FAFAFA */
-  --c-card: 17 17 19;               /* #111113 */
-  --c-border: 39 39 42;             /* #27272A */
-  --c-input: 39 39 42;              /* #27272A */
-  --c-ring: 212 212 216;            /* #D4D4D8 */
-  --c-primary: 250 250 250;         /* #FAFAFA */
-  --c-primary-foreground: 9 9 11;   /* #09090B */
-  --c-primary-deep: 228 228 231;    /* #E4E4E7 */
-  --c-primary-soft: 39 39 42;       /* #27272A */
-  --c-primary-ink: 250 250 250;     /* #FAFAFA */
-  --c-sidebar: 9 9 11;              /* #09090B */
-  --c-sidebar-foreground: 250 250 250; /* #FAFAFA */
-  --c-sidebar-muted: 161 161 170;   /* #A1A1AA */
-  --c-sidebar-accent: 24 24 27;     /* #18181B */
-  --c-sidebar-active: 39 39 42;     /* #27272A */
-  --c-sidebar-border: 39 39 42;     /* #27272A */
-  --c-muted: 24 24 27;              /* #18181B */
-  --c-muted-foreground: 161 161 170;/* #A1A1AA */
+  --c-background: 11 17 32;         /* #0B1120 */
+  --c-foreground: 248 250 252;      /* #F8FAFC Slate-50 */
+  --c-card: 19 28 49;               /* #131C31 elevated */
+  --c-border: 42 57 80;             /* #2A3950 crisp border */
+  --c-input: 42 57 80;              /* #2A3950 crisp input border */
+  --c-ring: 96 165 250;             /* #60A5FA Blue-400 */
+  --c-primary: 59 130 246;          /* #3B82F6 Blue-500 */
+  --c-primary-foreground: 255 255 255; /* #FFFFFF */
+  --c-primary-deep: 37 99 235;      /* #2563EB Blue-600 */
+  --c-primary-soft: 23 46 90;       /* #172E5A */
+  --c-primary-ink: 96 165 250;      /* #60A5FA Blue-400 */
+  --c-sidebar: 15 23 42;            /* #0F172A Slate-900 */
+  --c-sidebar-foreground: 248 250 252; /* #F8FAFC */
+  --c-sidebar-muted: 148 163 184;   /* #94A3B8 Slate-400 */
+  --c-sidebar-accent: 30 41 59;     /* #1E293B */
+  --c-sidebar-active: 23 46 90;     /* #172E5A */
+  --c-sidebar-active-foreground: 147 197 253; /* #93C5FD Blue-300 */
+  --c-sidebar-border: 36 50 71;     /* #243247 */
+  --c-muted: 30 41 59;              /* #1E293B Slate-800 */
+  --c-muted-foreground: 148 163 184;/* #94A3B8 Slate-400 */
   --c-accent: 251 191 36;           /* #FBBF24 */
-  --c-accent-foreground: 9 9 11;    /* #09090B */
-  --c-accent-soft: 41 31 11;        /* #291F0B */
-  --c-accent-ink: 252 211 77;       /* #FCD34D */
+  --c-accent-foreground: 15 23 42;  /* #0F172A */
+  --c-accent-soft: 59 40 10;        /* #3B280A */
+  --c-accent-ink: 253 230 138;      /* #FDE68A */
   --c-signal: 52 211 153;           /* #34D399 */
-  --c-signal-soft: 6 40 30;         /* #06281E */
+  --c-signal-soft: 6 59 44;         /* #063B2C */
   --c-danger: 248 113 113;          /* #F87171 */
-  --c-danger-soft: 42 18 21;        /* #2A1215 */
-  --c-wa: 22 163 74;                /* #16A34A */
-  --c-wa-hover: 34 197 94;          /* #22C55E */
+  --c-danger-soft: 59 21 27;        /* #3B151B */
+  --c-wa: 34 197 94;                /* #22C55E */
+  --c-wa-hover: 22 163 74;          /* #16A34A */
 
-  --shadow-card: 0 1px 2px 0 rgba(0, 0, 0, 0.45);
-  --shadow-lift: 0 12px 28px -12px rgba(0, 0, 0, 0.72);
+  --shadow-card: 0 1px 3px 0 rgba(0, 0, 0, 0.35);
+  --shadow-lift: 0 12px 28px -12px rgba(0, 0, 0, 0.65);
 
   --chart-1: #60A5FA;
   --chart-2: #FB923C;
-  --chart-grid: #27272A;
-  --chart-axis: #3F3F46;
-  --chart-label: #A1A1AA;
-  --chart-value: #FAFAFA;
-  --chart-dot-ring: #111113;
-  --age-0: #27272A;
-  --age-1: #451A1A;
+  --chart-grid: #243247;
+  --chart-axis: #334155;
+  --chart-label: #94A3B8;
+  --chart-value: #F8FAFC;
+  --chart-dot-ring: #131C31;
+  --age-0: #243247;
+  --age-1: #5B232B;
   --age-2: #7F1D1D;
   --age-3: #B91C1C;
   --age-4: #F87171;
@@ -160,25 +163,25 @@
     transform: translateY(-1px);
   }
   .bento-hero {
-    background: linear-gradient(150deg, #18181B 0%, #09090B 100%);
-    border-color: #27272A;
-    color: #FAFAFA;
+    background: linear-gradient(140deg, #1D4ED8 0%, #1E3A8A 100%);
+    border-color: #1E40AF;
+    color: #FFFFFF;
   }
   .bento-hero::before {
     content: "";
     position: absolute;
     inset: 0;
     pointer-events: none;
-    background: radial-gradient(circle at 92% 8%, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 56%);
+    background: radial-gradient(circle at 92% 8%, rgba(147, 197, 253, 0.28) 0%, rgba(147, 197, 253, 0) 56%);
   }
   .bento-hero > * {
     position: relative;
     z-index: 1;
   }
   [data-theme="dark"] .bento-hero {
-    background: linear-gradient(150deg, #1C1C21 0%, #111114 100%);
-    border-color: #2E2E35;
-    color: #FAFAFA;
+    background: linear-gradient(140deg, #1E40AF 0%, #172554 100%);
+    border-color: rgba(96, 165, 250, 0.35);
+    color: #F8FAFC;
   }
   .bento-hero-glass {
     display: flex;
@@ -197,18 +200,18 @@
     border-color: rgba(255, 255, 255, 0.24);
   }
   .bento-tone-danger {
-    background: linear-gradient(155deg, rgb(var(--c-danger-soft) / 0.35) 0%, rgb(var(--c-card)) 68%);
-    border-color: rgb(var(--c-danger) / 0.25);
+    background: linear-gradient(155deg, rgb(var(--c-danger-soft) / 0.55) 0%, rgb(var(--c-card)) 68%);
+    border-color: rgb(var(--c-danger) / 0.30);
   }
   .bento-tone-danger:hover {
-    border-color: rgb(var(--c-danger) / 0.50);
+    border-color: rgb(var(--c-danger) / 0.55);
   }
   .bento-tone-signal {
-    background: linear-gradient(155deg, rgb(var(--c-signal-soft) / 0.35) 0%, rgb(var(--c-card)) 70%);
-    border-color: rgb(var(--c-signal) / 0.25);
+    background: linear-gradient(155deg, rgb(var(--c-signal-soft) / 0.55) 0%, rgb(var(--c-card)) 70%);
+    border-color: rgb(var(--c-signal) / 0.30);
   }
   .bento-tone-signal:hover {
-    border-color: rgb(var(--c-signal) / 0.50);
+    border-color: rgb(var(--c-signal) / 0.55);
   }
   .bento-icon {
     display: grid;
@@ -307,7 +310,7 @@
   .nav-item-active,
   .nav-item-active:hover {
     background-color: rgb(var(--c-sidebar-active));
-    color: rgb(var(--c-sidebar-foreground));
+    color: rgb(var(--c-sidebar-active-foreground));
     font-weight: 600;
   }
   .nav-group-body { display: none; }
