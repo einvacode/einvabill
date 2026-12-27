@@ -52,7 +52,7 @@ function pwa_manifest(PDO $db): array {
         // The splash uses the same near-black as the icon plate, so the icon has
         // no visible edge while the app boots.
         'background_color' => '#1A1713',
-        'theme_color' => '#0F3A47',
+        'theme_color' => '#18181B',
         'icons' => [
             ['src' => $base . 'public/icons/icon-192.png', 'sizes' => '192x192', 'type' => 'image/png', 'purpose' => 'any'],
             ['src' => $base . 'public/icons/icon-512.png', 'sizes' => '512x512', 'type' => 'image/png', 'purpose' => 'any'],
@@ -71,8 +71,8 @@ function pwa_manifest(PDO $db): array {
  */
 function pwa_head_tags(): string {
     $base = pwa_base_path();
-    $light = '#F5F7F6';
-    $dark  = '#0E1518';
+    $light = '#FAFAFA';
+    $dark  = '#09090B';
     $mode  = function_exists('theme_mode') ? theme_mode() : 'light';
 
     if ($mode === 'system') {
@@ -156,8 +156,8 @@ function pwa_portal_manifest(PDO $db, string $code = ''): array {
         'scope' => $base,
         'display' => 'standalone',
         'orientation' => 'portrait-primary',
-        'background_color' => '#F5F7F6',
-        'theme_color' => '#0F3A47',
+        'background_color' => '#FAFAFA',
+        'theme_color' => '#18181B',
         'categories' => ['finance', 'utilities'],
         'icons' => [
             ['src' => $base . 'public/icons/icon-192.png', 'sizes' => '192x192', 'type' => 'image/png', 'purpose' => 'any'],
@@ -174,7 +174,7 @@ function pwa_portal_head_tags(string $code = '', string $app_title = 'Tagihan'):
     $manifest = $base . 'index.php?page=manifest_portal' . ($code !== '' ? '&code=' . rawurlencode($code) : '');
     $title = htmlspecialchars(pwa_portal_short_label($app_title), ENT_QUOTES);
 
-    return '<meta name="theme-color" content="#0F3A47">' . "\n"
+    return '<meta name="theme-color" content="#18181B">' . "\n"
         . '    <link rel="manifest" href="' . htmlspecialchars($manifest, ENT_QUOTES) . '">' . "\n"
         . '    <link rel="icon" href="' . $base . 'public/icons/icon-192.png">' . "\n"
         . '    <link rel="apple-touch-icon" href="' . $base . 'public/icons/apple-touch-icon.png">' . "\n"

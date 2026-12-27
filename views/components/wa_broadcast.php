@@ -122,7 +122,7 @@ foreach($targets as $t) {
 
                 <label class="switch mt-2.5 inline-flex cursor-pointer items-center gap-2">
                     <input type="checkbox" id="manualMode" class="peer sr-only">
-                    <span class="relative inline-block h-5 w-9 rounded-full bg-muted transition-colors before:absolute before:bottom-[3px] before:left-[3px] before:h-3.5 before:w-3.5 before:rounded-full before:bg-white before:shadow before:transition-transform before:content-[''] peer-checked:bg-primary peer-checked:before:translate-x-4"></span>
+                    <span class="relative inline-block h-5 w-9 rounded-full bg-muted transition-colors before:absolute before:bottom-[3px] before:left-[3px] before:h-3.5 before:w-3.5 before:rounded-full before:bg-card before:shadow before:transition-transform before:content-[''] peer-checked:bg-primary peer-checked:before:translate-x-4 peer-checked:before:bg-primary-foreground"></span>
                     <span class="text-xs font-medium text-foreground">Mode konfirmasi manual (lebih akurat)</span>
                 </label>
             </div>

@@ -8,94 +8,103 @@
    line; the legacy variables the older pages read are in public/style.css. */
 :root,
 [data-theme="light"] {
-  --c-background: 245 247 246;      /* #F5F7F6 */
-  --c-foreground: 23 32 38;         /* #172026 */
+  --c-background: 250 250 250;      /* #FAFAFA */
+  --c-foreground: 9 9 11;           /* #09090B */
   --c-card: 255 255 255;            /* #FFFFFF */
-  --c-border: 217 224 226;          /* #D9E0E2 */
-  --c-input: 217 224 226;           /* #D9E0E2 */
-  --c-ring: 15 58 71;               /* #0F3A47 */
-  --c-primary: 15 58 71;            /* #0F3A47 */
-  --c-primary-foreground: 255 255 255;
-  --c-primary-deep: 10 42 52;       /* #0A2A34 tekan/hover tombol utama */
-  --c-sidebar: 10 42 52;            /* #0A2A34 */
-  --c-primary-soft: 228 237 240;    /* #E4EDF0 */
-  --c-primary-ink: 15 58 71;        /* teks/tautan bermerek */
-  --c-muted: 233 238 236;           /* #E9EEEC */
-  --c-muted-foreground: 91 107 114; /* #5B6B72 */
-  --c-accent: 227 155 10;           /* #E39B0A */
-  --c-accent-foreground: 29 19 0;   /* #1D1300 */
-  --c-accent-soft: 255 243 214;     /* #FFF3D6 */
-  --c-accent-ink: 122 80 0;         /* #7A5000 */
-  --c-signal: 31 138 91;            /* #1F8A5B */
-  --c-signal-soft: 227 243 234;     /* #E3F3EA */
-  --c-danger: 180 35 24;            /* #B42318 */
-  --c-danger-soft: 251 233 231;     /* #FBE9E7 */
-  --c-wa: 29 168 81;                /* #1DA851 */
-  --c-wa-hover: 23 138 67;          /* #178A43 */
+  --c-border: 228 228 231;          /* #E4E4E7 */
+  --c-input: 228 228 231;           /* #E4E4E7 */
+  --c-ring: 24 24 27;               /* #18181B */
+  --c-primary: 24 24 27;            /* #18181B */
+  --c-primary-foreground: 250 250 250; /* #FAFAFA */
+  --c-primary-deep: 39 39 42;       /* #27272A */
+  --c-primary-soft: 244 244 245;    /* #F4F4F5 */
+  --c-primary-ink: 24 24 27;        /* #18181B */
+  --c-sidebar: 255 255 255;         /* #FFFFFF */
+  --c-sidebar-foreground: 24 24 27; /* #18181B */
+  --c-sidebar-muted: 113 113 122;   /* #71717A */
+  --c-sidebar-accent: 244 244 245;  /* #F4F4F5 */
+  --c-sidebar-active: 236 236 240;  /* #ECECF0 */
+  --c-sidebar-border: 228 228 231;  /* #E4E4E7 */
+  --c-muted: 244 244 245;           /* #F4F4F5 */
+  --c-muted-foreground: 113 113 122;/* #71717A */
+  --c-accent: 217 119 6;            /* #D97706 */
+  --c-accent-foreground: 255 255 255;
+  --c-accent-soft: 255 251 235;     /* #FFFBEB */
+  --c-accent-ink: 146 64 14;        /* #92400E */
+  --c-signal: 21 128 61;            /* #15803D */
+  --c-signal-soft: 240 253 244;     /* #F0FDF4 */
+  --c-danger: 220 38 38;            /* #DC2626 */
+  --c-danger-soft: 254 242 242;     /* #FEF2F2 */
+  --c-wa: 22 163 74;                /* #16A34A */
+  --c-wa-hover: 21 128 61;          /* #15803D */
 
-  --shadow-card: 0 1px 2px rgba(23, 32, 38, .05), 0 1px 0 rgba(23, 32, 38, .02);
-  --shadow-lift: 0 12px 32px -12px rgba(15, 58, 71, .25);
+  --shadow-card: 0 1px 2px 0 rgba(9, 9, 11, 0.04);
+  --shadow-lift: 0 10px 26px -12px rgba(9, 9, 11, 0.16);
 
-  /* Charts: two categorical hues that stay apart under colour-vision
-     deficiency, plus the recessive furniture around them. */
-  --chart-1: #2a78d6;
-  --chart-2: #d0691e;
-  --chart-grid: #E9EEEC;
-  --chart-axis: #D9E0E2;
-  --chart-label: #5B6B72;
-  --chart-value: #172026;
+  /* Charts: crisp accessible blue & amber-orange on neutral zinc furniture. */
+  --chart-1: #2563EB;
+  --chart-2: #EA580C;
+  --chart-grid: #F4F4F5;
+  --chart-axis: #E4E4E7;
+  --chart-label: #71717A;
+  --chart-value: #09090B;
   --chart-dot-ring: #FFFFFF;
-  /* Receivables ageing ramp: neutral, then warmer as the debt gets older. */
-  --age-0: #C9D3D6;
-  --age-1: #F2C4BF;
-  --age-2: #E5958D;
-  --age-3: #CE5A50;
-  --age-4: #B42318;
+  /* Receivables ageing ramp: neutral zinc warming into crimson. */
+  --age-0: #E4E4E7;
+  --age-1: #FECACA;
+  --age-2: #FCA5A5;
+  --age-3: #F87171;
+  --age-4: #DC2626;
 }
 
-/* The same palette after dark. Surfaces are charcoal with a petrol cast rather
-   than black, and the brand petrol is lifted until white text clears AA on it. */
+/* Official shadcn/ui Neutral-Zinc Dark palette. Deep neutral obsidian canvas,
+   crisp hairline borders, lifted white primary controls with dark ink. */
 [data-theme="dark"] {
-  --c-background: 14 21 24;         /* #0E1518 */
-  --c-foreground: 230 237 239;      /* #E6EDEF */
-  --c-card: 21 31 35;               /* #151F23 */
-  --c-border: 36 51 58;             /* #24333A */
-  --c-input: 36 51 58;              /* #24333A */
-  --c-ring: 79 163 188;             /* #4FA3BC */
-  --c-primary: 47 127 151;          /* #2F7F97 */
-  --c-primary-foreground: 255 255 255;
-  --c-primary-deep: 36 95 114;      /* #245F72 tekan/hover tombol utama */
-  --c-sidebar: 8 15 18;             /* #080F12, satu tingkat di bawah latar */
-  --c-primary-soft: 22 50 59;       /* #16323B */
-  --c-primary-ink: 127 194 214;     /* #7FC2D6, petrol untuk teks: #2F7F97 kurang kontras di latar gelap */
-  --c-muted: 27 38 43;              /* #1B262B */
-  --c-muted-foreground: 148 166 173;/* #94A6AD */
-  --c-accent: 224 169 60;           /* #E0A93C */
-  --c-accent-foreground: 29 19 0;   /* #1D1300 */
-  --c-accent-soft: 51 40 15;        /* #33280F */
-  --c-accent-ink: 233 193 118;      /* #E9C176 */
-  --c-signal: 52 180 124;           /* #34B47C */
-  --c-signal-soft: 18 49 42;        /* #12312A */
-  --c-danger: 228 105 92;           /* #E4695C */
-  --c-danger-soft: 51 25 27;        /* #33191B */
-  --c-wa: 29 168 81;                /* #1DA851 brand green, unchanged */
-  --c-wa-hover: 36 188 92;          /* #24BC5C */
+  --c-background: 9 9 11;           /* #09090B */
+  --c-foreground: 250 250 250;      /* #FAFAFA */
+  --c-card: 17 17 19;               /* #111113 */
+  --c-border: 39 39 42;             /* #27272A */
+  --c-input: 39 39 42;              /* #27272A */
+  --c-ring: 212 212 216;            /* #D4D4D8 */
+  --c-primary: 250 250 250;         /* #FAFAFA */
+  --c-primary-foreground: 9 9 11;   /* #09090B */
+  --c-primary-deep: 228 228 231;    /* #E4E4E7 */
+  --c-primary-soft: 39 39 42;       /* #27272A */
+  --c-primary-ink: 250 250 250;     /* #FAFAFA */
+  --c-sidebar: 9 9 11;              /* #09090B */
+  --c-sidebar-foreground: 250 250 250; /* #FAFAFA */
+  --c-sidebar-muted: 161 161 170;   /* #A1A1AA */
+  --c-sidebar-accent: 24 24 27;     /* #18181B */
+  --c-sidebar-active: 39 39 42;     /* #27272A */
+  --c-sidebar-border: 39 39 42;     /* #27272A */
+  --c-muted: 24 24 27;              /* #18181B */
+  --c-muted-foreground: 161 161 170;/* #A1A1AA */
+  --c-accent: 251 191 36;           /* #FBBF24 */
+  --c-accent-foreground: 9 9 11;    /* #09090B */
+  --c-accent-soft: 41 31 11;        /* #291F0B */
+  --c-accent-ink: 252 211 77;       /* #FCD34D */
+  --c-signal: 52 211 153;           /* #34D399 */
+  --c-signal-soft: 6 40 30;         /* #06281E */
+  --c-danger: 248 113 113;          /* #F87171 */
+  --c-danger-soft: 42 18 21;        /* #2A1215 */
+  --c-wa: 22 163 74;                /* #16A34A */
+  --c-wa-hover: 34 197 94;          /* #22C55E */
 
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, .40);
-  --shadow-lift: 0 12px 32px -12px rgba(0, 0, 0, .65);
+  --shadow-card: 0 1px 2px 0 rgba(0, 0, 0, 0.45);
+  --shadow-lift: 0 12px 28px -12px rgba(0, 0, 0, 0.72);
 
-  --chart-1: #6FA8E8;
-  --chart-2: #E0925A;
-  --chart-grid: #24333A;
-  --chart-axis: #2C3D45;
-  --chart-label: #94A6AD;
-  --chart-value: #E6EDEF;
-  --chart-dot-ring: #151F23;
-  --age-0: #2C3D45;
-  --age-1: #5B2F2C;
-  --age-2: #8A4038;
-  --age-3: #B4544A;
-  --age-4: #E4695C;
+  --chart-1: #60A5FA;
+  --chart-2: #FB923C;
+  --chart-grid: #27272A;
+  --chart-axis: #3F3F46;
+  --chart-label: #A1A1AA;
+  --chart-value: #FAFAFA;
+  --chart-dot-ring: #111113;
+  --age-0: #27272A;
+  --age-1: #451A1A;
+  --age-2: #7F1D1D;
+  --age-3: #B91C1C;
+  --age-4: #F87171;
 }
 
 @layer base {
@@ -116,7 +125,7 @@
   .ui-btn { @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-solid border-transparent text-[13px] font-semibold transition-colors h-[34px] px-3 cursor-pointer no-underline; }
   .ui-btn-sm { @apply h-7 px-2.5 text-xs; }
   .ui-btn-primary { @apply bg-primary text-primary-foreground hover:bg-primary-deep; }
-  .ui-btn-outline { @apply border-border bg-card text-foreground hover:bg-muted; }
+  .ui-btn-outline { @apply border-border bg-card text-foreground hover:bg-muted; box-shadow: 0 1px 2px 0 rgba(9, 9, 11, 0.04); }
   .ui-btn-ghost { @apply text-foreground hover:bg-muted; }
   .ui-btn-wa { @apply bg-wa text-white hover:bg-wa-hover; }
   .ui-card { @apply rounded-lg border border-solid border-border bg-card shadow-card; }
@@ -151,55 +160,55 @@
     transform: translateY(-1px);
   }
   .bento-hero {
-    background: linear-gradient(140deg, rgb(var(--c-primary)) 0%, rgb(var(--c-primary-deep)) 100%);
-    border-color: rgb(var(--c-primary-deep));
-    color: #ffffff;
+    background: linear-gradient(150deg, #18181B 0%, #09090B 100%);
+    border-color: #27272A;
+    color: #FAFAFA;
   }
   .bento-hero::before {
     content: "";
     position: absolute;
     inset: 0;
     pointer-events: none;
-    background: radial-gradient(circle at 92% 8%, rgba(127, 194, 214, 0.28) 0%, rgba(127, 194, 214, 0) 54%);
+    background: radial-gradient(circle at 92% 8%, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 56%);
   }
   .bento-hero > * {
     position: relative;
     z-index: 1;
   }
   [data-theme="dark"] .bento-hero {
-    background: linear-gradient(140deg, #163d4a 0%, #0d252e 100%);
-    border-color: rgba(127, 194, 214, 0.22);
-    color: #f1f7f9;
+    background: linear-gradient(150deg, #1C1C21 0%, #111114 100%);
+    border-color: #2E2E35;
+    color: #FAFAFA;
   }
   .bento-hero-glass {
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
     border-radius: 0.75rem;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    background: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.08);
     padding: 0.75rem 0.875rem;
     color: inherit;
     text-decoration: none;
     transition: background-color .18s ease, border-color .18s ease;
   }
   .bento-hero-glass:hover {
-    background: rgba(255, 255, 255, 0.16);
-    border-color: rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.24);
   }
   .bento-tone-danger {
-    background: linear-gradient(155deg, rgb(var(--c-danger-soft) / 0.78) 0%, rgb(var(--c-card)) 68%);
-    border-color: rgb(var(--c-danger) / 0.28);
+    background: linear-gradient(155deg, rgb(var(--c-danger-soft) / 0.35) 0%, rgb(var(--c-card)) 68%);
+    border-color: rgb(var(--c-danger) / 0.25);
   }
   .bento-tone-danger:hover {
-    border-color: rgb(var(--c-danger) / 0.55);
+    border-color: rgb(var(--c-danger) / 0.50);
   }
   .bento-tone-signal {
-    background: linear-gradient(155deg, rgb(var(--c-signal-soft) / 0.72) 0%, rgb(var(--c-card)) 70%);
-    border-color: rgb(var(--c-signal) / 0.26);
+    background: linear-gradient(155deg, rgb(var(--c-signal-soft) / 0.35) 0%, rgb(var(--c-card)) 70%);
+    border-color: rgb(var(--c-signal) / 0.25);
   }
   .bento-tone-signal:hover {
-    border-color: rgb(var(--c-signal) / 0.55);
+    border-color: rgb(var(--c-signal) / 0.50);
   }
   .bento-icon {
     display: grid;
@@ -279,7 +288,28 @@
     50% { opacity: 0.4; transform: scale(0.85); }
   }
 
-  .nav-item { @apply flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium no-underline transition-colors; }
+  .app-sidebar {
+    background-color: rgb(var(--c-sidebar));
+    color: rgb(var(--c-sidebar-foreground));
+    border-right: 1px solid rgb(var(--c-sidebar-border));
+  }
+  .nav-heading {
+    color: rgb(var(--c-sidebar-muted) / 0.75);
+  }
+  .nav-item {
+    @apply flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium no-underline transition-colors;
+    color: rgb(var(--c-sidebar-muted));
+  }
+  .nav-item:hover {
+    background-color: rgb(var(--c-sidebar-accent));
+    color: rgb(var(--c-sidebar-foreground));
+  }
+  .nav-item-active,
+  .nav-item-active:hover {
+    background-color: rgb(var(--c-sidebar-active));
+    color: rgb(var(--c-sidebar-foreground));
+    font-weight: 600;
+  }
   .nav-group-body { display: none; }
   .nav-group.open .nav-group-body { display: block; }
   .nav-group.open .nav-chevron { transform: rotate(180deg); }
@@ -314,7 +344,7 @@
     width: max-content;
     max-width: calc(100vw - 32px);
     padding: 10px 12px 10px 16px;
-    color: #fff;
+    color: rgb(var(--c-primary-foreground));
     opacity: 0;
     visibility: hidden;
     transform: translateX(-50%) translateY(150%);
@@ -458,9 +488,9 @@
 }
 
 /* Sidebar scrollbar */
-.app-sidebar-nav { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; }
+.app-sidebar-nav { scrollbar-width: thin; scrollbar-color: rgba(113, 113, 122, 0.3) transparent; }
 .app-sidebar-nav::-webkit-scrollbar { width: 6px; }
-.app-sidebar-nav::-webkit-scrollbar-thumb { background: rgba(255,255,255,.25); border-radius: 3px; }
+.app-sidebar-nav::-webkit-scrollbar-thumb { background: rgba(113, 113, 122, 0.3); border-radius: 3px; }
 
 /* Keep legacy panels flat inside the new shell */
 .glass-panel { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }

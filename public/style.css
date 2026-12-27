@@ -7,84 +7,86 @@
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  --bg-color: #F5F7F6;
+  --bg-color: #FAFAFA;
   --bg-gradient-1: #FFFFFF;
-  --bg-gradient-2: #E9EEEC;
-  --bg-gradient-3: #F0F3F2;
-  --text-primary: #172026;
-  --text-secondary: #5B6B72;
-  --primary: #0F3A47;
-  --primary-rgb: 15, 58, 71;
-  --primary-hover: #0A2A34;
-  --success: #1F8A5B;
-  --danger: #B42318;
-  --warning: #B85C0A;
-  --info: #0F3A47;
+  --bg-gradient-2: #F4F4F5;
+  --bg-gradient-3: #F4F4F5;
+  --text-primary: #09090B;
+  --text-secondary: #71717A;
+  --primary: #18181B;
+  --primary-foreground: #FFFFFF;
+  --primary-rgb: 24, 24, 27;
+  --primary-hover: #27272A;
+  --success: #15803D;
+  --danger: #DC2626;
+  --warning: #D97706;
+  --info: #18181B;
   --glass-bg: #FFFFFF;
-  --glass-border: #D9E0E2;
-  --glass-shadow: 0 1px 2px rgba(23, 32, 38, .05);
+  --glass-border: #E4E4E7;
+  --glass-shadow: 0 1px 2px rgba(9, 9, 11, .04);
   --card-radius: 12px;
   --sidebar-bg: #FFFFFF;
   --input-bg: #FFFFFF;
-  --input-color: #172026;
-  --hover-bg: #E9EEEC;
-  --table-header-bg: #F0F3F2;
-  --nav-active-bg: #E4EDF0;
-  --nav-active-color: #0F3A47;
-  --stat-value-color: #172026;
-  --badge-danger-bg: rgba(180, 35, 24, .07);
-  --badge-danger-border: rgba(180, 35, 24, .20);
-  --gradient-text-from: #172026;
-  --gradient-text-to: #0F3A47;
+  --input-color: #09090B;
+  --hover-bg: #F4F4F5;
+  --table-header-bg: #F4F4F5;
+  --nav-active-bg: #ECECF0;
+  --nav-active-color: #18181B;
+  --stat-value-color: #09090B;
+  --badge-danger-bg: rgba(220, 38, 38, .08);
+  --badge-danger-border: rgba(220, 38, 38, .20);
+  --gradient-text-from: #09090B;
+  --gradient-text-to: #3F3F46;
   --btn-ghost-bg: #FFFFFF;
-  --btn-ghost-color: #5B6B72;
-  --btn-ghost-border: #D9E0E2;
-  --btn-ghost-hover-bg: #E9EEEC;
-  --modal-cancel-bg: #E9EEEC;
-  --modal-cancel-color: #5B6B72;
-  --progress-bg: #E9EEEC;
+  --btn-ghost-color: #52525B;
+  --btn-ghost-border: #E4E4E7;
+  --btn-ghost-hover-bg: #F4F4F5;
+  --modal-cancel-bg: #F4F4F5;
+  --modal-cancel-color: #52525B;
+  --progress-bg: #E4E4E7;
 }
 
-/* Charcoal with a petrol cast, not black: the same corporate palette after
-   dark, with the brand petrol lifted so it still reads as an accent. */
+/* Official shadcn/ui Neutral-Zinc Dark palette for legacy pages (login,
+   collector, partner, cetak nota). */
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg-color: #0E1518;
-  --bg-gradient-1: #121C20;
-  --bg-gradient-2: #0F1A1F;
-  --bg-gradient-3: #101A1D;
-  --text-primary: #E6EDEF;
-  --text-secondary: #94A6AD;
-  --primary: #2F7F97;
-  --primary-rgb: 47, 127, 151;
-  --primary-hover: #3D93AC;
-  --success: #34B47C;
-  --danger: #E4695C;
-  --warning: #E0A93C;
-  --info: #2F7F97;
-  --glass-bg: #151F23;
-  --glass-border: #24333A;
-  --glass-shadow: 0 1px 2px rgba(0, 0, 0, .40);
+  --bg-color: #09090B;
+  --bg-gradient-1: #09090B;
+  --bg-gradient-2: #111113;
+  --bg-gradient-3: #09090B;
+  --text-primary: #FAFAFA;
+  --text-secondary: #A1A1AA;
+  --primary: #FAFAFA;
+  --primary-foreground: #09090B;
+  --primary-rgb: 250, 250, 250;
+  --primary-hover: #E4E4E7;
+  --success: #34D399;
+  --danger: #F87171;
+  --warning: #FBBF24;
+  --info: #FAFAFA;
+  --glass-bg: #111113;
+  --glass-border: #27272A;
+  --glass-shadow: 0 1px 2px rgba(0, 0, 0, .45);
   --card-radius: 12px;
-  --sidebar-bg: #0A1D24;
-  --input-bg: #101A1E;
-  --input-color: #E6EDEF;
-  --hover-bg: #1B262B;
-  --table-header-bg: #18242A;
-  --nav-active-bg: #16323B;
-  --nav-active-color: #7FC2D6;
-  --stat-value-color: #E6EDEF;
-  --badge-danger-bg: rgba(228, 105, 92, .12);
-  --badge-danger-border: rgba(228, 105, 92, .28);
-  --gradient-text-from: #E6EDEF;
-  --gradient-text-to: #7FC2D6;
-  --btn-ghost-bg: #151F23;
-  --btn-ghost-color: #94A6AD;
-  --btn-ghost-border: #24333A;
-  --btn-ghost-hover-bg: #1B262B;
-  --modal-cancel-bg: #1B262B;
-  --modal-cancel-color: #94A6AD;
-  --progress-bg: #24333A;
+  --sidebar-bg: #09090B;
+  --input-bg: #111113;
+  --input-color: #FAFAFA;
+  --hover-bg: #18181B;
+  --table-header-bg: #18181B;
+  --nav-active-bg: #27272A;
+  --nav-active-color: #FAFAFA;
+  --stat-value-color: #FAFAFA;
+  --badge-danger-bg: rgba(248, 113, 113, .12);
+  --badge-danger-border: rgba(248, 113, 113, .28);
+  --gradient-text-from: #FAFAFA;
+  --gradient-text-to: #A1A1AA;
+  --btn-ghost-bg: #111113;
+  --btn-ghost-color: #A1A1AA;
+  --btn-ghost-border: #27272A;
+  --btn-ghost-hover-bg: #18181B;
+  --modal-cancel-bg: #18181B;
+  --modal-cancel-color: #A1A1AA;
+  --progress-bg: #27272A;
 }
 
 * {
@@ -96,11 +98,6 @@
 body {
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   background: var(--bg-color);
-  background-image: 
-    radial-gradient(at 0% 0%, var(--bg-gradient-1) 0, transparent 50%), 
-    radial-gradient(at 50% 0%, var(--bg-gradient-2) 0, transparent 50%), 
-    radial-gradient(at 100% 0%, var(--bg-gradient-3) 0, transparent 50%);
-  background-attachment: fixed;
   color: var(--text-primary);
   min-height: 100vh;
   width: 100%;
@@ -254,8 +251,8 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
 .btn-primary {
   background: var(--primary);
-  color: #fff;
-  box-shadow: 0 4px 14px rgba(var(--primary-rgb), 0.4);
+  color: var(--primary-foreground, #fff);
+  box-shadow: 0 1px 2px rgba(9, 9, 11, 0.08);
 }
 
 .btn-block {
@@ -270,8 +267,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
 .btn-primary:hover {
   background: var(--primary-hover);
-  transform: translateY(-2px);
-  box-shadow: 0 6px 20px rgba(var(--primary-rgb), 0.6);
+  box-shadow: 0 2px 6px rgba(9, 9, 11, 0.14);
 }
 
 .btn-sm {

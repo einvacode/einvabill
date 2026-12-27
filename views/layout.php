@@ -79,14 +79,12 @@ if ($page === 'admin_settings') {
 
 /** Sidebar link helper: $active is a boolean computed by the caller. */
 function nav_item(string $href, string $icon, string $label, bool $active, string $extra = ''): string {
-    $cls = $active
-        ? 'bg-white/10 text-white'
-        : 'text-white/70 hover:bg-white/5 hover:text-white';
+    $cls = $active ? 'nav-item-active' : '';
     return '<a href="' . htmlspecialchars($href) . '" class="nav-item ' . $cls . '"' . ($active ? ' aria-current="page"' : '') . '>'
-        . '<i class="' . $icon . ' w-5 text-center text-[15px]"></i><span class="truncate">' . $label . '</span>' . $extra . '</a>';
+        . '<i class="' . $icon . ' w-5 text-center text-[15px] opacity-85"></i><span class="truncate">' . $label . '</span>' . $extra . '</a>';
 }
 function nav_heading(string $text): string {
-    return '<div class="mt-3.5 mb-1 px-2.5 text-[10.5px] font-semibold text-white/40">' . $text . '</div>';
+    return '<div class="nav-heading mt-4 mb-1 px-2.5 text-[11px] font-medium">' . $text . '</div>';
 }
 ?>
 <!DOCTYPE html>
@@ -225,20 +223,20 @@ function nav_heading(string $text): string {
 
     <!-- Sidebar: fixed drawer on small screens, static column from lg -->
     <div id="sidebarOverlay" class="fixed inset-0 z-40 bg-black/50 hidden lg:hidden" onclick="closeSidebar()"></div>
-    <aside id="appSidebar" class="fixed inset-y-0 left-0 z-50 flex w-[232px] -translate-x-full flex-col bg-sidebar text-white transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0">
-        <div class="relative flex shrink-0 flex-col items-center gap-2 border-b border-solid border-white/10 px-4 py-3">
+    <aside id="appSidebar" class="app-sidebar fixed inset-y-0 left-0 z-50 flex w-[232px] -translate-x-full flex-col transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0">
+        <div class="relative flex shrink-0 flex-col items-center gap-2 border-b border-solid border-border px-4 py-3">
             <?php if ($logo_src): ?>
                 <?php // Company logos are wide banners (this one is 4,9:1), so the plate follows the
                       // logo instead of boxing it into a square. Stacked and centred, with the legal
                       // name underneath. ?>
-                <span class="inline-flex max-w-full items-center justify-center rounded-md bg-white p-1">
+                <span class="inline-flex max-w-full items-center justify-center rounded-lg border border-solid border-border bg-white p-1.5">
                     <img src="<?= htmlspecialchars($logo_src) ?>" alt="<?= htmlspecialchars($company_name) ?>" decoding="async" class="h-7 w-auto max-w-[172px] object-contain">
                 </span>
             <?php else: ?>
-                <span class="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-white/10"><i class="fas fa-wifi text-[15px]"></i></span>
+                <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-solid border-border bg-muted text-foreground"><i class="fas fa-wifi text-[15px]"></i></span>
             <?php endif; ?>
-            <div class="max-w-full truncate text-center text-[12px] font-semibold leading-tight text-white/90"><?= htmlspecialchars($company_name) ?></div>
-            <button type="button" class="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-md text-white/70 hover:bg-white/10 lg:hidden" onclick="closeSidebar()" aria-label="Tutup menu"><i class="fas fa-times"></i></button>
+            <div class="max-w-full truncate text-center text-[12.5px] font-semibold leading-tight text-sidebar-foreground"><?= htmlspecialchars($company_name) ?></div>
+            <button type="button" class="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-md border-0 bg-transparent text-muted-foreground hover:bg-muted lg:hidden cursor-pointer" onclick="closeSidebar()" aria-label="Tutup menu"><i class="fas fa-times"></i></button>
         </div>
 
         <nav class="app-sidebar-nav flex-1 overflow-y-auto px-3 pb-4">
@@ -354,10 +352,10 @@ function nav_heading(string $text): string {
 
                 <?= nav_heading('Keuangan & tools') ?>
                 <div class="nav-group <?= in_array($page, ['partner_isp_invoices', 'partner_reports', 'admin_expenses']) ? 'open' : '' ?>">
-                    <button type="button" class="nav-item w-full text-left text-white/70 hover:bg-white/5 hover:text-white bg-transparent border-0" onclick="toggleDropdown(this)">
-                        <i class="fas fa-wallet w-5 text-center text-[15px]"></i><span class="flex-1">Administrasi Keuangan</span><i class="fas fa-chevron-down nav-chevron text-[11px] transition-transform"></i>
+                    <button type="button" class="nav-item w-full text-left bg-transparent border-0 cursor-pointer" onclick="toggleDropdown(this)">
+                        <i class="fas fa-wallet w-5 text-center text-[15px] opacity-85"></i><span class="flex-1">Administrasi Keuangan</span><i class="fas fa-chevron-down nav-chevron text-[11px] transition-transform"></i>
                     </button>
-                    <div class="nav-group-body ml-4 border-l border-solid border-white/10 pl-2">
+                    <div class="nav-group-body ml-4 border-l border-solid border-border pl-2">
                         <?= nav_item('index.php?page=partner_reports', 'fas fa-chart-line', 'Laporan Keuangan', $page == 'partner_reports') ?>
                         <?= nav_item('index.php?page=partner_isp_invoices', 'fas fa-receipt', 'Tagihan Ke ISP', $page == 'partner_isp_invoices') ?>
                         <?= nav_item('index.php?page=admin_expenses', 'fas fa-wallet', 'Catat Pengeluaran', $page == 'admin_expenses') ?>
@@ -375,17 +373,17 @@ function nav_heading(string $text): string {
             <?php endif; ?>
         </nav>
 
-        <div class="shrink-0 border-t border-solid border-white/10 p-3">
-            <div class="flex items-center gap-3 px-2 pb-2">
-                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/10 text-xs font-bold"><?= htmlspecialchars(mb_strtoupper(mb_substr($_SESSION['user_name'] ?? 'U', 0, 1))) ?></span>
+        <div class="shrink-0 border-t border-solid border-border p-3">
+            <div class="flex items-center gap-2.5 px-2 pb-2">
+                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-solid border-border bg-muted text-xs font-bold text-foreground"><?= htmlspecialchars(mb_strtoupper(mb_substr($_SESSION['user_name'] ?? 'U', 0, 1))) ?></span>
                 <div class="min-w-0">
-                    <div class="truncate text-[13px] font-semibold"><?= htmlspecialchars($_SESSION['user_name'] ?? '') ?></div>
-                    <div class="truncate text-[11px] capitalize text-white/50"><?= htmlspecialchars($role) ?></div>
+                    <div class="truncate text-[13px] font-semibold text-sidebar-foreground"><?= htmlspecialchars($_SESSION['user_name'] ?? '') ?></div>
+                    <div class="truncate text-[11px] capitalize text-muted-foreground"><?= htmlspecialchars($role) ?></div>
                 </div>
             </div>
             <?= nav_item('index.php?page=change_password', 'fas fa-key', 'Ganti Password', $page == 'change_password' || $page == 'change_password_post') ?>
-            <button type="button" data-pwa-install hidden onclick="pwaInstall()" class="nav-item w-full cursor-pointer border-0 bg-transparent text-left text-white/70 hover:bg-white/5 hover:text-white"><i class="fas fa-download w-5 text-center text-[15px]"></i><span class="truncate">Pasang aplikasi</span></button>
-            <button type="button" data-theme-btn="nav" onclick="cycleTheme()" class="nav-item w-full cursor-pointer border-0 bg-transparent text-left text-white/70 hover:bg-white/5 hover:text-white"><i class="fas fa-adjust w-5 text-center text-[15px]"></i><span class="truncate">Tema: <span data-theme-label>Ikut sistem</span></span></button>
+            <button type="button" data-pwa-install hidden onclick="pwaInstall()" class="nav-item w-full cursor-pointer border-0 bg-transparent text-left"><i class="fas fa-download w-5 text-center text-[15px] opacity-85"></i><span class="truncate">Pasang aplikasi</span></button>
+            <button type="button" data-theme-btn="nav" onclick="cycleTheme()" class="nav-item w-full cursor-pointer border-0 bg-transparent text-left"><i class="fas fa-adjust w-5 text-center text-[15px] opacity-85"></i><span class="truncate">Tema: <span data-theme-label>Ikut sistem</span></span></button>
             <?= nav_item('index.php?page=logout', 'fas fa-sign-out-alt', 'Logout', false) ?>
         </div>
     </aside>
@@ -393,21 +391,22 @@ function nav_heading(string $text): string {
     <!-- Main column -->
     <div class="flex min-h-screen min-w-0 flex-col">
         <?php if ($page !== 'collector'): ?>
-        <header class="sticky top-0 z-30 flex h-12 items-center gap-2.5 border-b border-solid border-border bg-background px-3 lg:px-5">
-            <button type="button" class="grid h-9 w-9 place-items-center rounded-md border border-solid border-border bg-card text-foreground lg:hidden" onclick="toggleSidebar()" aria-label="Buka menu"><i class="fas fa-bars"></i></button>
+        <header class="sticky top-0 z-30 flex h-12 items-center gap-2.5 border-b border-solid border-border bg-card/90 px-3 backdrop-blur-sm lg:px-5">
+            <button type="button" class="grid h-9 w-9 place-items-center rounded-md border border-solid border-border bg-card text-foreground lg:hidden cursor-pointer" onclick="toggleSidebar()" aria-label="Buka menu"><i class="fas fa-bars"></i></button>
             <div class="min-w-0 flex-1">
                 <div class="truncate text-[15px] font-bold leading-tight lg:text-base"><?= htmlspecialchars($topbar_title ?: $company_name) ?></div>
                 <div class="hidden truncate text-[11px] text-muted-foreground sm:block"><?= htmlspecialchars($company_name) ?></div>
             </div>
-            <button type="button" data-theme-btn="bar" onclick="cycleTheme()" class="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-solid border-border bg-card text-muted-foreground transition-colors hover:text-foreground" aria-label="Ganti tema" title="Ganti tema"><i class="fas fa-adjust"></i></button>
+            <button type="button" data-theme-btn="bar" onclick="cycleTheme()" class="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-solid border-border bg-card text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer" aria-label="Ganti tema" title="Ganti tema"><i class="fas fa-adjust"></i></button>
             <?php if ($role !== 'teknisi'): ?>
             <div class="wa-status-indicator hidden sm:block cursor-pointer" onclick="location.href='<?= $role === 'partner' ? 'index.php?page=partner_wa_device' : 'index.php?page=admin_wa_gateway' ?>'" title="Status perangkat WhatsApp"></div>
             <?php endif; ?>
-            <div class="hidden items-center gap-2 lg:flex">
+            <div class="hidden items-center gap-2.5 lg:flex">
                 <div class="text-right leading-tight">
                     <div class="text-[13px] font-semibold"><?= htmlspecialchars($_SESSION['user_name'] ?? '') ?></div>
                     <div class="text-[11px] capitalize text-muted-foreground"><?= htmlspecialchars($role) ?></div>
                 </div>
+                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-solid border-border bg-muted text-xs font-bold text-foreground"><?= htmlspecialchars(mb_strtoupper(mb_substr($_SESSION['user_name'] ?? 'U', 0, 1))) ?></span>
             </div>
         </header>
         <?php else: ?>
@@ -488,7 +487,7 @@ function nav_heading(string $text): string {
                 <a href="index.php?page=admin_partner_dashboard" class="sheet-item <?= $page == 'admin_partner_dashboard' ? 'active' : '' ?>"><i class="fas fa-chart-pie"></i>Mitra</a>
                 <a href="index.php?page=admin_users" class="sheet-item <?= $page == 'admin_users' ? 'active' : '' ?>"><i class="fas fa-user-shield"></i>Pengguna</a>
                 <a href="index.php?page=admin_hrd" class="sheet-item <?= $page == 'admin_hrd' ? 'active' : '' ?>"><i class="fas fa-user-check"></i>HRD</a>
-                <a href="index.php?page=admin_invoices&filter_status=belum" class="sheet-item <?= $page == 'admin_invoices' && ($filter_status ?? '') == 'belum' ? 'active' : '' ?>"><i class="fas fa-user-clock" style="color:#B42318"></i>Tunggakan</a>
+                <a href="index.php?page=admin_invoices&filter_status=belum" class="sheet-item <?= $page == 'admin_invoices' && ($filter_status ?? '') == 'belum' ? 'active' : '' ?>"><i class="fas fa-user-clock text-danger"></i>Tunggakan</a>
                 <a href="index.php?page=admin_packages" class="sheet-item <?= $page == 'admin_packages' ? 'active' : '' ?>"><i class="fas fa-box"></i>Paket</a>
                 <a href="index.php?page=admin_areas" class="sheet-item <?= $page == 'admin_areas' ? 'active' : '' ?>"><i class="fas fa-map-marker-alt"></i>Area</a>
                 <a href="index.php?page=admin_expenses" class="sheet-item <?= $page == 'admin_expenses' ? 'active' : '' ?>"><i class="fas fa-wallet"></i>Pengeluaran</a>
@@ -511,7 +510,7 @@ function nav_heading(string $text): string {
 
                 <a href="index.php?page=admin_license" class="sheet-item <?= $page == 'admin_license' ? 'active' : '' ?>"><i class="fas fa-key"></i>Lisensi</a>
                 <a href="index.php?page=change_password" class="sheet-item"><i class="fas fa-user-lock"></i>Ganti Password</a>
-                <a href="index.php?page=logout" class="sheet-item text-danger"><i class="fas fa-sign-out-alt" style="color:#B42318"></i>Keluar</a>
+                <a href="index.php?page=logout" class="sheet-item text-danger"><i class="fas fa-sign-out-alt text-danger"></i>Keluar</a>
             </div>
         </div>
     </div>
