@@ -87,6 +87,40 @@ if ($customer) {
         $wa_confirm_url = 'https://wa.me/' . $wa_phone . '?text=' . rawurlencode("Halo {$comp_name}, saya {$customer['name']} (ID: {$pwa_code}) ingin konfirmasi pembayaran tagihan" . ($total_belum > 0 ? " sebesar Rp " . number_format($total_belum, 0, ',', '.') : "") . ".");
     }
 }
+
+/** Cohesive geometric inline SVG icons (stroke + subtle duotone accent). */
+if (!function_exists('portal_icon')) {
+function portal_icon(string $name, string $class = 'p-ico'): string {
+    $paths = [
+        'bill'         => '<rect class="ico-accent" x="4" y="3" width="16" height="18" rx="2.5"/><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8.5 8.5h7M8.5 12.5h7M8.5 16.5h4"/>',
+        'bank'         => '<path class="ico-accent" d="M3 9.5 12 4l9 5.5H3Z"/><path d="M3 9.5 12 4l9 5.5H3Z"/><path d="M5.5 9.5V17M9.8 9.5V17M14.2 9.5V17M18.5 9.5V17M3 20h18M4 17h16"/>',
+        'wifi'         => '<circle class="ico-accent" cx="12" cy="12" r="9"/><path d="M2.5 8.8a15.5 15.5 0 0 1 19 0"/><path d="M5.8 12.4a10.5 10.5 0 0 1 12.4 0"/><path d="M9.1 16a5.5 5.5 0 0 1 5.8 0"/><circle cx="12" cy="19.2" r="1" fill="currentColor" stroke="none"/>',
+        'receipt'      => '<path class="ico-accent" d="M5 3h14v18l-2.3-1.6L14.3 21 12 19.4 9.7 21l-2.4-1.6L5 21V3Z"/><path d="M5 3h14v18l-2.3-1.6L14.3 21 12 19.4 9.7 21l-2.4-1.6L5 21V3Z"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/>',
+        'bell'         => '<path class="ico-accent" d="M18 9a6 6 0 0 0-12 0c0 5-2 6.5-2 6.5h16S18 14 18 9Z"/><path d="M18 9a6 6 0 0 0-12 0c0 5-2 6.5-2 6.5h16S18 14 18 9Z"/><path d="M10.2 19a2 2 0 0 0 3.6 0"/>',
+        'chat'         => '<path class="ico-accent" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5v-8Z"/><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5v-8Z"/><path d="M8.5 8.5h7M8.5 12h4.5"/>',
+        'whatsapp'     => '<path class="ico-accent" d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.6-1.2A9 9 0 1 0 12 3Z"/><path d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.6-1.2A9 9 0 1 0 12 3Z"/><path d="M9.3 8.8c-.3-.6-.6-.6-.9-.6h-.7c-.2 0-.6.1-.9.5-.3.4-1 1-1 2.4s1.1 2.8 1.2 3c.1.2 2 3.1 4.9 4.2 2.4.9 2.9.8 3.4.7.5-.1 1.7-.7 1.9-1.4.2-.7.2-1.3.2-1.4-.1-.1-.3-.2-.7-.4l-1.9-.9c-.3-.1-.5-.2-.7.2l-.8 1c-.1.2-.3.2-.6.1-.3-.1-1.3-.5-2.4-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6l.5-.6c.2-.2.2-.3.3-.5 0-.2 0-.4-.1-.5l-.8-1.8Z" fill="currentColor" stroke="none"/>',
+        'print'        => '<path d="M6.5 9V3.5h11V9"/><rect x="3" y="9" width="18" height="8" rx="2"/><rect x="6.5" y="14" width="11" height="6.5" rx="1"/>',
+        'copy'         => '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1.5 1.5 0 0 1-1.5-1.5V4.5A1.5 1.5 0 0 1 4 3h9a1.5 1.5 0 0 1 1.5 1.5V6"/>',
+        'check'        => '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+        'check-circle' => '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.5 2.5 4.8-5"/>',
+        'alert'        => '<circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/>',
+        'switch'       => '<path d="M7 7h12l-3-3M17 17H5l3 3"/>',
+        'search'       => '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/>',
+        'id-card'      => '<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="11" r="2"/><path d="M6.2 16a3 3 0 0 1 5.6 0M14 10h4M14 14h3"/>',
+        'download'     => '<path d="M12 4v11m0 0-4.2-4.2M12 15l4.2-4.2"/><path d="M4.5 19.5h15"/>',
+        'share'        => '<path d="M12 3.5v11.5M12 3.5 8 7.5M12 3.5l4 4"/><path d="M7.5 11H6a2 2 0 0 0-2 2v5.5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V13a2 2 0 0 0-2-2h-1.5"/>',
+        'compass'      => '<circle cx="12" cy="12" r="9"/><polygon points="15.8 8.2 13.7 13.7 8.2 15.8 10.3 10.3 15.8 8.2"/>',
+        'arrow-left'   => '<path d="M19 12H5m0 0 6-6m-6 6 6 6"/>',
+        'login'        => '<path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M10 16l4-4-4-4M14 12H4"/>',
+        'inbox'        => '<path d="M4 13h4l1.5 2.5h5L16 13h4"/><path d="M5.5 5h13L20 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5l1.5-8Z"/>',
+        'x-circle'     => '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
+        'filter'       => '<path d="M4 6h16l-6.2 7.2V19l-3.6-1.8v-4L4 6Z"/>',
+        'bell-off'     => '<path d="M9.5 19a2.5 2.5 0 0 0 5 0M4 4l16 16"/><path d="M8.5 5.1A6 6 0 0 1 18 9.5c0 2.5.4 4.1 1 5.1M6 10.2c-.2 2.4-.9 4-2 5.3h11.5"/>',
+    ];
+    $d = $paths[$name] ?? '';
+    return '<svg class="' . htmlspecialchars($class, ENT_QUOTES) . '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $d . '</svg>';
+}
+}
 ?>
 <!DOCTYPE html>
 <html lang="id" data-theme="light">
@@ -113,8 +147,14 @@ if ($customer) {
     </script>
 <?php endif; ?>
     <link rel="stylesheet" href="<?= asset_url('public/style.css') ?>">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" rel="stylesheet">
     <style>
+        .p-ico { width: 18px; height: 18px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
+        .p-ico-sm { width: 14px; height: 14px; }
+        .p-ico-md { width: 21px; height: 21px; }
+        .p-ico-lg { width: 26px; height: 26px; }
+        .p-ico-xl { width: 38px; height: 38px; }
+        .p-ico .ico-accent { fill: currentColor; opacity: 0.14; stroke: none; }
+        .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #4ade80; display: inline-block; flex-shrink: 0; box-shadow: 0 0 0 2px rgba(74,222,128,0.22); }
         html, body { overflow-x: clip; max-width: 100%; }
         .portal-container { width: 100%; max-width: 700px; margin: 0 auto; padding: 16px; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; }
         .portal-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; font-size: 14px; color: var(--text-secondary); }
@@ -178,27 +218,25 @@ if ($customer) {
         /* ===== Mobile App Mode (Customer Loaded) ===== */
         body.portal-app-mode { background: #f1f5f9; color: #0f172a; margin: 0; }
         .portal-app-shell { width: 100%; max-width: 520px; margin: 0 auto; min-height: 100vh; padding-bottom: calc(82px + env(safe-area-inset-bottom)); position: relative; }
-        .app-hero-band { background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 55%, #3b82f6 100%); color: #ffffff; padding: max(16px, env(safe-area-inset-top)) 16px 68px; border-radius: 0 0 26px 26px; box-shadow: 0 8px 24px rgba(37,99,235,0.22); }
+        .app-hero-band { background: linear-gradient(160deg, #0f172a 0%, #1e3a8a 65%, #1d4ed8 100%); color: #ffffff; padding: max(16px, env(safe-area-inset-top)) 16px 68px; border-radius: 0 0 26px 26px; box-shadow: 0 8px 24px rgba(15,23,42,0.18); }
         .app-topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
         .app-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-        .app-brand-logo { width: 36px; height: 36px; border-radius: 11px; background: #ffffff; display: grid; place-items: center; flex-shrink: 0; overflow: hidden; box-shadow: 0 2px 8px rgba(15,23,42,0.14); }
+        .app-brand-logo { width: 36px; height: 36px; border-radius: 11px; background: #ffffff; display: grid; place-items: center; flex-shrink: 0; overflow: hidden; box-shadow: 0 2px 8px rgba(15,23,42,0.14); color: #1e3a8a; }
         .app-brand-logo img { width: 28px; height: 28px; object-fit: contain; display: block; }
-        .app-brand-logo i { color: #2563eb; font-size: 16px; }
         .app-brand-text { min-width: 0; }
         .app-brand-name { font-size: 15px; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #ffffff; }
-        .app-brand-sub { font-size: 11px; color: rgba(255,255,255,0.82); margin-top: 1px; }
+        .app-brand-sub { font-size: 11px; color: rgba(255,255,255,0.78); margin-top: 1px; }
         .app-topbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-        .app-status-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 999px; background: rgba(255,255,255,0.18); color: #ffffff; border: 1px solid rgba(255,255,255,0.24); }
-        .app-status-pill i { font-size: 8px; color: #86efac; }
-        .app-switch-btn { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: rgba(255,255,255,0.16); color: #ffffff; border: 1px solid rgba(255,255,255,0.24); text-decoration: none; font-size: 13px; transition: background 0.15s ease; }
-        .app-switch-btn:hover { background: rgba(255,255,255,0.28); }
+        .app-status-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 999px; background: rgba(255,255,255,0.14); color: #ffffff; border: 1px solid rgba(255,255,255,0.22); }
+        .app-switch-btn { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: rgba(255,255,255,0.14); color: #ffffff; border: 1px solid rgba(255,255,255,0.22); text-decoration: none; transition: background 0.15s ease; }
+        .app-switch-btn:hover { background: rgba(255,255,255,0.26); }
 
         .app-balance-card { margin: -50px 14px 14px; background: #ffffff; border-radius: 20px; padding: 18px; border: 1px solid rgba(15,23,42,0.06); box-shadow: 0 10px 30px rgba(15,23,42,0.08); position: relative; z-index: 2; }
         .app-cust-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 14px; }
         .app-cust-name { font-size: 18px; font-weight: 800; color: #0f172a; line-height: 1.25; }
         .app-cust-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
         .app-id-chip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 700; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; padding: 2px 8px; border-radius: 6px; letter-spacing: 0.4px; }
-        .app-pkg-chip { font-size: 11px; font-weight: 600; color: #334155; background: #f1f5f9; padding: 2px 8px; border-radius: 6px; }
+        .app-pkg-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: #334155; background: #f1f5f9; padding: 2px 8px; border-radius: 6px; }
 
         .app-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
         .app-kpi-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 12px; min-width: 0; }
@@ -223,19 +261,15 @@ if ($customer) {
 
         .app-menu-card { margin: 0 14px 14px; background: #ffffff; border-radius: 18px; padding: 16px; border: 1px solid rgba(15,23,42,0.06); box-shadow: 0 4px 18px rgba(15,23,42,0.05); }
         .app-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-        .app-section-title { margin: 0; font-size: 14px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 7px; }
-        .app-section-title i { color: #2563eb; }
+        .app-section-title { margin: 0; font-size: 14px; font-weight: 700; color: #0f172a; letter-spacing: -0.01em; }
         .app-menu-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-        .app-menu-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 12px 6px; border-radius: 14px; border: 1px solid rgba(15,23,42,0.06); background: #f8fafc; color: #0f172a; text-decoration: none; cursor: pointer; position: relative; font-family: inherit; transition: all 0.18s ease; }
-        .app-menu-tile:hover { background: #eff6ff; border-color: #bfdbfe; }
-        .app-menu-tile.is-active { background: #eff6ff; border-color: #2563eb; box-shadow: 0 4px 12px rgba(37,99,235,0.12); }
-        .app-menu-icon { width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; font-size: 18px; }
-        .app-menu-icon.tone-blue { background: #dbeafe; color: #1d4ed8; }
-        .app-menu-icon.tone-emerald { background: #d1fae5; color: #047857; }
-        .app-menu-icon.tone-indigo { background: #e0e7ff; color: #4338ca; }
-        .app-menu-icon.tone-amber { background: #fef3c7; color: #b45309; }
-        .app-menu-icon.tone-sky { background: #e0f2fe; color: #0369a1; }
-        .app-menu-icon.tone-teal { background: #ccfbf1; color: #0f766e; }
+        .app-menu-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px 6px; border-radius: 14px; border: 1px solid #e2e8f0; background: #ffffff; color: #0f172a; text-decoration: none; cursor: pointer; position: relative; font-family: inherit; transition: all 0.18s ease; }
+        .app-menu-tile:hover { background: #f8faff; border-color: #bfdbfe; }
+        .app-menu-tile:hover .app-menu-icon { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+        .app-menu-tile.is-active { background: #f8faff; border-color: #2563eb; box-shadow: 0 2px 10px rgba(37,99,235,0.10); }
+        .app-menu-icon { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: #f1f5f9; color: #1e293b; border: 1px solid rgba(15,23,42,0.05); transition: all 0.18s ease; }
+        .app-menu-tile.is-active .app-menu-icon { background: #2563eb; color: #ffffff; border-color: #2563eb; }
+        .app-menu-tile.is-active .app-menu-icon .ico-accent { opacity: 0.22; }
         .app-menu-label { font-size: 11.5px; font-weight: 600; text-align: center; line-height: 1.25; color: #1e293b; }
         .app-menu-badge { position: absolute; top: 6px; right: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 10px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; color: #ffffff; line-height: 1; }
         .app-menu-badge.is-danger { background: #dc2626; }
@@ -251,6 +285,7 @@ if ($customer) {
         .portal-app-mode .invoice-card:hover { background: #eff6ff; border-color: #bfdbfe; }
         .portal-app-mode .invoice-card[hidden] { display: none !important; }
         .inv-empty-state { text-align: center; padding: 24px 12px; color: #64748b; font-size: 13px; }
+        .inv-empty-state .p-ico { display: block; margin: 0 auto 8px; color: #94a3b8; }
 
         .app-bank-box { background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%); border: 1px solid #bfdbfe; border-radius: 14px; padding: 16px; text-align: center; margin-bottom: 14px; }
         .app-bank-label { font-size: 11px; font-weight: 700; color: #1e40af; text-transform: uppercase; letter-spacing: 0.7px; margin-bottom: 6px; }
@@ -276,9 +311,8 @@ if ($customer) {
 
         .app-bottom-nav { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 520px; background: rgba(255,255,255,0.96); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-top: 1px solid rgba(15,23,42,0.08); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 8px 6px max(8px, env(safe-area-inset-bottom)); z-index: 40; box-shadow: 0 -4px 20px rgba(15,23,42,0.06); }
         .app-bottom-nav-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: none; background: transparent; color: #64748b; font-size: 10.5px; font-weight: 600; padding: 4px 2px; border-radius: 10px; cursor: pointer; text-decoration: none; font-family: inherit; transition: color 0.15s ease; }
-        .app-bottom-nav-item i { font-size: 17px; }
         .app-bottom-nav-item.is-active { color: #2563eb; }
-        .app-bottom-nav-item.is-active i { transform: translateY(-1px); }
+        .app-bottom-nav-item.is-active .p-ico { transform: translateY(-1px); }
     </style>
 </head>
 <body class="<?= $customer ? 'portal-app-mode' : 'portal-lookup-mode' ?>">
@@ -290,7 +324,7 @@ if ($customer) {
                     <img src="<?= htmlspecialchars($comp_logo) ?>" alt="Logo">
                 </div>
             <?php else: ?>
-                <i class="fas fa-wifi" style="font-size:40px; color:var(--primary); margin-bottom:15px;"></i>
+                <div style="color:var(--primary); margin-bottom:15px; display:flex; justify-content:center;"><?= portal_icon('wifi', 'p-ico p-ico-xl') ?></div>
             <?php endif; ?>
             <h1><?= htmlspecialchars($comp_name) ?></h1>
             <p style="color:var(--text-secondary);">Portal Cek Tagihan Pelanggan</p>
@@ -307,7 +341,7 @@ if ($customer) {
                     <?php endif; ?>
                     <div class="banner-text">
                         <h4 style="margin:0 0 5px 0; color:var(--text-primary); font-size:14px; display:flex; align-items:center; gap:6px;">
-                            <i class="fas fa-bullhorn" style="color:var(--primary); font-size:12px;"></i> <?= htmlspecialchars($banner['title']) ?>
+                            <span style="color:var(--primary); display:inline-flex;"><?= portal_icon('bell', 'p-ico p-ico-sm') ?></span> <?= htmlspecialchars($banner['title']) ?>
                         </h4>
                         <p style="margin:0; font-size:12px; color:var(--text-secondary); line-height:1.5;"><?= nl2br(htmlspecialchars($banner['content'])) ?></p>
                     </div>
@@ -321,15 +355,15 @@ if ($customer) {
             <form method="GET" style="display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap;">
                 <input type="hidden" name="page" value="customer_portal">
                 <div style="flex:1; min-width:200px;">
-                    <label style="font-size:13px; color:var(--text-secondary); display:block; margin-bottom:6px;">
-                        <i class="fas fa-id-card"></i> Masukkan ID Pelanggan Anda
+                    <label style="font-size:13px; color:var(--text-secondary); display:flex; align-items:center; gap:6px; margin-bottom:6px;">
+                        <?= portal_icon('id-card', 'p-ico p-ico-sm') ?> Masukkan ID Pelanggan Anda
                     </label>
                     <input type="text" name="code" class="form-control" value="<?= htmlspecialchars($code_input) ?>" 
                            placeholder="Masukkan kode pelanggan Anda" required 
                            style="text-transform:uppercase; font-family:monospace; font-size:18px; letter-spacing:2px; padding:14px 16px;">
                 </div>
-                <button type="submit" class="btn btn-primary" style="padding:14px 24px; white-space:nowrap;">
-                    <i class="fas fa-search"></i> Cek Tagihan
+                <button type="submit" class="btn btn-primary" style="padding:14px 24px; white-space:nowrap; gap:7px;">
+                    <?= portal_icon('search', 'p-ico p-ico-sm') ?> Cek Tagihan
                 </button>
             </form>
         </div>
@@ -337,7 +371,7 @@ if ($customer) {
         <?php if($code_input && !$customer): ?>
             <script>try { if (localStorage.getItem('eb_portal_code') === <?= json_encode(strtoupper(trim($code_input))) ?>) localStorage.removeItem('eb_portal_code'); } catch (e) {}</script>
             <div class="glass-panel" style="padding:24px; text-align:center;">
-                <i class="fas fa-times-circle" style="font-size:40px; color:var(--danger); margin-bottom:15px;"></i>
+                <div style="color:var(--danger); margin-bottom:12px; display:flex; justify-content:center;"><?= portal_icon('x-circle', 'p-ico p-ico-xl') ?></div>
                 <h3>ID Pelanggan Tidak Ditemukan</h3>
                 <p style="color:var(--text-secondary); margin-top:8px;">Pastikan ID yang Anda masukkan benar. Hubungi admin jika Anda tidak mengetahui ID pelanggan Anda.</p>
             </div>
@@ -345,12 +379,12 @@ if ($customer) {
 
         <!-- Back Links -->
         <div class="portal-back-links" style="text-align:center; margin-top:20px;">
-            <a href="index.php?page=landing" style="color:var(--text-secondary); text-decoration:none; font-size:13px;">
-                <i class="fas fa-arrow-left"></i> Kembali ke Halaman Utama
+            <a href="index.php?page=landing" style="color:var(--text-secondary); text-decoration:none; font-size:13px; display:inline-flex; align-items:center; gap:5px;">
+                <?= portal_icon('arrow-left', 'p-ico p-ico-sm') ?> Kembali ke Halaman Utama
             </a>
             &nbsp;&nbsp;|&nbsp;&nbsp;
-            <a href="index.php?page=login" style="color:var(--text-secondary); text-decoration:none; font-size:13px;">
-                <i class="fas fa-sign-in-alt"></i> Login Admin
+            <a href="index.php?page=login" style="color:var(--text-secondary); text-decoration:none; font-size:13px; display:inline-flex; align-items:center; gap:5px;">
+                <?= portal_icon('login', 'p-ico p-ico-sm') ?> Login Admin
             </a>
         </div>
     </div>
@@ -365,7 +399,7 @@ if ($customer) {
                         <?php if(!empty($comp_logo)): ?>
                             <img src="<?= htmlspecialchars($comp_logo) ?>" alt="Logo">
                         <?php else: ?>
-                            <i class="fas fa-wifi"></i>
+                            <?= portal_icon('wifi', 'p-ico') ?>
                         <?php endif; ?>
                     </div>
                     <div class="app-brand-text">
@@ -374,9 +408,9 @@ if ($customer) {
                     </div>
                 </div>
                 <div class="app-topbar-actions">
-                    <span class="app-status-pill"><i class="fas fa-circle"></i> Aktif</span>
+                    <span class="app-status-pill"><span class="status-dot" aria-hidden="true"></span> Aktif</span>
                     <a href="index.php?page=customer_portal&reset=1" onclick="try{localStorage.removeItem('eb_portal_code')}catch(e){}" class="app-switch-btn" title="Ganti ID Pelanggan" aria-label="Ganti ID Pelanggan">
-                        <i class="fas fa-exchange-alt"></i>
+                        <?= portal_icon('switch', 'p-ico p-ico-sm') ?>
                     </a>
                 </div>
             </div>
@@ -389,7 +423,7 @@ if ($customer) {
                     <div class="app-cust-name"><?= htmlspecialchars($customer['name']) ?></div>
                     <div class="app-cust-meta">
                         <span class="app-id-chip"><?= htmlspecialchars($customer['customer_code'] ?: $pwa_code) ?></span>
-                        <span class="app-pkg-chip"><i class="fas fa-wifi" style="color:#2563eb; margin-right:3px;"></i><?= htmlspecialchars($customer['package_name'] ?: 'Paket aktif') ?></span>
+                        <span class="app-pkg-chip"><span style="color:#1d4ed8; display:inline-flex;"><?= portal_icon('wifi', 'p-ico p-ico-sm') ?></span><?= htmlspecialchars($customer['package_name'] ?: 'Paket aktif') ?></span>
                     </div>
                 </div>
             </div>
@@ -409,7 +443,7 @@ if ($customer) {
 
             <?php if($total_belum > 0): ?>
             <div class="app-due-cta">
-                <span class="app-due-cta-text"><i class="fas fa-exclamation-circle"></i> Ada <?= count($belum) ?> tagihan menunggu pembayaran</span>
+                <span class="app-due-cta-text"><?= portal_icon('alert', 'p-ico p-ico-sm') ?> Ada <?= count($belum) ?> tagihan menunggu pembayaran</span>
                 <button type="button" class="app-due-cta-btn" onclick="portalSwitchTab('payment')">Bayar Sekarang</button>
             </div>
             <?php endif; ?>
@@ -423,11 +457,11 @@ if ($customer) {
                     <strong>Pasang aplikasi cek tagihan di HP</strong>
                     <span>Akses tagihan Anda langsung dari layar utama.</span>
                 </div>
-                <button type="button" class="btn btn-primary" style="padding:8px 14px; font-size:12.5px; white-space:nowrap;" onclick="pwaPortalOpenInstall()"><i class="fas fa-download"></i> Pasang</button>
+                <button type="button" class="btn btn-primary" style="padding:8px 14px; font-size:12.5px; white-space:nowrap; gap:6px;" onclick="pwaPortalOpenInstall()"><?= portal_icon('download', 'p-ico p-ico-sm') ?> Pasang</button>
             </div>
 
             <div id="pwaInstalledNotice" class="pwa-installed-toast" role="status">
-                <i class="fas fa-check-circle"></i>
+                <?= portal_icon('check-circle', 'p-ico') ?>
                 <span>Aplikasi cek tagihan berhasil dipasang di perangkat Anda.</span>
             </div>
         </div>
@@ -444,31 +478,31 @@ if ($customer) {
 
             <div class="pwa-dialog-body">
                 <div data-pwa-mode="native">
-                    <p class="pwa-dialog-note"><i class="fas fa-bolt" style="color:var(--primary); margin-right:6px;"></i>Gratis, ringan, dan langsung menampilkan tagihan Anda.</p>
+                    <p class="pwa-dialog-note">Pasang di layar utama agar tagihan lebih cepat diakses kapan saja.</p>
                 </div>
                 <div data-pwa-mode="ios">
                     <ol class="pwa-dialog-steps">
-                        <li>Ketuk tombol <strong>Bagikan</strong> <i class="fas fa-arrow-up-from-bracket"></i> di bawah layar Safari.</li>
+                        <li>Ketuk tombol <strong>Bagikan</strong> <?= portal_icon('share', 'p-ico p-ico-sm') ?> di bawah layar Safari.</li>
                         <li>Pilih <strong>Tambah ke Layar Utama</strong>.</li>
                         <li>Ketuk <strong>Tambah</strong> di pojok kanan atas.</li>
                     </ol>
                 </div>
                 <div data-pwa-mode="ios-chrome">
                     <ol class="pwa-dialog-steps">
-                        <li>Ketuk ikon <strong>Bagikan</strong> <i class="fas fa-arrow-up-from-bracket"></i> di pojok kanan kolom alamat Chrome.</li>
+                        <li>Ketuk ikon <strong>Bagikan</strong> <?= portal_icon('share', 'p-ico p-ico-sm') ?> di pojok kanan kolom alamat Chrome.</li>
                         <li>Pilih <strong>Tambahkan ke Layar Utama</strong>, lalu ketuk <strong>Tambah</strong>.</li>
                     </ol>
                     <div class="pwa-copy-row">
-                        <button type="button" class="btn btn-ghost" style="padding:7px 12px; font-size:12px; border:1px solid var(--glass-border);" onclick="pwaPortalCopyLink(this)"><i class="fas fa-copy"></i> Salin Link</button>
+                        <button type="button" class="btn btn-ghost" style="padding:7px 12px; font-size:12px; border:1px solid var(--glass-border); gap:6px;" onclick="pwaPortalCopyLink(this)"><?= portal_icon('copy', 'p-ico p-ico-sm') ?> Salin Link</button>
                     </div>
                 </div>
                 <div data-pwa-mode="ios-inapp">
                     <ol class="pwa-dialog-steps">
-                        <li>Ketuk ikon <strong>Safari</strong> <i class="fas fa-compass"></i> di pojok kanan bawah layar (atau menu buka di browser) untuk membuka di <strong>Safari</strong>.</li>
-                        <li>Di Safari, ketuk <strong>Bagikan</strong> <i class="fas fa-arrow-up-from-bracket"></i> → <strong>Tambah ke Layar Utama</strong> → <strong>Tambah</strong>.</li>
+                        <li>Ketuk ikon <strong>Safari</strong> <?= portal_icon('compass', 'p-ico p-ico-sm') ?> di pojok kanan bawah layar (atau menu buka di browser) untuk membuka di <strong>Safari</strong>.</li>
+                        <li>Di Safari, ketuk <strong>Bagikan</strong> <?= portal_icon('share', 'p-ico p-ico-sm') ?> → <strong>Tambah ke Layar Utama</strong> → <strong>Tambah</strong>.</li>
                     </ol>
                     <div class="pwa-copy-row">
-                        <button type="button" class="btn btn-ghost" style="padding:7px 12px; font-size:12px; border:1px solid var(--glass-border);" onclick="pwaPortalCopyLink(this)"><i class="fas fa-copy"></i> Salin Link</button>
+                        <button type="button" class="btn btn-ghost" style="padding:7px 12px; font-size:12px; border:1px solid var(--glass-border); gap:6px;" onclick="pwaPortalCopyLink(this)"><?= portal_icon('copy', 'p-ico p-ico-sm') ?> Salin Link</button>
                     </div>
                 </div>
                 <div data-pwa-mode="inapp">
@@ -477,7 +511,7 @@ if ($customer) {
                         <li>Pilih <strong>Buka di Chrome</strong>, lalu ketuk <strong>Pasang Sekarang</strong>.</li>
                     </ol>
                     <div class="pwa-copy-row">
-                        <button type="button" class="btn btn-ghost" style="padding:7px 12px; font-size:12px; border:1px solid var(--glass-border);" onclick="pwaPortalCopyLink(this)"><i class="fas fa-copy"></i> Salin Link</button>
+                        <button type="button" class="btn btn-ghost" style="padding:7px 12px; font-size:12px; border:1px solid var(--glass-border); gap:6px;" onclick="pwaPortalCopyLink(this)"><?= portal_icon('copy', 'p-ico p-ico-sm') ?> Salin Link</button>
                     </div>
                 </div>
                 <div data-pwa-mode="manual">
@@ -490,7 +524,7 @@ if ($customer) {
 
             <div class="pwa-dialog-actions">
                 <button type="button" class="btn btn-ghost" style="padding:9px 14px; font-size:13px;" onclick="pwaPortalCloseDialog('dismiss')">Nanti saja</button>
-                <button type="button" class="btn btn-primary" style="padding:9px 16px; font-size:13px;" data-pwa-native-btn onclick="pwaPortalInstall()" autofocus><i class="fas fa-download"></i> Pasang Sekarang</button>
+                <button type="button" class="btn btn-primary" style="padding:9px 16px; font-size:13px; gap:6px;" data-pwa-native-btn onclick="pwaPortalInstall()" autofocus><?= portal_icon('download', 'p-ico p-ico-sm') ?> Pasang Sekarang</button>
                 <button type="button" class="btn btn-primary" style="padding:9px 16px; font-size:13px;" data-pwa-ok-btn onclick="pwaPortalCloseDialog('dismiss')">Mengerti</button>
             </div>
         </dialog>
@@ -498,35 +532,35 @@ if ($customer) {
         <!-- Grid Menu Layanan 3x2 -->
         <section class="app-menu-card" aria-label="Menu Layanan">
             <div class="app-section-head">
-                <h3 class="app-section-title"><i class="fas fa-th-large"></i> Menu Layanan</h3>
+                <h3 class="app-section-title">Menu Layanan</h3>
             </div>
             <div class="app-menu-grid">
                 <button type="button" class="app-menu-tile is-active" data-portal-tab="invoices" aria-pressed="true" onclick="portalSwitchTab('invoices')">
                     <?php if(count($belum) > 0): ?>
                         <span class="app-menu-badge is-danger"><?= count($belum) ?></span>
                     <?php endif; ?>
-                    <span class="app-menu-icon tone-blue"><i class="fas fa-file-invoice-dollar"></i></span>
+                    <span class="app-menu-icon"><?= portal_icon('bill', 'p-ico p-ico-md') ?></span>
                     <span class="app-menu-label">Tagihan</span>
                 </button>
 
                 <button type="button" class="app-menu-tile" data-portal-tab="payment" aria-pressed="false" onclick="portalSwitchTab('payment')">
-                    <span class="app-menu-icon tone-emerald"><i class="fas fa-university"></i></span>
+                    <span class="app-menu-icon"><?= portal_icon('bank', 'p-ico p-ico-md') ?></span>
                     <span class="app-menu-label">Transfer</span>
                 </button>
 
                 <button type="button" class="app-menu-tile" data-portal-tab="package" aria-pressed="false" onclick="portalSwitchTab('package')">
-                    <span class="app-menu-icon tone-indigo"><i class="fas fa-wifi"></i></span>
+                    <span class="app-menu-icon"><?= portal_icon('wifi', 'p-ico p-ico-md') ?></span>
                     <span class="app-menu-label">Paket Saya</span>
                 </button>
 
                 <?php if($latest_invoice): ?>
                 <a href="index.php?page=customer_portal&code=<?= urlencode($code_input) ?>&action=print&id=<?= intval($latest_invoice['id']) ?>" class="app-menu-tile">
-                    <span class="app-menu-icon tone-amber"><i class="fas fa-receipt"></i></span>
+                    <span class="app-menu-icon"><?= portal_icon('receipt', 'p-ico p-ico-md') ?></span>
                     <span class="app-menu-label">Nota Terbaru</span>
                 </a>
                 <?php else: ?>
                 <button type="button" class="app-menu-tile" onclick="portalSwitchTab('invoices')">
-                    <span class="app-menu-icon tone-amber"><i class="fas fa-receipt"></i></span>
+                    <span class="app-menu-icon"><?= portal_icon('receipt', 'p-ico p-ico-md') ?></span>
                     <span class="app-menu-label">Nota Terbaru</span>
                 </button>
                 <?php endif; ?>
@@ -535,18 +569,18 @@ if ($customer) {
                     <?php if(count($active_banners) > 0): ?>
                         <span class="app-menu-badge is-primary"><?= count($active_banners) ?></span>
                     <?php endif; ?>
-                    <span class="app-menu-icon tone-sky"><i class="fas fa-bullhorn"></i></span>
+                    <span class="app-menu-icon"><?= portal_icon('bell', 'p-ico p-ico-md') ?></span>
                     <span class="app-menu-label">Info &amp; Promo</span>
                 </button>
 
                 <?php if($wa_cs_url !== ''): ?>
                 <a href="<?= htmlspecialchars($wa_cs_url) ?>" target="_blank" rel="noopener" class="app-menu-tile">
-                    <span class="app-menu-icon tone-teal"><i class="fab fa-whatsapp"></i></span>
+                    <span class="app-menu-icon"><?= portal_icon('whatsapp', 'p-ico p-ico-md') ?></span>
                     <span class="app-menu-label">Bantuan CS</span>
                 </a>
                 <?php else: ?>
                 <button type="button" class="app-menu-tile" onclick="portalSwitchTab('package')">
-                    <span class="app-menu-icon tone-teal"><i class="fas fa-headset"></i></span>
+                    <span class="app-menu-icon"><?= portal_icon('chat', 'p-ico p-ico-md') ?></span>
                     <span class="app-menu-label">Bantuan CS</span>
                 </button>
                 <?php endif; ?>
@@ -558,7 +592,7 @@ if ($customer) {
             <!-- Panel 1: Riwayat Tagihan -->
             <section data-portal-panel="invoices">
                 <div class="app-section-head" style="flex-wrap:wrap;">
-                    <h3 class="app-section-title"><i class="fas fa-file-invoice-dollar"></i> Riwayat Tagihan</h3>
+                    <h3 class="app-section-title">Riwayat Tagihan</h3>
                     <?php if(count($invoices) > 0): ?>
                     <div style="display:flex; gap:6px; align-items:center;">
                         <span class="badge badge-success" style="font-size:10px;"><?= count($lunas) ?> Lunas</span>
@@ -595,14 +629,14 @@ if ($customer) {
                         <div style="font-weight:800; font-size:14px; color:#0f172a;">Rp <?= number_format($is_cicilan ? $sisa_inv : $net_inv, 0, ',', '.') ?></div>
                         <div style="display:flex; gap:6px; align-items:center;">
                             <?php if($inv['status'] === 'Lunas'): ?>
-                                <span class="badge badge-success" style="font-size:10px;"><i class="fas fa-check"></i> Lunas</span>
+                                <span class="badge badge-success" style="font-size:10px; display:inline-flex; align-items:center; gap:3px;"><?= portal_icon('check', 'p-ico p-ico-sm') ?> Lunas</span>
                             <?php elseif($is_cicilan): ?>
                                 <span class="badge" style="background:rgba(245,158,11,0.15); color:#b45309; border:1px solid rgba(245,158,11,0.35); font-size:10px;">Cicilan</span>
                             <?php else: ?>
                                 <span class="badge" style="background:rgba(239,68,68,0.12); color:#dc2626; border:1px solid rgba(239,68,68,0.3); font-size:10px;">Belum Lunas</span>
                             <?php endif; ?>
-                            <a href="index.php?page=customer_portal&code=<?= urlencode($code_input) ?>&action=print&id=<?= intval($inv['id']) ?>" class="btn btn-xs btn-ghost" style="padding:3px 9px; font-size:10.5px; border-radius:6px; border:1px solid #cbd5e1; color:#334155;">
-                                <i class="fas fa-print"></i> Cetak
+                            <a href="index.php?page=customer_portal&code=<?= urlencode($code_input) ?>&action=print&id=<?= intval($inv['id']) ?>" class="btn btn-xs btn-ghost" style="padding:3px 9px; font-size:10.5px; border-radius:6px; border:1px solid #cbd5e1; color:#334155; gap:4px;">
+                                <?= portal_icon('print', 'p-ico p-ico-sm') ?> Cetak
                             </a>
                         </div>
                     </div>
@@ -611,16 +645,16 @@ if ($customer) {
                 </div>
 
                 <?php if(count($invoices) == 0): ?>
-                    <div class="inv-empty-state"><i class="fas fa-inbox" style="font-size:26px; display:block; margin-bottom:8px; color:#94a3b8;"></i>Belum ada tagihan.</div>
+                    <div class="inv-empty-state"><?= portal_icon('inbox', 'p-ico p-ico-lg') ?>Belum ada tagihan.</div>
                 <?php else: ?>
-                    <div id="invFilterEmpty" class="inv-empty-state" hidden><i class="fas fa-filter" style="font-size:22px; display:block; margin-bottom:6px; color:#94a3b8;"></i>Tidak ada tagihan pada filter ini.</div>
+                    <div id="invFilterEmpty" class="inv-empty-state" hidden><?= portal_icon('filter', 'p-ico p-ico-lg') ?>Tidak ada tagihan pada filter ini.</div>
                 <?php endif; ?>
             </section>
 
             <!-- Panel 2: Informasi Pembayaran -->
             <section data-portal-panel="payment" hidden>
                 <div class="app-section-head">
-                    <h3 class="app-section-title"><i class="fas fa-university"></i> Informasi Pembayaran</h3>
+                    <h3 class="app-section-title">Informasi Pembayaran</h3>
                 </div>
 
                 <div class="app-bank-box">
@@ -630,8 +664,8 @@ if ($customer) {
                         <div class="app-bank-amount">Tunggakan saat ini: <strong style="color:#dc2626;">Rp <?= number_format($total_belum, 0, ',', '.') ?></strong></div>
                     <?php endif; ?>
                     <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">
-                        <button type="button" class="btn btn-primary" style="padding:8px 16px; font-size:12.5px;" onclick="portalCopyText(<?= htmlspecialchars(json_encode($bank_info), ENT_QUOTES) ?>, this)">
-                            <i class="fas fa-copy"></i> Salin Rekening
+                        <button type="button" class="btn btn-primary" style="padding:8px 16px; font-size:12.5px; gap:6px;" onclick="portalCopyText(<?= htmlspecialchars(json_encode($bank_info), ENT_QUOTES) ?>, this)">
+                            <?= portal_icon('copy', 'p-ico p-ico-sm') ?> Salin Rekening
                         </button>
                     </div>
                 </div>
@@ -643,8 +677,8 @@ if ($customer) {
                 </ol>
 
                 <?php if($wa_confirm_url !== ''): ?>
-                <a href="<?= htmlspecialchars($wa_confirm_url) ?>" target="_blank" rel="noopener" class="btn btn-success btn-block" style="padding:11px 16px; font-size:13.5px; border-radius:12px;">
-                    <i class="fab fa-whatsapp"></i> Konfirmasi via WhatsApp
+                <a href="<?= htmlspecialchars($wa_confirm_url) ?>" target="_blank" rel="noopener" class="btn btn-success btn-block" style="padding:11px 16px; font-size:13.5px; border-radius:12px; gap:7px;">
+                    <?= portal_icon('whatsapp', 'p-ico') ?> Konfirmasi via WhatsApp
                 </a>
                 <?php endif; ?>
             </section>
@@ -652,7 +686,7 @@ if ($customer) {
             <!-- Panel 3: Detail Layanan & Profil -->
             <section data-portal-panel="package" hidden>
                 <div class="app-section-head">
-                    <h3 class="app-section-title"><i class="fas fa-wifi"></i> Detail Layanan &amp; Profil</h3>
+                    <h3 class="app-section-title">Detail Layanan &amp; Profil</h3>
                 </div>
 
                 <div class="app-detail-list">
@@ -699,8 +733,8 @@ if ($customer) {
                 </div>
 
                 <div style="margin-top:16px; display:flex; gap:8px; flex-wrap:wrap;">
-                    <a href="index.php?page=customer_portal&reset=1" onclick="try{localStorage.removeItem('eb_portal_code')}catch(e){}" class="btn btn-ghost btn-block" style="padding:10px 14px; font-size:13px; border:1px solid #cbd5e1; border-radius:11px; color:#334155;">
-                        <i class="fas fa-exchange-alt"></i> Ganti ID Pelanggan
+                    <a href="index.php?page=customer_portal&reset=1" onclick="try{localStorage.removeItem('eb_portal_code')}catch(e){}" class="btn btn-ghost btn-block" style="padding:10px 14px; font-size:13px; border:1px solid #cbd5e1; border-radius:11px; color:#334155; gap:6px;">
+                        <?= portal_icon('switch', 'p-ico p-ico-sm') ?> Ganti ID Pelanggan
                     </a>
                 </div>
             </section>
@@ -708,7 +742,7 @@ if ($customer) {
             <!-- Panel 4: Info & Promo -->
             <section data-portal-panel="info" hidden>
                 <div class="app-section-head">
-                    <h3 class="app-section-title"><i class="fas fa-bullhorn"></i> Pengumuman &amp; Promo</h3>
+                    <h3 class="app-section-title">Pengumuman &amp; Promo</h3>
                 </div>
                 <?php if(count($active_banners) > 0): ?>
                     <?php foreach($active_banners as $banner): ?>
@@ -723,40 +757,40 @@ if ($customer) {
                     </div>
                     <?php endforeach; ?>
                 <?php else: ?>
-                    <div class="inv-empty-state"><i class="fas fa-bell-slash" style="font-size:26px; display:block; margin-bottom:8px; color:#94a3b8;"></i>Belum ada pengumuman terbaru.</div>
+                    <div class="inv-empty-state"><?= portal_icon('bell-off', 'p-ico p-ico-lg') ?>Belum ada pengumuman terbaru.</div>
                 <?php endif; ?>
             </section>
         </main>
 
         <!-- Back Links (disembunyikan dalam mode PWA terpasang) -->
         <div class="portal-back-links" style="text-align:center; padding:4px 16px 12px; font-size:12px;">
-            <a href="index.php?page=landing" style="color:#64748b; text-decoration:none;"><i class="fas fa-arrow-left"></i> Halaman Utama</a>
+            <a href="index.php?page=landing" style="color:#64748b; text-decoration:none; display:inline-flex; align-items:center; gap:4px;"><?= portal_icon('arrow-left', 'p-ico p-ico-sm') ?> Halaman Utama</a>
             &nbsp;&nbsp;|&nbsp;&nbsp;
-            <a href="index.php?page=login" style="color:#64748b; text-decoration:none;"><i class="fas fa-sign-in-alt"></i> Login Admin</a>
+            <a href="index.php?page=login" style="color:#64748b; text-decoration:none; display:inline-flex; align-items:center; gap:4px;"><?= portal_icon('login', 'p-ico p-ico-sm') ?> Login Admin</a>
         </div>
 
         <!-- Navigasi Bawah -->
         <nav class="app-bottom-nav" aria-label="Navigasi utama">
             <button type="button" class="app-bottom-nav-item is-active" data-portal-tab="invoices" aria-pressed="true" onclick="portalSwitchTab('invoices')">
-                <i class="fas fa-file-invoice-dollar"></i>
+                <?= portal_icon('bill', 'p-ico') ?>
                 <span>Tagihan</span>
             </button>
             <button type="button" class="app-bottom-nav-item" data-portal-tab="payment" aria-pressed="false" onclick="portalSwitchTab('payment')">
-                <i class="fas fa-university"></i>
+                <?= portal_icon('bank', 'p-ico') ?>
                 <span>Bayar</span>
             </button>
             <button type="button" class="app-bottom-nav-item" data-portal-tab="package" aria-pressed="false" onclick="portalSwitchTab('package')">
-                <i class="fas fa-wifi"></i>
+                <?= portal_icon('wifi', 'p-ico') ?>
                 <span>Paket</span>
             </button>
             <?php if($wa_cs_url !== ''): ?>
             <a href="<?= htmlspecialchars($wa_cs_url) ?>" target="_blank" rel="noopener" class="app-bottom-nav-item">
-                <i class="fab fa-whatsapp"></i>
+                <?= portal_icon('whatsapp', 'p-ico') ?>
                 <span>Bantuan</span>
             </a>
             <?php else: ?>
             <button type="button" class="app-bottom-nav-item" data-portal-tab="info" aria-pressed="false" onclick="portalSwitchTab('info')">
-                <i class="fas fa-bullhorn"></i>
+                <?= portal_icon('bell', 'p-ico') ?>
                 <span>Info</span>
             </button>
             <?php endif; ?>
@@ -826,12 +860,14 @@ if ($customer) {
         if (emptyEl) emptyEl.hidden = visibleCount > 0;
     };
 
+    var CHECK_ICON_SVG = '<svg class="p-ico p-ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+
     /** Copy arbitrary text (e.g. bank account) with temporary button feedback. */
     window.portalCopyText = function (text, btn) {
         var done = function () {
             if (!btn) return;
             var orig = btn.innerHTML;
-            btn.innerHTML = '<i class="fas fa-check"></i> Tersalin!';
+            btn.innerHTML = CHECK_ICON_SVG + ' Tersalin!';
             setTimeout(function () { btn.innerHTML = orig; }, 2000);
         };
         var fallback = function () {
@@ -1009,7 +1045,7 @@ if ($customer) {
             var done = function () {
                 if (!btn) return;
                 var orig = btn.innerHTML;
-                btn.innerHTML = '<i class="fas fa-check"></i> Link tersalin!';
+                btn.innerHTML = CHECK_ICON_SVG + ' Link tersalin!';
                 setTimeout(function () { btn.innerHTML = orig; }, 2000);
             };
             if (navigator.clipboard && navigator.clipboard.writeText) {
