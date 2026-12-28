@@ -187,8 +187,27 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
         }
     }
 
+    // Load packages for fallback matching when customers.package_name is empty or '-'
+    $pkg_by_owner_fee = [];
+    $pkg_global_fee = [];
+    try {
+        $st_pkg = $db->prepare("SELECT name, fee, created_by FROM packages WHERE tenant_id = ? ORDER BY id ASC");
+        $st_pkg->execute([$tenant_id]);
+        foreach ($st_pkg->fetchAll(PDO::FETCH_ASSOC) as $pk) {
+            $pname = trim((string)($pk['name'] ?? ''));
+            $pfee = (int)round((float)($pk['fee'] ?? 0));
+            $powner = (int)($pk['created_by'] ?? 0);
+            if ($pname === '' || $pfee <= 0) continue;
+            if ($powner === 0) {
+                if (!isset($pkg_global_fee[$pfee])) $pkg_global_fee[$pfee] = $pname;
+            } else {
+                if (!isset($pkg_by_owner_fee[$powner][$pfee])) $pkg_by_owner_fee[$powner][$pfee] = $pname;
+            }
+        }
+    } catch (Exception $e) {}
+
     // Subscriber distribution (retail + partner end-customers)
-    $st_cust = $db->prepare("SELECT id, area, package_name, created_by FROM customers WHERE tenant_id = ? AND type = 'customer'");
+    $st_cust = $db->prepare("SELECT id, area, package_name, monthly_fee, created_by FROM customers WHERE tenant_id = ? AND type = 'customer'");
     $st_cust->execute([$tenant_id]);
     $all_cust = $st_cust->fetchAll(PDO::FETCH_ASSOC);
 
@@ -215,7 +234,21 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
         } else {
             $area = 'Tanpa Area';
         }
-        $pkg = trim((string)($c['package_name'] ?? '')) ?: 'Tanpa Paket';
+        $raw_pkg = trim((string)($c['package_name'] ?? ''));
+        if ($raw_pkg !== '' && $raw_pkg !== '-') {
+            $pkg = $raw_pkg;
+        } else {
+            $fee_key = (int)round((float)($c['monthly_fee'] ?? 0));
+            if ($fee_key > 0 && $is_partner_cust && isset($pkg_by_owner_fee[$owner][$fee_key])) {
+                $pkg = $pkg_by_owner_fee[$owner][$fee_key];
+            } elseif ($fee_key > 0 && isset($pkg_global_fee[$fee_key])) {
+                $pkg = $pkg_global_fee[$fee_key];
+            } elseif ($fee_key > 0) {
+                $pkg = 'Custom (Rp ' . number_format($fee_key, 0, ',', '.') . '/bln)';
+            } else {
+                $pkg = 'Tanpa Paket';
+            }
+        }
         $area_dist[$area] = ($area_dist[$area] ?? 0) + 1;
         $pkg_dist[$pkg] = ($pkg_dist[$pkg] ?? 0) + 1;
     }
