@@ -62,6 +62,134 @@ if ($req_action === 'generate_levy_invoice' && $_SERVER['REQUEST_METHOD'] === 'P
     exit;
 }
 
+// Helper: cascade-delete partner end-customers (Admin only)
+$pd_cascade_delete_customers = function (array $cust_ids) use ($db, $tenant_id): void {
+    foreach (array_chunk($cust_ids, 200) as $chunk) {
+        $cph = implode(',', array_fill(0, count($chunk), '?'));
+        $db->prepare("DELETE FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE customer_id IN ($cph) AND tenant_id = ?)")
+           ->execute(array_merge($chunk, [$tenant_id]));
+        $db->prepare("DELETE FROM invoice_items WHERE invoice_id IN (SELECT id FROM invoices WHERE customer_id IN ($cph) AND tenant_id = ?)")
+           ->execute(array_merge($chunk, [$tenant_id]));
+        $db->prepare("DELETE FROM invoices WHERE customer_id IN ($cph) AND tenant_id = ?")
+           ->execute(array_merge($chunk, [$tenant_id]));
+        $db->prepare("DELETE FROM customers WHERE id IN ($cph) AND tenant_id = ? AND type = 'customer'")
+           ->execute(array_merge($chunk, [$tenant_id]));
+    }
+};
+
+// Handle POST: Delete a single partner end-customer (Main Admin only)
+if ($req_action === 'delete_partner_customer' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (($_SESSION['user_role'] ?? '') !== 'admin') {
+        header('Location: index.php?page=admin_partner_dashboard&msg=forbidden_role');
+        exit;
+    }
+    $pid = intval($_POST['partner_user_id'] ?? 0);
+    $cid = intval($_POST['customer_id'] ?? 0);
+    $period_back = $_POST['period'] ?? date('Y-m');
+    $back_url = 'index.php?page=admin_partner_dashboard&action=detail&id=' . $pid . '&period=' . urlencode($period_back);
+
+    $st_chk = $db->prepare("SELECT id, name, customer_code FROM customers WHERE id = ? AND created_by = ? AND tenant_id = ? AND type = 'customer' LIMIT 1");
+    $st_chk->execute([$cid, $pid, $tenant_id]);
+    $target = $st_chk->fetch(PDO::FETCH_ASSOC);
+    if (!$target) {
+        header('Location: ' . $back_url . '&msg=levy_err&err=' . urlencode('Pelanggan mitra tidak ditemukan.'));
+        exit;
+    }
+
+    $db->beginTransaction();
+    try {
+        $pd_cascade_delete_customers([$cid]);
+        $db->commit();
+        if (function_exists('audit_log')) {
+            audit_log($db, 'customer_delete', 'customers', $cid, 'Admin menghapus pelanggan mitra ' . ($target['name'] ?? '-') . ' (' . ($target['customer_code'] ?? '-') . ') beserta tagihan & pembayaran', ['partner_user_id' => $pid]);
+        }
+    } catch (Exception $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        header('Location: ' . $back_url . '&msg=levy_err&err=' . urlencode('Gagal menghapus pelanggan: ' . $e->getMessage()));
+        exit;
+    }
+    header('Location: ' . $back_url . '&msg=cust_deleted');
+    exit;
+}
+
+// Handle POST: Bulk delete selected partner end-customers (Main Admin only)
+if ($req_action === 'bulk_delete_partner_customers' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (($_SESSION['user_role'] ?? '') !== 'admin') {
+        header('Location: index.php?page=admin_partner_dashboard&msg=forbidden_role');
+        exit;
+    }
+    $pid = intval($_POST['partner_user_id'] ?? 0);
+    $period_back = $_POST['period'] ?? date('Y-m');
+    $back_url = 'index.php?page=admin_partner_dashboard&action=detail&id=' . $pid . '&period=' . urlencode($period_back);
+    $raw_ids = array_values(array_unique(array_filter(array_map('intval', $_POST['ids'] ?? []), fn($v) => $v > 0)));
+    if (empty($raw_ids)) {
+        header('Location: ' . $back_url);
+        exit;
+    }
+
+    $ph = implode(',', array_fill(0, count($raw_ids), '?'));
+    $st_own = $db->prepare("SELECT id FROM customers WHERE id IN ($ph) AND created_by = ? AND tenant_id = ? AND type = 'customer'");
+    $st_own->execute(array_merge($raw_ids, [$pid, $tenant_id]));
+    $owned_ids = array_map('intval', $st_own->fetchAll(PDO::FETCH_COLUMN));
+    if (empty($owned_ids)) {
+        header('Location: ' . $back_url . '&msg=levy_err&err=' . urlencode('Tidak ada pelanggan mitra valid yang dipilih.'));
+        exit;
+    }
+
+    $db->beginTransaction();
+    try {
+        $pd_cascade_delete_customers($owned_ids);
+        $db->commit();
+        if (function_exists('audit_log')) {
+            audit_log($db, 'customer_delete', 'customers', null, 'Admin menghapus ' . count($owned_ids) . ' pelanggan mitra terpilih (akun #' . $pid . ') beserta tagihan & pembayaran', ['partner_user_id' => $pid, 'count' => count($owned_ids)]);
+        }
+    } catch (Exception $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        header('Location: ' . $back_url . '&msg=levy_err&err=' . urlencode('Gagal menghapus pelanggan: ' . $e->getMessage()));
+        exit;
+    }
+    header('Location: ' . $back_url . '&msg=cust_bulk_deleted&count=' . count($owned_ids));
+    exit;
+}
+
+// Handle POST: Delete ALL end-customers of one partner (Main Admin only, requires typing HAPUS)
+if ($req_action === 'delete_all_partner_customers' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (($_SESSION['user_role'] ?? '') !== 'admin') {
+        header('Location: index.php?page=admin_partner_dashboard&msg=forbidden_role');
+        exit;
+    }
+    $pid = intval($_POST['partner_user_id'] ?? 0);
+    $period_back = $_POST['period'] ?? date('Y-m');
+    $back_url = 'index.php?page=admin_partner_dashboard&action=detail&id=' . $pid . '&period=' . urlencode($period_back);
+    if (strtoupper(trim((string)($_POST['confirm_text'] ?? ''))) !== 'HAPUS') {
+        header('Location: ' . $back_url . '&msg=confirm_failed');
+        exit;
+    }
+
+    $st_all = $db->prepare("SELECT id FROM customers WHERE created_by = ? AND tenant_id = ? AND type = 'customer'");
+    $st_all->execute([$pid, $tenant_id]);
+    $owned_ids = array_map('intval', $st_all->fetchAll(PDO::FETCH_COLUMN));
+    if (empty($owned_ids)) {
+        header('Location: ' . $back_url);
+        exit;
+    }
+
+    $db->beginTransaction();
+    try {
+        $pd_cascade_delete_customers($owned_ids);
+        $db->commit();
+        if (function_exists('audit_log')) {
+            audit_log($db, 'customer_delete', 'customers', null, 'Admin menghapus seluruh pelanggan mitra (akun #' . $pid . ', total ' . count($owned_ids) . ' pelanggan) beserta tagihan & pembayaran', ['partner_user_id' => $pid, 'count' => count($owned_ids)]);
+        }
+    } catch (Exception $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        header('Location: ' . $back_url . '&msg=levy_err&err=' . urlencode('Gagal menghapus semua pelanggan: ' . $e->getMessage()));
+        exit;
+    }
+    header('Location: ' . $back_url . '&msg=cust_all_deleted&count=' . count($owned_ids));
+    exit;
+}
+
 // Period: a month (YYYY-MM, matched against invoice due dates) or 'all'.
 $period = $_GET['period'] ?? date('Y-m');
 if ($period !== 'all' && !preg_match('/^\d{4}-\d{2}$/', $period)) $period = date('Y-m');

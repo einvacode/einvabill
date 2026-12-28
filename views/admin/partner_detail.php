@@ -140,9 +140,18 @@ $pks_info = function_exists('partner_pks_status')
         <div class="ui-card mb-4 p-4 text-sm"><span class="font-semibold text-signal">Tersimpan.</span> Pengaturan BHP &amp; USO mitra berhasil diperbarui.</div>
     <?php elseif ($pd_msg === 'levy_ok'): ?>
         <div class="ui-card mb-4 p-4 text-sm"><span class="font-semibold text-signal">Berhasil.</span> Tagihan akumulasi mitra (Bandwidth + BHP/USO) telah <?= (($_GET['mode'] ?? '') === 'updated') ? 'diperbarui' : 'diterbitkan' ?>.</div>
+    <?php elseif ($pd_msg === 'cust_deleted'): ?>
+        <div class="ui-card mb-4 p-4 text-sm"><span class="font-semibold text-signal">Terhapus.</span> Pelanggan mitra beserta tagihan &amp; pembayarannya berhasil dihapus.</div>
+    <?php elseif ($pd_msg === 'cust_bulk_deleted'): ?>
+        <div class="ui-card mb-4 p-4 text-sm"><span class="font-semibold text-signal">Terhapus.</span> <?= intval($_GET['count'] ?? 0) ?> pelanggan mitra terpilih beserta tagihan &amp; pembayarannya berhasil dihapus.</div>
+    <?php elseif ($pd_msg === 'cust_all_deleted'): ?>
+        <div class="ui-card mb-4 p-4 text-sm"><span class="font-semibold text-signal">Terhapus.</span> Seluruh pelanggan mitra (<?= intval($_GET['count'] ?? 0) ?> pelanggan) berhasil dihapus.</div>
+    <?php elseif ($pd_msg === 'confirm_failed'): ?>
+        <div class="ui-card mb-4 border-danger/40 p-4 text-sm"><span class="font-semibold text-danger">Dibatalkan.</span> Konfirmasi tidak cocok — ketik tepat <strong>HAPUS</strong> untuk menghapus semua pelanggan mitra.</div>
     <?php elseif ($pd_msg === 'levy_err'): ?>
         <div class="ui-card mb-4 border-danger/40 p-4 text-sm"><span class="font-semibold text-danger">Gagal.</span> <?= htmlspecialchars($_GET['err'] ?? 'Terjadi kesalahan.') ?></div>
     <?php endif; ?>
+    <?php $is_main_admin = (($_SESSION['user_role'] ?? '') === 'admin'); ?>
 
     <div class="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div class="ui-card p-4 sm:p-5">
@@ -189,24 +198,48 @@ $pks_info = function_exists('partner_pks_status')
                     <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline">Cari</button>
                 </form>
             </div>
+            <?php if ($is_main_admin && $has_account && !empty($customers)): ?>
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-solid border-border bg-muted/40 px-4 py-2.5 sm:px-5">
+                <div class="text-xs text-muted-foreground"><span id="pdSelectedCount" class="font-semibold text-foreground">0</span> pelanggan dipilih</div>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" id="pdBulkDeleteBtn" class="ui-btn ui-btn-sm ui-btn-outline text-danger" disabled onclick="pdSubmitBulkDelete()"><i class="fas fa-trash-alt"></i> Hapus terpilih</button>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-danger" onclick="document.getElementById('adminDeleteAllPartnerCustModal').style.display='flex'"><i class="fas fa-triangle-exclamation"></i> Hapus semua (<?= number_format($sum['n']) ?>)</button>
+                </div>
+            </div>
+            <?php endif; ?>
             <?php if (empty($customers)): ?>
                 <div class="px-5 py-10 text-center text-sm text-muted-foreground"><?= !$has_account ? 'Mitra ini belum punya akun login, jadi pelanggannya tidak tercatat di sistem. Buat akun mitra di menu Akses Pengguna dan hubungkan ke data POP ini.' : ($sum['n'] === 0 ? 'Mitra ini belum memiliki pelanggan.' : 'Tidak ada pelanggan yang cocok dengan filter.') ?></div>
             <?php else: ?>
+            <?php if ($is_main_admin && $has_account): ?>
+            <form id="pdBulkDeleteForm" method="POST" action="index.php?page=admin_partner_dashboard&action=bulk_delete_partner_customers">
+<?= csrf_field() ?>
+                <input type="hidden" name="partner_user_id" value="<?= $pid ?>">
+                <input type="hidden" name="period" value="<?= htmlspecialchars($period) ?>">
+            <?php endif; ?>
             <div class="overflow-x-auto">
                 <table class="w-full border-collapse text-sm">
                     <thead>
                         <tr class="text-left text-[11px] font-semibold text-muted-foreground">
-                            <th class="px-4 py-2.5 font-semibold sm:px-5">Pelanggan</th>
+                            <?php if ($is_main_admin && $has_account): ?>
+                                <th class="w-10 px-4 py-2.5 sm:px-5"><input type="checkbox" id="pdSelectAll" aria-label="Pilih semua pelanggan"></th>
+                            <?php endif; ?>
+                            <th class="px-4 py-2.5 font-semibold <?= ($is_main_admin && $has_account) ? 'pl-1' : 'sm:px-5' ?>">Pelanggan</th>
                             <th class="px-3 py-2.5 font-semibold">Status</th>
                             <th class="px-3 py-2.5 text-right font-semibold">Sudah bayar</th>
                             <th class="px-3 py-2.5 text-right font-semibold">Belum bayar</th>
                             <th class="px-4 py-2.5 text-right font-semibold sm:px-5">Tunggakan total</th>
+                            <?php if ($is_main_admin && $has_account): ?>
+                                <th class="px-4 py-2.5 text-right font-semibold sm:px-5">Aksi</th>
+                            <?php endif; ?>
                         </tr>
                     </thead>
                     <tbody>
                         <?php foreach ($customers as $c): ?>
                         <tr class="border-t border-solid border-border">
-                            <td class="px-4 py-3 align-top sm:px-5">
+                            <?php if ($is_main_admin && $has_account): ?>
+                                <td class="px-4 py-3 align-top sm:px-5"><input type="checkbox" name="ids[]" value="<?= (int)$c['id'] ?>" class="pd-cust-cb" aria-label="Pilih <?= htmlspecialchars($c['name']) ?>"></td>
+                            <?php endif; ?>
+                            <td class="px-4 py-3 align-top <?= ($is_main_admin && $has_account) ? 'pl-1' : 'sm:px-5' ?>">
                                 <div class="font-semibold"><?= htmlspecialchars($c['name']) ?></div>
                                 <div class="text-xs text-muted-foreground"><?= htmlspecialchars($c['customer_code'] ?: '-') ?><?= !empty($c['contact']) ? ' &middot; ' . htmlspecialchars($c['contact']) : '' ?><?= !empty($c['area']) ? ' &middot; ' . htmlspecialchars($c['area']) : '' ?></div>
                                 <div class="text-xs text-muted-foreground"><?= htmlspecialchars($c['package_name'] ?: 'Tanpa paket') ?> &middot; <span class="tabular-nums"><?= rp($c['monthly_fee']) ?></span>/bulan</div>
@@ -225,19 +258,30 @@ $pks_info = function_exists('partner_pks_status')
                             <td class="px-3 py-3 text-right align-top tabular-nums whitespace-nowrap <?= $c['paid_amt'] > 0 ? 'text-signal font-semibold' : 'text-muted-foreground' ?>"><?= rp($c['paid_amt']) ?></td>
                             <td class="px-3 py-3 text-right align-top tabular-nums whitespace-nowrap <?= $c['unpaid_amt'] > 0 ? 'text-danger font-semibold' : 'text-muted-foreground' ?>"><?= rp($c['unpaid_amt']) ?></td>
                             <td class="px-4 py-3 text-right align-top tabular-nums whitespace-nowrap sm:px-5 <?= $c['arrears_all'] > 0 ? 'font-semibold' : 'text-muted-foreground' ?>"><?= rp($c['arrears_all']) ?></td>
+                            <?php if ($is_main_admin && $has_account): ?>
+                                <td class="px-4 py-3 text-right align-top sm:px-5">
+                                    <button type="button" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus pelanggan ini" onclick='pdDeleteSingle(<?= (int)$c['id'] ?>, <?= json_encode($c['name'], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)'>
+                                        <i class="fas fa-trash"></i><span class="hidden sm:inline">Hapus</span>
+                                    </button>
+                                </td>
+                            <?php endif; ?>
                         </tr>
                         <?php endforeach; ?>
                     </tbody>
                     <tfoot>
                         <tr class="border-t border-solid border-border bg-muted text-sm font-semibold">
-                            <td class="px-4 py-3 sm:px-5" colspan="2">Total <?= $status_filter || $search !== '' ? '(sesuai filter)' : '' ?></td>
+                            <td class="px-4 py-3 sm:px-5" colspan="<?= ($is_main_admin && $has_account) ? 3 : 2 ?>">Total <?= $status_filter || $search !== '' ? '(sesuai filter)' : '' ?></td>
                             <td class="px-3 py-3 text-right tabular-nums text-signal"><?= rp(array_sum(array_column($customers, 'paid_amt'))) ?></td>
                             <td class="px-3 py-3 text-right tabular-nums text-danger"><?= rp(array_sum(array_column($customers, 'unpaid_amt'))) ?></td>
                             <td class="px-4 py-3 text-right tabular-nums sm:px-5"><?= rp(array_sum(array_column($customers, 'arrears_all'))) ?></td>
+                            <?php if ($is_main_admin && $has_account): ?><td></td><?php endif; ?>
                         </tr>
                     </tfoot>
                 </table>
             </div>
+            <?php if ($is_main_admin && $has_account): ?>
+            </form>
+            <?php endif; ?>
             <?php endif; ?>
         </section>
 
@@ -385,3 +429,76 @@ $pks_info = function_exists('partner_pks_status')
         </aside>
     </div>
 </div>
+
+<?php if ($is_main_admin && $has_account): ?>
+<form id="pdSingleDeleteForm" method="POST" action="index.php?page=admin_partner_dashboard&action=delete_partner_customer" style="display:none;">
+<?= csrf_field() ?>
+    <input type="hidden" name="partner_user_id" value="<?= $pid ?>">
+    <input type="hidden" name="customer_id" id="pdSingleDeleteCustId" value="">
+    <input type="hidden" name="period" value="<?= htmlspecialchars($period) ?>">
+</form>
+
+<div id="adminDeleteAllPartnerCustModal" class="fixed inset-0 z-[1000] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+    <div class="ui-card w-full max-w-md p-5 sm:p-6">
+        <div class="mb-3 flex items-start justify-between gap-3">
+            <div>
+                <h3 class="m-0 text-base font-bold text-danger">Hapus semua pelanggan mitra</h3>
+                <p class="m-0 mt-1 text-xs text-muted-foreground">Akan menghapus permanen seluruh <strong><?= number_format($sum['n']) ?> pelanggan</strong> milik <strong><?= htmlspecialchars($partner['name']) ?></strong> beserta semua tagihan dan pembayarannya. Data POP mitra tidak ikut terhapus.</p>
+            </div>
+            <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="document.getElementById('adminDeleteAllPartnerCustModal').style.display='none'" aria-label="Tutup">&times;</button>
+        </div>
+        <form method="POST" action="index.php?page=admin_partner_dashboard&action=delete_all_partner_customers" class="grid gap-3">
+<?= csrf_field() ?>
+            <input type="hidden" name="partner_user_id" value="<?= $pid ?>">
+            <input type="hidden" name="period" value="<?= htmlspecialchars($period) ?>">
+            <label class="block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Ketik <strong class="text-danger">HAPUS</strong> untuk konfirmasi</span>
+                <input type="text" name="confirm_text" class="form-control" autocomplete="off" required placeholder="HAPUS">
+            </label>
+            <div class="flex justify-end gap-2">
+                <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('adminDeleteAllPartnerCustModal').style.display='none'">Batal</button>
+                <button type="submit" class="ui-btn ui-btn-primary" style="background:rgb(var(--c-danger));color:#fff;">Hapus permanen</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+(function () {
+    const selectAll = document.getElementById('pdSelectAll');
+    const cbs = () => Array.from(document.querySelectorAll('.pd-cust-cb'));
+    const countEl = document.getElementById('pdSelectedCount');
+    const bulkBtn = document.getElementById('pdBulkDeleteBtn');
+
+    function syncCount() {
+        const checked = cbs().filter(cb => cb.checked).length;
+        if (countEl) countEl.textContent = String(checked);
+        if (bulkBtn) bulkBtn.disabled = checked === 0;
+        if (selectAll && cbs().length > 0) {
+            selectAll.checked = checked === cbs().length;
+            selectAll.indeterminate = checked > 0 && checked < cbs().length;
+        }
+    }
+    if (selectAll) {
+        selectAll.addEventListener('change', function () {
+            cbs().forEach(cb => { cb.checked = selectAll.checked; });
+            syncCount();
+        });
+    }
+    cbs().forEach(cb => cb.addEventListener('change', syncCount));
+    syncCount();
+
+    window.pdDeleteSingle = function (id, name) {
+        if (!confirm('Hapus pelanggan "' + name + '" beserta seluruh tagihan dan pembayarannya? Tindakan ini tidak dapat dibatalkan.')) return;
+        document.getElementById('pdSingleDeleteCustId').value = id;
+        document.getElementById('pdSingleDeleteForm').submit();
+    };
+    window.pdSubmitBulkDelete = function () {
+        const checked = cbs().filter(cb => cb.checked).length;
+        if (checked <= 0) return;
+        if (!confirm('Hapus ' + checked + ' pelanggan mitra terpilih beserta seluruh tagihan dan pembayarannya? Tindakan ini tidak dapat dibatalkan.')) return;
+        document.getElementById('pdBulkDeleteForm').submit();
+    };
+})();
+</script>
+<?php endif; ?>

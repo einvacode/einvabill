@@ -194,6 +194,7 @@ $role_blocked_actions = [
         'admin_packages'  => ['delete', 'bulk_delete'],
         'admin_areas'     => ['delete'],
         'admin_hrd'       => ['delete_contract', 'delete_attendance', 'delete_reimbursement', 'delete_leave_request', 'save_settings'],
+        'admin_partner_dashboard' => ['delete_partner_customer', 'bulk_delete_partner_customers', 'delete_all_partner_customers'],
     ],
 ];
 if (isset($role_blocked_actions[$user_role][$page])) {
@@ -215,7 +216,7 @@ $post_only_actions = [
     'admin_backup'    => ['download', 'save_local', 'restore_local', 'delete_backup', 'reset_data'],
     'admin_banners'   => ['delete', 'toggle'],
     'admin_customers' => ['delete', 'bulk_delete', 'generate_partner_levy'],
-    'admin_partner_dashboard' => ['save_levy_settings', 'generate_levy_invoice'],
+    'admin_partner_dashboard' => ['save_levy_settings', 'generate_levy_invoice', 'delete_partner_customer', 'bulk_delete_partner_customers', 'delete_all_partner_customers'],
     'admin_expenses'  => ['delete'],
     'admin_invoices'  => ['mark_paid', 'unpay', 'delete', 'mark_paid_bulk', 'update_payment_date'],
     'admin_landing'   => ['delete_package', 'delete_logo'],
