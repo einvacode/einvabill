@@ -95,7 +95,7 @@ $pwa_code = $customer ? (string) ($customer['customer_code'] ?: $customer['id'])
         .portal-container { width: 100%; max-width: 700px; margin: 0 auto; padding: 16px; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; }
         .portal-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; font-size: 14px; color: var(--text-secondary); }
         .portal-info-grid > div { min-width: 0; overflow-wrap: break-word; }
-        .portal-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 20px; }
+        .portal-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 20px; }
         .portal-summary-grid > div { min-width: 0; overflow-wrap: anywhere; }
         @media (max-width: 520px) {
             .portal-info-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; font-size: 13px; }
@@ -235,26 +235,18 @@ $pwa_code = $customer ? (string) ($customer['customer_code'] ?: $customer['id'])
 
             <!-- Ringkasan -->
             <?php
-                $total_inv = count($invoices);
                 $lunas = array_filter($invoices, fn($i) => $i['status'] === 'Lunas');
                 $belum = array_filter($invoices, fn($i) => $i['status'] === 'Belum Lunas');
-                
-                $total_all_amt = array_sum(array_map(fn($i) => floatval($i['amount'] - ($i['discount'] ?? 0)), $invoices));
-                $total_lunas_amt = array_sum(array_map(fn($i) => $i['status'] === 'Lunas' ? floatval($i['amount'] - ($i['discount'] ?? 0)) : floatval($i['paid_amount'] ?? 0), $invoices));
                 $total_belum = array_sum(array_map(fn($i) => max(0, floatval($i['amount'] - ($i['discount'] ?? 0)) - floatval($i['paid_amount'] ?? 0)), $belum));
             ?>
             <div class="portal-summary-grid">
                 <div class="glass-panel" style="padding:16px; text-align:center;">
-                    <div style="font-size:16px; font-weight:800; color:var(--stat-value-color);">Rp <?= number_format($total_all_amt, 0, ',', '.') ?></div>
-                    <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Total Tagihan (<?= $total_inv ?>)</div>
+                    <div style="font-size:16px; font-weight:800; color:var(--stat-value-color);">Rp <?= number_format($customer['monthly_fee'], 0, ',', '.') ?></div>
+                    <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Bulanan Paket · <?= htmlspecialchars($customer['package_name'] ?: 'Paket aktif') ?></div>
                 </div>
                 <div class="glass-panel" style="padding:16px; text-align:center;">
-                    <div style="font-size:16px; font-weight:800; color:var(--success);">Rp <?= number_format($total_lunas_amt, 0, ',', '.') ?></div>
-                    <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Terbayar (<?= count($lunas) ?> lunas)</div>
-                </div>
-                <div class="glass-panel" style="padding:16px; text-align:center;">
-                    <div style="font-size:16px; font-weight:800; color:var(--danger);">Rp <?= number_format($total_belum, 0, ',', '.') ?></div>
-                    <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Sisa Tunggakan (<?= count($belum) ?>)</div>
+                    <div style="font-size:16px; font-weight:800; color:<?= $total_belum > 0 ? 'var(--danger)' : 'var(--success)' ?>;">Rp <?= number_format($total_belum, 0, ',', '.') ?></div>
+                    <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;"><?= $total_belum > 0 ? 'Tunggakan (' . count($belum) . ' tagihan belum lunas)' : 'Tidak ada tunggakan' ?></div>
                 </div>
             </div>
 
@@ -267,7 +259,15 @@ $pwa_code = $customer ? (string) ($customer['customer_code'] ?: $customer['id'])
 
             <!-- Daftar Tagihan -->
             <div class="glass-panel" style="padding:20px;">
-                <h4 style="margin-bottom:15px;"><i class="fas fa-file-invoice-dollar"></i> Riwayat Tagihan</h4>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:15px;">
+                    <h4 style="margin:0;"><i class="fas fa-file-invoice-dollar"></i> Riwayat Tagihan</h4>
+                    <?php if(count($invoices) > 0): ?>
+                    <div style="display:flex; gap:6px; align-items:center; font-size:11px;">
+                        <span class="badge badge-success" style="font-size:10px;"><?= count($lunas) ?> Lunas</span>
+                        <span class="badge" style="background:rgba(239,68,68,0.15); color:var(--danger); border:1px solid rgba(239,68,68,0.3); font-size:10px;"><?= count($belum) ?> Belum Lunas</span>
+                    </div>
+                    <?php endif; ?>
+                </div>
                 <?php foreach($invoices as $inv):
                     $net_inv = floatval($inv['amount'] - ($inv['discount'] ?? 0));
                     $paid_inv = floatval($inv['paid_amount'] ?? 0);
