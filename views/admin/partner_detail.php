@@ -277,9 +277,9 @@ $pks_info = function_exists('partner_pks_status')
                     <label class="block">
                         <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Dasar omset</span>
                         <select name="omset_basis" class="form-control h-9">
-                            <option value="paid" <?= $levy_calc['omset_basis'] === 'paid' ? 'selected' : '' ?>>Omset terbayar (realisasi)</option>
-                            <option value="billed" <?= $levy_calc['omset_basis'] === 'billed' ? 'selected' : '' ?>>Total tagihan terbit</option>
+                            <option value="billed" <?= $levy_calc['omset_basis'] === 'billed' ? 'selected' : '' ?>>Tagihan terbit (lunas + belum lunas)</option>
                             <option value="mrr" <?= $levy_calc['omset_basis'] === 'mrr' ? 'selected' : '' ?>>Estimasi MRR pelanggan</option>
+                            <option value="paid" <?= $levy_calc['omset_basis'] === 'paid' ? 'selected' : '' ?>>Hanya omset terbayar</option>
                         </select>
                     </label>
                     <label class="block">

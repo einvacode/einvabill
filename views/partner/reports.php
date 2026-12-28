@@ -133,10 +133,39 @@ try {
         if ($rep_cust) {
             $cfg_rep = partner_levy_get_config($rep_cust);
             $bw_rep = max(0.0, (float)($rep_cust['monthly_fee'] ?? 0));
-            $bhp_rep = $cfg_rep['bhp_active'] ? round((float)$total_collected * ($cfg_rep['bhp_rate'] / 100.0)) : 0.0;
-            $uso_rep = $cfg_rep['uso_active'] ? round((float)$total_collected * ($cfg_rep['uso_rate'] / 100.0)) : 0.0;
+            $q_billed_rep = $db->prepare("
+                SELECT COALESCE(SUM(MAX(0, i.amount - COALESCE(i.discount, 0))), 0)
+                FROM invoices i
+                JOIN customers c ON i.customer_id = c.id
+                WHERE i.due_date BETWEEN ? AND ? AND c.type = 'customer' $scope_where
+            ");
+            $q_billed_rep->execute([$date_from, $date_to]);
+            $billed_rep = (float)$q_billed_rep->fetchColumn();
+
+            $used_mrr_fb = false;
+            if ($cfg_rep['omset_basis'] === 'billed') {
+                if ($billed_rep > 0) {
+                    $omset_rep = $billed_rep;
+                } elseif ((float)$est_mrr > 0) {
+                    $omset_rep = (float)$est_mrr;
+                    $used_mrr_fb = true;
+                } else {
+                    $omset_rep = 0.0;
+                }
+            } elseif ($cfg_rep['omset_basis'] === 'mrr') {
+                $omset_rep = (float)$est_mrr;
+            } else {
+                $omset_rep = (float)$total_collected;
+            }
+
+            $basis_rep_label = partner_levy_basis_label($cfg_rep['omset_basis'])
+                . ($used_mrr_fb ? ' — fallback MRR (tagihan belum terbit)' : '');
+            $bhp_rep = $cfg_rep['bhp_active'] ? round($omset_rep * ($cfg_rep['bhp_rate'] / 100.0)) : 0.0;
+            $uso_rep = $cfg_rep['uso_active'] ? round($omset_rep * ($cfg_rep['uso_rate'] / 100.0)) : 0.0;
             $partner_levy_rep = [
                 'cfg' => $cfg_rep,
+                'omset' => round($omset_rep),
+                'basis_label' => $basis_rep_label,
                 'bw' => round($bw_rep),
                 'bhp' => $bhp_rep,
                 'uso' => $uso_rep,
@@ -211,7 +240,7 @@ try {
     <div class="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
             <h3 class="m-0 text-[15px] font-bold">Ringkasan Kewajiban ke ISP (Periode Terpilih)</h3>
-            <p class="m-0 mt-0.5 text-xs text-muted-foreground">BHP &amp; USO dihitung dari pendapatan terkumpul periode <?= htmlspecialchars($date_from) ?> s/d <?= htmlspecialchars($date_to) ?>, diakumulasikan dengan komitmen bandwidth bulanan.</p>
+            <p class="m-0 mt-0.5 text-xs text-muted-foreground">Dasar: <strong><?= htmlspecialchars($partner_levy_rep['basis_label']) ?></strong> (<?= partner_levy_rp($partner_levy_rep['omset']) ?>) periode <?= htmlspecialchars($date_from) ?> s/d <?= htmlspecialchars($date_to) ?>, diakumulasikan dengan komitmen bandwidth tetap.</p>
         </div>
         <a href="index.php?page=partner_isp_invoices" class="ui-btn ui-btn-sm ui-btn-outline">Lihat tagihan ISP</a>
     </div>

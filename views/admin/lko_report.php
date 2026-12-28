@@ -14,8 +14,9 @@ $month = $_GET['month'] ?? 'all';
 if ($month !== 'all' && !preg_match('/^(0?[1-9]|1[0-2])$/', $month)) $month = 'all';
 $bhp_rate = isset($_GET['bhp_rate']) ? max(0.0, min(100.0, floatval(str_replace(',', '.', (string)$_GET['bhp_rate'])))) : 0.5;
 $uso_rate = isset($_GET['uso_rate']) ? max(0.0, min(100.0, floatval(str_replace(',', '.', (string)$_GET['uso_rate'])))) : 1.25;
+$basis = (($_GET['basis'] ?? 'billed') === 'paid') ? 'paid' : 'billed';
 
-$lko = lko_build_report($db, $tenant_id, $year, $month, $bhp_rate, $uso_rate);
+$lko = lko_build_report($db, $tenant_id, $year, $month, $bhp_rate, $uso_rate, $basis);
 $t = $lko['totals'];
 $sub = $lko['subscribers'];
 $comp = $lko['company'];
@@ -32,6 +33,7 @@ if (($_GET['action'] ?? '') === 'export_csv') {
     fputcsv($out, ['Penyelenggara ISP', $comp['company_name'] ?? '']);
     fputcsv($out, ['No. Izin Komdigi / NIB', $comp['isp_license_number'] ?? '-']);
     fputcsv($out, ['Periode', $lko['period_label']]);
+    fputcsv($out, ['Basis Pendapatan', $lko['basis_label']]);
     fputcsv($out, ['Tarif BHP (%)', $lko['bhp_rate']]);
     fputcsv($out, ['Tarif USO (%)', $lko['uso_rate']]);
     fputcsv($out, []);
@@ -108,6 +110,7 @@ $export_qs = http_build_query([
     'month' => $lko['month'],
     'bhp_rate' => $bhp_rate,
     'uso_rate' => $uso_rate,
+    'basis' => $basis,
 ]);
 ?>
 <style>
@@ -128,7 +131,7 @@ $export_qs = http_build_query([
         <?php if (!empty($comp['company_address'])): ?> &middot; <?= htmlspecialchars($comp['company_address']) ?><?php endif; ?>
     </div>
     <div class="mt-2 text-base font-bold">Laporan Kegiatan Operasional (LKO) &amp; Rekap PNBP BHP/USO — <?= htmlspecialchars($lko['period_label']) ?></div>
-    <div class="text-[11px] text-muted-foreground">Dicetak pada <?= date('d/m/Y H:i') ?> WIB &middot; Tarif BHP <?= partner_levy_fmt_rate($bhp_rate) ?>% &middot; Tarif USO <?= partner_levy_fmt_rate($uso_rate) ?>%</div>
+    <div class="text-[11px] text-muted-foreground">Dicetak pada <?= date('d/m/Y H:i') ?> WIB &middot; Basis: <?= htmlspecialchars($lko['basis_label']) ?> &middot; Tarif BHP <?= partner_levy_fmt_rate($bhp_rate) ?>% &middot; Tarif USO <?= partner_levy_fmt_rate($uso_rate) ?>%</div>
 </div>
 
 <!-- Page Header -->
@@ -151,7 +154,7 @@ $export_qs = http_build_query([
 </div>
 
 <!-- Filter Bar -->
-<form method="GET" class="no-print ui-card mb-5 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[120px_180px_120px_120px_auto] lg:items-end">
+<form method="GET" class="no-print ui-card mb-5 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[110px_170px_190px_110px_110px_auto] lg:items-end">
     <input type="hidden" name="page" value="admin_lko_report">
     <label class="block">
         <span class="mb-1 block text-xs font-medium text-muted-foreground">Tahun</span>
@@ -168,6 +171,13 @@ $export_qs = http_build_query([
             <?php for ($m = 1; $m <= 12; $m++): $mm = str_pad((string)$m, 2, '0', STR_PAD_LEFT); ?>
                 <option value="<?= $mm ?>" <?= $lko['month'] === $mm ? 'selected' : '' ?>><?= lko_month_name($m) ?></option>
             <?php endfor; ?>
+        </select>
+    </label>
+    <label class="block">
+        <span class="mb-1 block text-xs font-medium text-muted-foreground">Basis Pendapatan</span>
+        <select name="basis" class="form-control">
+            <option value="billed" <?= $basis === 'billed' ? 'selected' : '' ?>>Tagihan terbit (Lunas+Belum)</option>
+            <option value="paid" <?= $basis === 'paid' ? 'selected' : '' ?>>Realisasi bayar (Kas masuk)</option>
         </select>
     </label>
     <label class="block">
@@ -219,7 +229,7 @@ $export_qs = http_build_query([
 <section class="ui-card mb-5 overflow-hidden">
     <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
         <h3 class="m-0 text-[15px] font-bold">Rekap Bulanan LKO &amp; PNBP (BHP / USO)</h3>
-        <p class="m-0 text-xs text-muted-foreground">Berdasarkan realisasi pembayaran diterima per bulan pada <?= htmlspecialchars($lko['period_label']) ?>.</p>
+        <p class="m-0 text-xs text-muted-foreground">Berdasarkan <strong><?= htmlspecialchars(strtolower($lko['basis_label'])) ?></strong> pada <?= htmlspecialchars($lko['period_label']) ?>.</p>
     </div>
     <div class="overflow-x-auto">
         <table class="w-full border-collapse text-sm">

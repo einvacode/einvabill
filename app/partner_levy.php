@@ -10,15 +10,15 @@
 /** Normalize omset basis selector to a supported key. */
 function partner_levy_normalize_basis(?string $basis): string {
     $b = strtolower(trim((string)$basis));
-    return in_array($b, ['paid', 'billed', 'mrr'], true) ? $b : 'paid';
+    return in_array($b, ['billed', 'mrr', 'paid'], true) ? $b : 'billed';
 }
 
 /** Human-readable label for an omset basis key. */
 function partner_levy_basis_label(string $basis): string {
     return [
-        'paid'   => 'Omset terbayar (realisasi)',
-        'billed' => 'Total tagihan terbit',
+        'billed' => 'Tagihan terbit (lunas + belum lunas)',
         'mrr'    => 'Estimasi MRR pelanggan aktif',
+        'paid'   => 'Hanya omset terbayar',
     ][partner_levy_normalize_basis($basis)];
 }
 
@@ -53,7 +53,7 @@ function partner_levy_get_config(array $row): array {
         'uso_active'  => !empty($row['uso_active']) ? 1 : 0,
         'bhp_rate'    => max(0.0, min(100.0, $bhp_rate)),
         'uso_rate'    => max(0.0, min(100.0, $uso_rate)),
-        'omset_basis' => partner_levy_normalize_basis($row['omset_basis'] ?? 'paid'),
+        'omset_basis' => partner_levy_normalize_basis($row['omset_basis'] ?? 'billed'),
     ];
 }
 
@@ -139,9 +139,26 @@ function partner_levy_calculate(
 
     $metrics = $precomputed_metrics ?? partner_omset_metrics($db, $tenant_id, $pid, $period);
     $is_manual = ($manual_omset !== null && $manual_omset >= 0);
-    $omset = $is_manual
-        ? round((float)$manual_omset, 2)
-        : (float)($metrics[$cfg['omset_basis']] ?? 0.0);
+    $used_mrr_fallback = false;
+    if ($is_manual) {
+        $omset = round((float)$manual_omset, 2);
+    } elseif ($cfg['omset_basis'] === 'billed') {
+        if ((float)($metrics['billed'] ?? 0) > 0) {
+            $omset = (float)$metrics['billed'];
+        } elseif ((float)($metrics['mrr'] ?? 0) > 0) {
+            $omset = (float)$metrics['mrr'];
+            $used_mrr_fallback = true;
+        } else {
+            $omset = 0.0;
+        }
+    } else {
+        $omset = (float)($metrics[$cfg['omset_basis']] ?? 0.0);
+    }
+
+    $basis_label = partner_levy_basis_label($cfg['omset_basis']);
+    if ($used_mrr_fallback) {
+        $basis_label .= ' — fallback MRR (tagihan belum terbit)';
+    }
 
     $bhp_amount = $cfg['bhp_active'] ? round($omset * ($cfg['bhp_rate'] / 100.0)) : 0.0;
     $uso_amount = $cfg['uso_active'] ? round($omset * ($cfg['uso_rate'] / 100.0)) : 0.0;
@@ -178,7 +195,8 @@ function partner_levy_calculate(
         'bhp_rate'          => $cfg['bhp_rate'],
         'uso_rate'          => $cfg['uso_rate'],
         'omset_basis'       => $cfg['omset_basis'],
-        'omset_basis_label' => partner_levy_basis_label($cfg['omset_basis']),
+        'omset_basis_label' => $basis_label,
+        'used_mrr_fallback' => $used_mrr_fallback,
         'metrics'           => $metrics,
         'omset'             => $omset,
         'is_manual_omset'   => $is_manual,

@@ -134,7 +134,7 @@ if ($action === 'add' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $uso_active = isset($_POST['uso_active']) ? 1 : 0;
     $bhp_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['bhp_rate'] ?? 0.5)))));
     $uso_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['uso_rate'] ?? 1.25)))));
-    $omset_basis = function_exists('partner_levy_normalize_basis') ? partner_levy_normalize_basis($_POST['omset_basis'] ?? 'paid') : 'paid';
+    $omset_basis = function_exists('partner_levy_normalize_basis') ? partner_levy_normalize_basis($_POST['omset_basis'] ?? 'billed') : 'billed';
     $pks_number = trim((string)($_POST['pks_number'] ?? ''));
     $pks_start_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($_POST['pks_start_date'] ?? ''))) ? trim((string)$_POST['pks_start_date']) : '';
     $pks_end_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($_POST['pks_end_date'] ?? ''))) ? trim((string)$_POST['pks_end_date']) : '';
@@ -215,7 +215,7 @@ if ($action === 'update' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $uso_active = isset($_POST['uso_active']) ? 1 : 0;
     $bhp_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['bhp_rate'] ?? 0.5)))));
     $uso_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['uso_rate'] ?? 1.25)))));
-    $omset_basis = function_exists('partner_levy_normalize_basis') ? partner_levy_normalize_basis($_POST['omset_basis'] ?? 'paid') : 'paid';
+    $omset_basis = function_exists('partner_levy_normalize_basis') ? partner_levy_normalize_basis($_POST['omset_basis'] ?? 'billed') : 'billed';
     $pks_number = trim((string)($_POST['pks_number'] ?? ''));
     $pks_start_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($_POST['pks_start_date'] ?? ''))) ? trim((string)$_POST['pks_start_date']) : '';
     $pks_end_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($_POST['pks_end_date'] ?? ''))) ? trim((string)$_POST['pks_end_date']) : '';
@@ -1388,7 +1388,7 @@ document.addEventListener("DOMContentLoaded", function() {
     } else {
         $u_role = app_scope_role();
         $default_type = ($u_role === 'partner') ? 'customer' : ($_GET['type'] ?? 'customer');
-        $c = ['type'=>$default_type, 'registration_date'=>date('Y-m-d'), 'billing_date'=>'', 'router_id'=>0, 'pppoe_name'=>'', 'name'=>'', 'address'=>'', 'contact'=>'', 'package_name'=>'', 'monthly_fee'=>'', 'ip_address'=>'', 'area'=>'', 'ppn_active'=>0, 'bhp_active'=>0, 'uso_active'=>0, 'bhp_rate'=>0.5, 'uso_rate'=>1.25, 'omset_basis'=>'paid', 'pks_number'=>'', 'pks_start_date'=>'', 'pks_end_date'=>''];
+        $c = ['type'=>$default_type, 'registration_date'=>date('Y-m-d'), 'billing_date'=>'', 'router_id'=>0, 'pppoe_name'=>'', 'name'=>'', 'address'=>'', 'contact'=>'', 'package_name'=>'', 'monthly_fee'=>'', 'ip_address'=>'', 'area'=>'', 'ppn_active'=>0, 'bhp_active'=>0, 'uso_active'=>0, 'bhp_rate'=>0.5, 'uso_rate'=>1.25, 'omset_basis'=>'billed', 'pks_number'=>'', 'pks_start_date'=>'', 'pks_end_date'=>''];
     }
 ?>
 <div class="ui-card mx-auto max-w-2xl p-5 sm:p-6">
@@ -1558,11 +1558,11 @@ document.addEventListener("DOMContentLoaded", function() {
                 </label>
                 <label class="block">
                     <span class="mb-1 block text-xs font-medium text-muted-foreground">Dasar omset</span>
-                    <?php $ob = $c['omset_basis'] ?? 'paid'; ?>
+                    <?php $ob = $c['omset_basis'] ?? 'billed'; ?>
                     <select name="omset_basis" class="form-control">
-                        <option value="paid" <?= $ob === 'paid' ? 'selected' : '' ?>>Omset terbayar</option>
-                        <option value="billed" <?= $ob === 'billed' ? 'selected' : '' ?>>Tagihan terbit</option>
+                        <option value="billed" <?= $ob === 'billed' ? 'selected' : '' ?>>Tagihan terbit (lunas + belum lunas)</option>
                         <option value="mrr" <?= $ob === 'mrr' ? 'selected' : '' ?>>Estimasi MRR</option>
+                        <option value="paid" <?= $ob === 'paid' ? 'selected' : '' ?>>Hanya omset terbayar</option>
                     </select>
                 </label>
             </div>

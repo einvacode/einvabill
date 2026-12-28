@@ -16,7 +16,7 @@ if ($req_action === 'save_levy_settings' && $_SERVER['REQUEST_METHOD'] === 'POST
     $uso_active = !empty($_POST['uso_active']) ? 1 : 0;
     $bhp_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['bhp_rate'] ?? 0.5)))));
     $uso_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['uso_rate'] ?? 1.25)))));
-    $omset_basis = function_exists('partner_levy_normalize_basis') ? partner_levy_normalize_basis($_POST['omset_basis'] ?? 'paid') : 'paid';
+    $omset_basis = function_exists('partner_levy_normalize_basis') ? partner_levy_normalize_basis($_POST['omset_basis'] ?? 'billed') : 'billed';
     $has_pks_fields = array_key_exists('pks_number', $_POST) || array_key_exists('pks_start_date', $_POST) || array_key_exists('pks_end_date', $_POST);
     $pks_number = trim((string)($_POST['pks_number'] ?? ''));
     $pks_start_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($_POST['pks_start_date'] ?? ''))) ? trim((string)$_POST['pks_start_date']) : '';
@@ -82,7 +82,7 @@ $partners = $db->prepare("SELECT c.id AS customer_id, c.name AS pop_name, c.cust
     FROM customers c LEFT JOIN users u ON u.customer_id = c.id AND u.role = 'partner' AND u.tenant_id = :t
     WHERE c.type = 'partner' AND c.tenant_id = :t
     UNION ALL
-    SELECT NULL, NULL, NULL, NULL, 0, NULL, NULL, 0, 0, 0.5, 1.25, 'paid', NULL, NULL, NULL, u.id, u.name FROM users u
+    SELECT NULL, NULL, NULL, NULL, 0, NULL, NULL, 0, 0, 0.5, 1.25, 'billed', NULL, NULL, NULL, u.id, u.name FROM users u
     WHERE u.role = 'partner' AND u.tenant_id = :t
       AND (u.customer_id IS NULL OR u.customer_id NOT IN (SELECT id FROM customers WHERE type = 'partner' AND tenant_id = :t))
     ORDER BY 2, 17");

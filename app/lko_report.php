@@ -14,12 +14,14 @@ function lko_month_name(int $m): string {
 }
 
 /**
- * Build consolidated LKO Komdigi report for a tenant, year, and month ('all' or '01'..'12').
+ * Build consolidated LKO Komdigi report for a tenant, year, month ('all' or '01'..'12'),
+ * and revenue basis ('billed' = all issued invoices paid+unpaid, default; 'paid' = cash collected).
  */
-function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'all', float $bhp_rate = 0.5, float $uso_rate = 1.25): array {
+function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'all', float $bhp_rate = 0.5, float $uso_rate = 1.25, string $basis = 'billed'): array {
     $year = max(2020, min(2100, $year));
     $bhp_rate = max(0.0, min(100.0, $bhp_rate));
     $uso_rate = max(0.0, min(100.0, $uso_rate));
+    $basis = ($basis === 'paid') ? 'paid' : 'billed';
     $month_clean = ($month !== 'all' && preg_match('/^(0?[1-9]|1[0-2])$/', $month))
         ? str_pad((string)(int)$month, 2, '0', STR_PAD_LEFT)
         : 'all';
@@ -71,24 +73,35 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
         ];
     }
 
-    // Fetch all payments in the selected year (filtered by month in PHP for exact bucket alignment)
+    // Fetch revenue rows in the selected year according to basis ('billed' = lunas + belum lunas; 'paid' = cash collected)
     $year_prefix = sprintf('%04d-%%', $year);
-    $st_pay = $db->prepare("
-        SELECT p.amount, p.payment_date, i.created_via, i.tenant_id AS inv_tenant,
-               c.id AS cust_id, c.type AS cust_type, c.created_by AS cust_owner
-        FROM payments p
-        JOIN invoices i ON i.id = p.invoice_id
-        JOIN customers c ON c.id = i.customer_id
-        WHERE i.tenant_id = ? AND p.payment_date LIKE ?
-    ");
-    $st_pay->execute([$tenant_id, $year_prefix]);
-    $payments = $st_pay->fetchAll(PDO::FETCH_ASSOC);
+    if ($basis === 'billed') {
+        $st_rev = $db->prepare("
+            SELECT MAX(0, i.amount - COALESCE(i.discount, 0)) AS amount, i.due_date AS txn_date,
+                   i.created_via, i.tenant_id AS inv_tenant,
+                   c.id AS cust_id, c.type AS cust_type, c.created_by AS cust_owner
+            FROM invoices i
+            JOIN customers c ON c.id = i.customer_id
+            WHERE i.tenant_id = ? AND i.due_date LIKE ?
+        ");
+    } else {
+        $st_rev = $db->prepare("
+            SELECT p.amount, p.payment_date AS txn_date, i.created_via, i.tenant_id AS inv_tenant,
+                   c.id AS cust_id, c.type AS cust_type, c.created_by AS cust_owner
+            FROM payments p
+            JOIN invoices i ON i.id = p.invoice_id
+            JOIN customers c ON c.id = i.customer_id
+            WHERE i.tenant_id = ? AND p.payment_date LIKE ?
+        ");
+    }
+    $st_rev->execute([$tenant_id, $year_prefix]);
+    $rev_rows = $st_rev->fetchAll(PDO::FETCH_ASSOC);
 
-    $partner_rev_by_owner = []; // partner users.id => paid revenue in period
-    $pop_rev_by_cid = [];       // partner customers.id => paid revenue in period
+    $partner_rev_by_owner = []; // partner users.id => revenue in period
+    $pop_rev_by_cid = [];       // partner customers.id => revenue in period
 
-    foreach ($payments as $row) {
-        $ym = substr((string)$row['payment_date'], 0, 7);
+    foreach ($rev_rows as $row) {
+        $ym = substr((string)$row['txn_date'], 0, 7);
         if (!isset($monthly[$ym])) continue;
 
         $amt = (float)$row['amount'];
@@ -253,6 +266,8 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
         'period_label' => $period_label,
         'bhp_rate' => $bhp_rate,
         'uso_rate' => $uso_rate,
+        'basis' => $basis,
+        'basis_label' => $basis === 'billed' ? 'Tagihan terbit (lunas + belum lunas)' : 'Realisasi bayar (kas masuk)',
         'totals' => $totals,
         'monthly' => array_values($monthly),
         'partners' => $partners_compliance,
