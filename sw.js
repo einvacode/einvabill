@@ -13,7 +13,7 @@
  * Bump VERSION whenever the shell files change; old caches are dropped on
  * activate.
  */
-const VERSION = 'einvabill-shell-v5';
+const VERSION = 'einvabill-shell-v6';
 const CDN_CACHE = 'einvabill-cdn-v1';
 const ALLOWED_CACHES = new Set([VERSION, CDN_CACHE]);
 const ALLOWED_CDN_HOSTS = new Set([
@@ -27,6 +27,8 @@ const SHELL = [
   'public/style.css',
   'public/ui.css',
   'public/tw-app.css',
+  'public/eb-icons.css',
+  'public/eb-icons.js',
   'public/icons/icon-192.png',
   'public/icons/icon-512.png',
   'public/icons/apple-touch-icon.png',
@@ -94,8 +96,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Versioned CSS, PWA icons, and timestamped company logos: CacheFirst for exact URL.
-  const isVersionedAsset = /\/public\/(icons\/[^/]+\.png|[^/]+\.css|uploads\/logo[^/]*\.(jpe?g|png|webp|svg))$/i.test(url.pathname);
+  // Versioned CSS/JS, PWA icons, and timestamped company logos: CacheFirst for exact URL.
+  const isVersionedAsset = /\/public\/(icons\/[^/]+\.png|[^/]+\.(?:css|js)|uploads\/logo[^/]*\.(jpe?g|png|webp|svg))$/i.test(url.pathname);
   if (isVersionedAsset) {
     event.respondWith(
       caches.open(VERSION).then(async (cache) => {

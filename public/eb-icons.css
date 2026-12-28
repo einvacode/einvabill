@@ -1,0 +1,61 @@
+/* EinvaBill local geometric stroke SVG icon system (replaces Font Awesome CDN). */
+i.fas,
+i.far,
+i.fab,
+i.fa-solid,
+i.fa-regular,
+i.fa-brands,
+.eb-ico-host {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: -0.14em;
+  line-height: 1;
+  font-style: normal;
+  min-width: 1em;
+  min-height: 1em;
+}
+
+.eb-ico {
+  width: 1em;
+  height: 1em;
+  display: block;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.eb-ico .ico-accent {
+  fill: none;
+  stroke: none;
+}
+
+.bento-icon .eb-ico .ico-accent,
+.eb-ico-duotone .eb-ico .ico-accent {
+  fill: currentColor;
+  opacity: 0.14;
+}
+
+/* Standard sizing & motion helpers kept compatible with existing views */
+.fa-fw { width: 1.25em; }
+.fa-xs { font-size: 0.75em; }
+.fa-sm { font-size: 0.875em; }
+.fa-lg { font-size: 1.25em; }
+.fa-2x { font-size: 2em; }
+.fa-3x { font-size: 3em; }
+.fa-4x { font-size: 4em; }
+
+.fa-spin {
+  animation: eb-ico-spin 0.85s linear infinite;
+}
+
+.fa-pulse {
+  animation: eb-ico-spin 1s steps(8) infinite;
+}
+
+@keyframes eb-ico-spin {
+  to { transform: rotate(360deg); }
+}

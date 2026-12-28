@@ -311,7 +311,7 @@ try {
     <a href="index.php?page=admin_new_customers" class="bento-card bento-card-link bento-tone-signal col-span-1 md:col-span-3 xl:col-span-3 p-4 justify-between gap-3">
         <div class="flex items-start justify-between gap-2">
             <span class="min-w-0 text-xs font-semibold text-muted-foreground">Pelanggan baru</span>
-            <span class="bento-icon bg-signal-soft text-signal"><i class="fas fa-star"></i></span>
+            <span class="bento-icon bg-signal-soft text-signal"><i class="fas fa-user-plus"></i></span>
         </div>
         <div id="stat-baru-count" class="bento-value-lg text-signal"><?= number_format($new_customers_month, 0) ?></div>
         <div class="text-xs text-muted-foreground">Registrasi bulan berjalan</div>
@@ -356,7 +356,7 @@ try {
     <section class="bento-card lg:col-span-7 p-4">
         <div class="mb-3 flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-                <span class="bento-icon bg-primary-soft text-primary" style="width:1.75rem;height:1.75rem;border-radius:0.5rem;font-size:0.75rem;"><i class="fas fa-bolt"></i></span>
+                <span class="bento-icon bg-primary-soft text-primary" style="width:1.75rem;height:1.75rem;border-radius:0.5rem;font-size:0.875rem;"><i class="fas fa-sliders-h"></i></span>
                 <h3 class="m-0 text-sm font-bold">Aksi cepat</h3>
             </div>
             <span class="text-[11px] text-muted-foreground">Pintasan operasional harian</span>

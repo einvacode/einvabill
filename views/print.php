@@ -734,7 +734,7 @@ $autoprint = ($_GET['autoprint'] ?? '1') !== '0';
 
             <?php if($tunggakan > 0): ?>
             <div style="margin-top:15px; padding:10px; background:rgba(239, 68, 68, 0.05); border:1px solid rgba(239, 68, 68, 0.2); border-radius:6px; color:#ef4444; font-size:12px;">
-                <strong><i class="fas fa-exclamation-triangle"></i> CATATAN:</strong> Terdapat tunggakan <strong><?= $tunggakan_bulan; ?> Bulan</strong> sebelumnya (Rp <?= number_format($tunggakan, 0, ',', '.') ?>). Dokumen ini mengacu pada satu periode tagihan berjalan.
+                <strong><svg style="width:13px;height:13px;vertical-align:-2px;margin-right:3px;display:inline-block;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18.5A2 2 0 0 0 3.5 21.5h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4.5M12 17h.01"/></svg> CATATAN:</strong> Terdapat tunggakan <strong><?= $tunggakan_bulan; ?> Bulan</strong> sebelumnya (Rp <?= number_format($tunggakan, 0, ',', '.') ?>). Dokumen ini mengacu pada satu periode tagihan berjalan.
             </div>
             <?php endif; ?>
 

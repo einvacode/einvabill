@@ -8,7 +8,7 @@
     <title>Masuk<?= !empty($__login_company) ? " · " . htmlspecialchars($__login_company) : "" ?></title>
 <?= pwa_head_tags() ?>
     <link rel="stylesheet" href="<?= asset_url('public/style.css') ?>">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="<?= asset_url('public/eb-icons.css') ?>">
     <style>
         .login-box {
             padding: 50px 40px;
@@ -88,6 +88,7 @@
                 </div>
             </div>
         </div>
+<script src="<?= asset_url('public/eb-icons.js') ?>"></script>
 <?= pwa_script() ?>
 </body>
 </html>

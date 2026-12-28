@@ -220,7 +220,8 @@
     height: 2.25rem;
     border-radius: 0.75rem;
     flex-shrink: 0;
-    font-size: 0.875rem;
+    font-size: 1rem;
+    border: 1px solid rgb(var(--c-border) / 0.65);
   }
   .bento-subtile {
     border-radius: 0.75rem;

@@ -108,8 +108,7 @@ function nav_heading(string $text): string {
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"></noscript>
     <link rel="stylesheet" href="<?= asset_url('public/style.css') ?>">
     <link rel="stylesheet" href="<?= asset_url('public/ui.css') ?>">
-    <link rel="preload" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
-    <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css"></noscript>
+    <link rel="stylesheet" href="<?= asset_url('public/eb-icons.css') ?>">
     <link rel="stylesheet" href="<?= asset_url('public/tw-app.css') ?>">
     <script>
         // Global WhatsApp API Constants (Available to all sub-views)
@@ -837,6 +836,7 @@ window.closeImagePreview = () => { const m = document.getElementById('globalImag
     })();
     </script>
 <?php endif; ?>
+<script src="<?= asset_url('public/eb-icons.js') ?>"></script>
 <?= pwa_script() ?>
 </body>
 </html>
