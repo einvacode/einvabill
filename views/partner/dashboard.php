@@ -21,6 +21,15 @@ $sort_date = $_GET['sort_date'] ?? 'desc';
 
 // Fetch current user brand/settings
 $me = $db->query("SELECT * FROM users WHERE id = $user_id AND tenant_id = $tenant_id")->fetch();
+$partner_default_area = trim((string)($me['area'] ?? ''));
+if ($partner_cid > 0) {
+    $st_parea = $db->prepare("SELECT area, name FROM customers WHERE id = ? AND tenant_id = ? LIMIT 1");
+    $st_parea->execute([$partner_cid, $tenant_id]);
+    $parea_row = $st_parea->fetch(PDO::FETCH_ASSOC);
+    if ($parea_row) {
+        $partner_default_area = trim((string)($parea_row['area'] ?? '')) ?: ($partner_default_area ?: trim((string)($parea_row['name'] ?? '')));
+    }
+}
 $settings = $db->query("SELECT company_name, wa_template, wa_template_paid, site_url, bank_account FROM settings WHERE tenant_id = $tenant_id")->fetch();
 if (!$settings) {
     $settings = $db->query("SELECT company_name, wa_template, wa_template_paid, site_url, bank_account FROM settings WHERE id = 1")->fetch();
@@ -44,6 +53,9 @@ if (isset($_GET['action']) && $_GET['action'] === 'add_customer' && $_SERVER['RE
     $registration_date = !empty($_POST['registration_date']) ? $_POST['registration_date'] : date('Y-m-d');
     $billing_date = max(1, min(28, intval($_POST['billing_date'] ?? 1)));
     $area = trim((string)($_POST['area'] ?? ''));
+    if ($area === '' && $partner_default_area !== '') {
+        $area = $partner_default_area;
+    }
     $ppn_active = isset($_POST['ppn_active']) ? 1 : 0;
     $bhp_active = isset($_POST['bhp_active']) ? 1 : 0;
     $uso_active = isset($_POST['uso_active']) ? 1 : 0;
@@ -1250,6 +1262,10 @@ window.PartnerPage = (function(){
                     <label class="block">
                         <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal registrasi</span>
                         <input type="date" name="registration_date" value="<?= date('Y-m-d') ?>" class="form-control w-full" required>
+                    </label>
+                    <label class="block sm:col-span-2">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Area / wilayah</span>
+                        <input type="text" name="area" class="form-control w-full" value="<?= htmlspecialchars($partner_default_area) ?>" placeholder="Contoh: POP Sumberjo / Kec. Sumberjo">
                     </label>
                     <label class="block sm:col-span-2">
                         <span class="mb-1 block text-xs font-medium text-muted-foreground">Alamat lengkap</span>

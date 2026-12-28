@@ -35,15 +35,17 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
     $company_row = $company->fetch(PDO::FETCH_ASSOC) ?: [];
 
     // Partner user accounts & linked POP customer IDs
-    $st_pu = $db->prepare("SELECT id, name, customer_id FROM users WHERE role = 'partner' AND tenant_id = ?");
+    $st_pu = $db->prepare("SELECT id, name, area, customer_id FROM users WHERE role = 'partner' AND tenant_id = ?");
     $st_pu->execute([$tenant_id]);
     $partner_users = $st_pu->fetchAll(PDO::FETCH_ASSOC);
 
     $partner_user_ids = [];
+    $partner_user_map = [];
     $linked_pop_map = []; // pop customer_id => user row
     foreach ($partner_users as $pu) {
         $uid = (int)$pu['id'];
         $partner_user_ids[$uid] = true;
+        $partner_user_map[$uid] = $pu;
         $cid = (int)($pu['customer_id'] ?? 0);
         if ($cid > 0 && !isset($linked_pop_map[$cid])) {
             $linked_pop_map[$cid] = $pu;
@@ -153,6 +155,38 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
     }
     unset($m);
 
+    // Fetch POP records early so partner end-customers inherit POP area / name when empty
+    $st_pops = $db->prepare("SELECT id, customer_code, name, area, monthly_fee, bhp_active, uso_active, bhp_rate, uso_rate, omset_basis, pks_number, pks_start_date, pks_end_date FROM customers WHERE tenant_id = ? AND type = 'partner' ORDER BY name ASC");
+    $st_pops->execute([$tenant_id]);
+    $pops = $st_pops->fetchAll(PDO::FETCH_ASSOC);
+
+    $partner_area_fallback = [];
+    foreach ($partner_users as $pu) {
+        $uid = (int)$pu['id'];
+        $u_area = trim((string)($pu['area'] ?? ''));
+        $u_name = trim((string)($pu['name'] ?? ''));
+        $partner_area_fallback[$uid] = $u_area !== '' ? $u_area : ($u_name !== '' ? $u_name : 'Tanpa Area');
+    }
+    foreach ($pops as $pop) {
+        $cid = (int)$pop['id'];
+        $linked_u = $linked_pop_map[$cid] ?? null;
+        if (!$linked_u) continue;
+        $uid = (int)$linked_u['id'];
+        $p_area = trim((string)($pop['area'] ?? ''));
+        $p_name = trim((string)($pop['name'] ?? ''));
+        $u_area = trim((string)($linked_u['area'] ?? ''));
+        $u_name = trim((string)($linked_u['name'] ?? ''));
+        if ($p_area !== '') {
+            $partner_area_fallback[$uid] = $p_area;
+        } elseif ($u_area !== '') {
+            $partner_area_fallback[$uid] = $u_area;
+        } elseif ($p_name !== '') {
+            $partner_area_fallback[$uid] = $p_name;
+        } elseif ($u_name !== '') {
+            $partner_area_fallback[$uid] = $u_name;
+        }
+    }
+
     // Subscriber distribution (retail + partner end-customers)
     $st_cust = $db->prepare("SELECT id, area, package_name, created_by FROM customers WHERE tenant_id = ? AND type = 'customer'");
     $st_cust->execute([$tenant_id]);
@@ -166,13 +200,21 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
 
     foreach ($all_cust as $c) {
         $owner = (int)($c['created_by'] ?? 0);
-        if ($owner > 0 && isset($partner_user_ids[$owner])) {
+        $is_partner_cust = ($owner > 0 && isset($partner_user_ids[$owner]));
+        if ($is_partner_cust) {
             $partner_cust_count++;
             $cust_count_by_owner[$owner] = ($cust_count_by_owner[$owner] ?? 0) + 1;
         } else {
             $retail_count++;
         }
-        $area = trim((string)($c['area'] ?? '')) ?: 'Tanpa Area';
+        $raw_area = trim((string)($c['area'] ?? ''));
+        if ($raw_area !== '') {
+            $area = $raw_area;
+        } elseif ($is_partner_cust) {
+            $area = $partner_area_fallback[$owner] ?? 'Tanpa Area';
+        } else {
+            $area = 'Tanpa Area';
+        }
         $pkg = trim((string)($c['package_name'] ?? '')) ?: 'Tanpa Paket';
         $area_dist[$area] = ($area_dist[$area] ?? 0) + 1;
         $pkg_dist[$pkg] = ($pkg_dist[$pkg] ?? 0) + 1;
@@ -181,10 +223,6 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
     arsort($pkg_dist);
 
     // Partner compliance rows (PKS status, omset, levy, elimination status)
-    $st_pops = $db->prepare("SELECT id, customer_code, name, monthly_fee, bhp_active, uso_active, bhp_rate, uso_rate, omset_basis, pks_number, pks_start_date, pks_end_date FROM customers WHERE tenant_id = ? AND type = 'partner' ORDER BY name ASC");
-    $st_pops->execute([$tenant_id]);
-    $pops = $st_pops->fetchAll(PDO::FETCH_ASSOC);
-
     $partners_compliance = [];
     $seen_user_ids = [];
     $pks_counts = ['active' => 0, 'expiring' => 0, 'expired' => 0, 'none' => 0];
