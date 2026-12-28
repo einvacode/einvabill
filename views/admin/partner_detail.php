@@ -7,11 +7,11 @@
 $pid = intval($_GET['id'] ?? 0);
 $cid = intval($_GET['cid'] ?? 0);
 if ($pid > 0) {
-    $st = $db->prepare("SELECT u.id, u.name, u.username, u.customer_id, c.name AS pop_name, c.customer_code AS pop_code, c.contact AS pop_contact, c.address AS pop_address, c.monthly_fee AS pop_fee, c.billing_date AS pop_billing_date
+    $st = $db->prepare("SELECT u.id, u.name, u.username, u.customer_id, c.name AS pop_name, c.customer_code AS pop_code, c.contact AS pop_contact, c.address AS pop_address, c.monthly_fee AS pop_fee, c.package_name AS pop_package, c.billing_date AS pop_billing_date, c.bhp_active, c.uso_active, c.bhp_rate, c.uso_rate, c.omset_basis
         FROM users u LEFT JOIN customers c ON c.id = u.customer_id WHERE u.id = ? AND u.role = 'partner' AND u.tenant_id = ?");
     $st->execute([$pid, $tenant_id]);
 } else {
-    $st = $db->prepare("SELECT u.id, COALESCE(u.name, c.name) AS name, u.username, c.id AS customer_id, c.name AS pop_name, c.customer_code AS pop_code, c.contact AS pop_contact, c.address AS pop_address, c.monthly_fee AS pop_fee, c.billing_date AS pop_billing_date
+    $st = $db->prepare("SELECT u.id, COALESCE(u.name, c.name) AS name, u.username, c.id AS customer_id, c.name AS pop_name, c.customer_code AS pop_code, c.contact AS pop_contact, c.address AS pop_address, c.monthly_fee AS pop_fee, c.package_name AS pop_package, c.billing_date AS pop_billing_date, c.bhp_active, c.uso_active, c.bhp_rate, c.uso_rate, c.omset_basis
         FROM customers c LEFT JOIN users u ON u.customer_id = c.id AND u.role = 'partner' AND u.tenant_id = ?
         WHERE c.id = ? AND c.type = 'partner' AND c.tenant_id = ?");
     $st->execute([$tenant_id, $cid, $tenant_id]);
@@ -76,6 +76,24 @@ $pop_paid = array_sum(array_map(fn($i) => $i['status'] === 'Lunas' ? ($i['amount
 
 $base_url = 'index.php?page=admin_partner_dashboard&action=detail&id=' . $pid;
 $fmt_date = fn($d) => $d ? date('d/m/Y', strtotime($d)) : '-';
+$pop_items_map = function_exists('partner_invoice_items_map')
+    ? partner_invoice_items_map($db, array_column($pop_invoices, 'id'))
+    : [];
+$levy_calc = function_exists('partner_levy_calculate')
+    ? partner_levy_calculate($db, $tenant_id, $partner, $pid, $period, null, [
+        'paid' => (float)$sum['paid'],
+        'unpaid' => (float)$sum['unpaid'],
+        'billed' => (float)$billed,
+        'mrr' => (float)$sum['mrr'],
+    ])
+    : null;
+$pd_msg = $_GET['msg'] ?? '';
+$levy_due_default = '';
+if ($period !== 'all' && !empty($partner['customer_id'])) {
+    $ld = (int)date('t', strtotime($period . '-01'));
+    $bd = min(max(1, (int)($partner['pop_billing_date'] ?: 10)), $ld);
+    $levy_due_default = $period . '-' . str_pad((string)$bd, 2, '0', STR_PAD_LEFT);
+}
 ?>
 
 <div>
@@ -107,6 +125,14 @@ $fmt_date = fn($d) => $d ? date('d/m/Y', strtotime($d)) : '-';
             </form>
         </div>
     </div>
+
+    <?php if ($pd_msg === 'levy_saved'): ?>
+        <div class="ui-card mb-4 p-4 text-sm"><span class="font-semibold text-signal">Tersimpan.</span> Pengaturan BHP &amp; USO mitra berhasil diperbarui.</div>
+    <?php elseif ($pd_msg === 'levy_ok'): ?>
+        <div class="ui-card mb-4 p-4 text-sm"><span class="font-semibold text-signal">Berhasil.</span> Tagihan akumulasi mitra (Bandwidth + BHP/USO) telah <?= (($_GET['mode'] ?? '') === 'updated') ? 'diperbarui' : 'diterbitkan' ?>.</div>
+    <?php elseif ($pd_msg === 'levy_err'): ?>
+        <div class="ui-card mb-4 border-danger/40 p-4 text-sm"><span class="font-semibold text-danger">Gagal.</span> <?= htmlspecialchars($_GET['err'] ?? 'Terjadi kesalahan.') ?></div>
+    <?php endif; ?>
 
     <div class="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div class="ui-card p-4 sm:p-5">
@@ -206,6 +232,74 @@ $fmt_date = fn($d) => $d ? date('d/m/Y', strtotime($d)) : '-';
         </section>
 
         <aside class="grid gap-5">
+            <?php if (!empty($partner['customer_id']) && $levy_calc): ?>
+            <section class="ui-card p-4 sm:p-5">
+                <h3 class="m-0 text-[15px] font-bold">BHP, USO &amp; Akumulasi Bandwidth</h3>
+                <p class="m-0 mt-1 text-xs text-muted-foreground">Dasar: <?= htmlspecialchars($levy_calc['omset_basis_label']) ?> (<?= rp($levy_calc['omset']) ?>).</p>
+
+                <dl class="m-0 mt-3 grid gap-2 text-xs">
+                    <div class="flex justify-between gap-2"><dt class="text-muted-foreground">Komitmen Bandwidth</dt><dd class="m-0 font-semibold tabular-nums"><?= rp($levy_calc['bandwidth_fee']) ?></dd></div>
+                    <div class="flex justify-between gap-2"><dt class="text-muted-foreground">BHP (<?= partner_levy_fmt_rate($levy_calc['bhp_rate']) ?>%)</dt><dd class="m-0 font-semibold tabular-nums"><?= $levy_calc['bhp_active'] ? rp($levy_calc['bhp_amount']) : 'Nonaktif' ?></dd></div>
+                    <div class="flex justify-between gap-2"><dt class="text-muted-foreground">USO (<?= partner_levy_fmt_rate($levy_calc['uso_rate']) ?>%)</dt><dd class="m-0 font-semibold tabular-nums"><?= $levy_calc['uso_active'] ? rp($levy_calc['uso_amount']) : 'Nonaktif' ?></dd></div>
+                    <div class="flex justify-between gap-2 border-t border-solid border-border pt-2 text-sm"><dt class="font-semibold text-foreground">Total Akumulasi ke ISP</dt><dd class="m-0 font-extrabold tabular-nums text-primary"><?= rp($levy_calc['grand_total']) ?></dd></div>
+                </dl>
+
+                <form method="POST" action="index.php?page=admin_partner_dashboard&action=save_levy_settings" class="mt-4 grid gap-2.5 border-t border-solid border-border pt-3">
+<?= csrf_field() ?>
+                    <input type="hidden" name="customer_id" value="<?= intval($partner['customer_id']) ?>">
+                    <input type="hidden" name="partner_user_id" value="<?= $pid ?>">
+                    <input type="hidden" name="period" value="<?= htmlspecialchars($period) ?>">
+                    <input type="hidden" name="redirect" value="detail">
+                    <div class="flex flex-wrap gap-3 text-xs">
+                        <label class="inline-flex cursor-pointer items-center gap-1.5"><input type="checkbox" name="bhp_active" value="1" <?= !empty($levy_calc['bhp_active']) ? 'checked' : '' ?>> BHP aktif</label>
+                        <label class="inline-flex cursor-pointer items-center gap-1.5"><input type="checkbox" name="uso_active" value="1" <?= !empty($levy_calc['uso_active']) ? 'checked' : '' ?>> USO aktif</label>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <label class="block">
+                            <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Tarif BHP (%)</span>
+                            <input type="number" name="bhp_rate" class="form-control h-9 tabular-nums" step="0.01" min="0" max="100" value="<?= htmlspecialchars((string)$levy_calc['bhp_rate']) ?>">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Tarif USO (%)</span>
+                            <input type="number" name="uso_rate" class="form-control h-9 tabular-nums" step="0.01" min="0" max="100" value="<?= htmlspecialchars((string)$levy_calc['uso_rate']) ?>">
+                        </label>
+                    </div>
+                    <label class="block">
+                        <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Dasar omset</span>
+                        <select name="omset_basis" class="form-control h-9">
+                            <option value="paid" <?= $levy_calc['omset_basis'] === 'paid' ? 'selected' : '' ?>>Omset terbayar (realisasi)</option>
+                            <option value="billed" <?= $levy_calc['omset_basis'] === 'billed' ? 'selected' : '' ?>>Total tagihan terbit</option>
+                            <option value="mrr" <?= $levy_calc['omset_basis'] === 'mrr' ? 'selected' : '' ?>>Estimasi MRR pelanggan</option>
+                        </select>
+                    </label>
+                    <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline w-full">Simpan aturan BHP/USO</button>
+                </form>
+
+                <?php if ($period !== 'all'): ?>
+                <form method="POST" action="index.php?page=admin_partner_dashboard&action=generate_levy_invoice" class="mt-3 grid gap-2.5 border-t border-solid border-border pt-3">
+<?= csrf_field() ?>
+                    <input type="hidden" name="customer_id" value="<?= intval($partner['customer_id']) ?>">
+                    <input type="hidden" name="partner_user_id" value="<?= $pid ?>">
+                    <input type="hidden" name="period" value="<?= htmlspecialchars($period) ?>">
+                    <input type="hidden" name="redirect" value="detail">
+                    <label class="block">
+                        <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Omset manual (opsional)</span>
+                        <input type="number" name="manual_omset" class="form-control h-9 tabular-nums" min="0" step="1" placeholder="Otomatis: <?= (int)round($levy_calc['omset']) ?>">
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Jatuh tempo tagihan</span>
+                        <input type="date" name="due_date" class="form-control h-9" value="<?= htmlspecialchars($levy_due_default) ?>">
+                    </label>
+                    <button type="submit" class="ui-btn ui-btn-sm ui-btn-primary w-full" onclick="return confirm('Terbitkan atau perbarui tagihan akumulasi ISP untuk periode <?= htmlspecialchars($period) ?>?')">
+                        <i class="fas fa-file-invoice-dollar"></i> Terbitkan / Update Tagihan
+                    </button>
+                </form>
+                <?php else: ?>
+                    <p class="m-0 mt-3 border-t border-solid border-border pt-3 text-xs text-muted-foreground">Pilih satu bulan pada filter periode di atas untuk menerbitkan tagihan akumulasi.</p>
+                <?php endif; ?>
+            </section>
+            <?php endif; ?>
+
             <section class="ui-card overflow-hidden">
                 <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
                     <h3 class="m-0 text-[15px] font-bold">Tagihan kolektif ke perusahaan</h3>
@@ -222,6 +316,7 @@ $fmt_date = fn($d) => $d ? date('d/m/Y', strtotime($d)) : '-';
                                 $p_amt = floatval($inv['paid_amt'] ?? 0);
                                 $sisa_inv = $inv['status'] === 'Lunas' ? 0 : max(0, $net - $p_amt);
                                 $is_cicil = ($inv['status'] !== 'Lunas' && $p_amt > 0);
+                                $inv_lines = $pop_items_map[(int)$inv['id']] ?? [];
                             ?>
                             <tr class="border-t border-solid border-border">
                                 <td class="px-4 py-3 align-top sm:px-5">
@@ -229,6 +324,13 @@ $fmt_date = fn($d) => $d ? date('d/m/Y', strtotime($d)) : '-';
                                     <div class="text-xs text-muted-foreground">Jatuh tempo <?= $fmt_date($inv['due_date']) ?><?= $inv['paid_at'] ? ' &middot; bayar ' . $fmt_date($inv['paid_at']) : '' ?></div>
                                     <?php if ($is_cicil): ?>
                                         <div class="mt-0.5 text-xs text-signal font-semibold">Dicicil <?= rp($p_amt) ?> &middot; <span class="text-danger">Sisa <?= rp($sisa_inv) ?></span></div>
+                                    <?php endif; ?>
+                                    <?php if (!empty($inv_lines)): ?>
+                                        <div class="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
+                                            <?php foreach ($inv_lines as $ln): ?>
+                                                <div>&bull; <?= htmlspecialchars($ln['description']) ?>: <span class="tabular-nums font-medium text-foreground"><?= rp($ln['amount']) ?></span></div>
+                                            <?php endforeach; ?>
+                                        </div>
                                     <?php endif; ?>
                                 </td>
                                 <td class="px-4 py-3 text-right align-top whitespace-nowrap sm:px-5">

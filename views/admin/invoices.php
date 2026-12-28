@@ -614,7 +614,7 @@ if ($action === 'create_auto_bulk' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $tenant_id = $_SESSION['tenant_id'] ?? 1;
     // Fetch all customers that don't have an invoice for this month
     $customers = $db->query("
-        SELECT id, monthly_fee FROM customers 
+        SELECT id, name, package_name, billing_date, type, monthly_fee, bhp_active, uso_active, bhp_rate, uso_rate, omset_basis FROM customers 
         WHERE tenant_id = $tenant_id $type_sql $scope_sql
         AND id NOT IN (
             SELECT customer_id FROM invoices 
@@ -627,8 +627,22 @@ if ($action === 'create_auto_bulk' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $db->beginTransaction();
     try {
         $stmt = $db->prepare("INSERT INTO invoices (customer_id, amount, status, due_date, created_at, discount, tenant_id) VALUES (?, ?, 'Belum Lunas', ?, CURRENT_TIMESTAMP, 0, ?)");
+        $stmt_item = $db->prepare("INSERT INTO invoice_items (invoice_id, description, amount) VALUES (?, ?, ?)");
         foreach ($customers as $c) {
-            $stmt->execute([$c['id'], $c['monthly_fee'], $due_date, $tenant_id]);
+            $inv_amt = (float)$c['monthly_fee'];
+            $inv_items = [];
+            if (($c['type'] ?? '') === 'partner' && (!empty($c['bhp_active']) || !empty($c['uso_active'])) && function_exists('partner_levy_calculate')) {
+                $calc = partner_levy_calculate($db, (int)$tenant_id, $c, null, $due_month);
+                $inv_amt = $calc['grand_total'];
+                $inv_items = $calc['items'];
+            }
+            $stmt->execute([$c['id'], $inv_amt, $due_date, $tenant_id]);
+            if (!empty($inv_items)) {
+                $new_inv_id = (int)$db->lastInsertId();
+                foreach ($inv_items as $li) {
+                    $stmt_item->execute([$new_inv_id, $li['description'], $li['amount']]);
+                }
+            }
             $count++;
         }
         $db->commit();

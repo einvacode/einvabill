@@ -119,6 +119,33 @@ if ($action === 'export') {
 $stmt_list = $db->prepare($sql_report);
 $stmt_list->execute([$sql_date_from, $sql_date_to, $date_from, $date_to]);
 $report_items = $stmt_list->fetchAll();
+
+// Partner linked POP record for BHP/USO & bandwidth commitment summary
+$partner_levy_rep = null;
+try {
+    $st_u_cid = $db->prepare("SELECT customer_id FROM users WHERE id = ? AND tenant_id = ? LIMIT 1");
+    $st_u_cid->execute([(int)$u_id, (int)$tenant_id]);
+    $rep_cid = (int)($st_u_cid->fetchColumn() ?: 0);
+    if ($rep_cid > 0 && function_exists('partner_levy_get_config')) {
+        $st_pc = $db->prepare("SELECT * FROM customers WHERE id = ? AND tenant_id = ? LIMIT 1");
+        $st_pc->execute([$rep_cid, (int)$tenant_id]);
+        $rep_cust = $st_pc->fetch(PDO::FETCH_ASSOC);
+        if ($rep_cust) {
+            $cfg_rep = partner_levy_get_config($rep_cust);
+            $bw_rep = max(0.0, (float)($rep_cust['monthly_fee'] ?? 0));
+            $bhp_rep = $cfg_rep['bhp_active'] ? round((float)$total_collected * ($cfg_rep['bhp_rate'] / 100.0)) : 0.0;
+            $uso_rep = $cfg_rep['uso_active'] ? round((float)$total_collected * ($cfg_rep['uso_rate'] / 100.0)) : 0.0;
+            $partner_levy_rep = [
+                'cfg' => $cfg_rep,
+                'bw' => round($bw_rep),
+                'bhp' => $bhp_rep,
+                'uso' => $uso_rep,
+                'levy_total' => $bhp_rep + $uso_rep,
+                'grand_total' => round($bw_rep + $bhp_rep + $uso_rep),
+            ];
+        }
+    }
+} catch (Exception $e) {}
 ?>
 
 <!-- Page header -->
@@ -178,6 +205,36 @@ $report_items = $stmt_list->fetchAll();
         <div class="text-xs text-muted-foreground">Bergabung periode ini</div>
     </div>
 </div>
+
+<?php if ($partner_levy_rep): $pcfg = $partner_levy_rep['cfg']; ?>
+<section class="ui-card mb-6 p-4 sm:p-5">
+    <div class="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div>
+            <h3 class="m-0 text-[15px] font-bold">Ringkasan Kewajiban ke ISP (Periode Terpilih)</h3>
+            <p class="m-0 mt-0.5 text-xs text-muted-foreground">BHP &amp; USO dihitung dari pendapatan terkumpul periode <?= htmlspecialchars($date_from) ?> s/d <?= htmlspecialchars($date_to) ?>, diakumulasikan dengan komitmen bandwidth bulanan.</p>
+        </div>
+        <a href="index.php?page=partner_isp_invoices" class="ui-btn ui-btn-sm ui-btn-outline">Lihat tagihan ISP</a>
+    </div>
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div class="rounded-lg border border-solid border-border bg-background p-3">
+            <div class="text-[11px] font-medium text-muted-foreground">Komitmen Bandwidth</div>
+            <div class="mt-1 text-base font-extrabold tabular-nums"><?= partner_levy_rp($partner_levy_rep['bw']) ?></div>
+        </div>
+        <div class="rounded-lg border border-solid border-border bg-background p-3">
+            <div class="text-[11px] font-medium text-muted-foreground">BHP (<?= partner_levy_fmt_rate($pcfg['bhp_rate']) ?>%)</div>
+            <div class="mt-1 text-base font-extrabold tabular-nums text-accent-ink"><?= $pcfg['bhp_active'] ? partner_levy_rp($partner_levy_rep['bhp']) : 'Nonaktif' ?></div>
+        </div>
+        <div class="rounded-lg border border-solid border-border bg-background p-3">
+            <div class="text-[11px] font-medium text-muted-foreground">USO (<?= partner_levy_fmt_rate($pcfg['uso_rate']) ?>%)</div>
+            <div class="mt-1 text-base font-extrabold tabular-nums text-accent-ink"><?= $pcfg['uso_active'] ? partner_levy_rp($partner_levy_rep['uso']) : 'Nonaktif' ?></div>
+        </div>
+        <div class="rounded-lg border border-solid border-primary/40 bg-primary-soft p-3">
+            <div class="text-[11px] font-semibold text-primary">Total Akumulasi ke ISP</div>
+            <div class="mt-1 text-base font-extrabold tabular-nums text-primary"><?= partner_levy_rp($partner_levy_rep['grand_total']) ?></div>
+        </div>
+    </div>
+</section>
+<?php endif; ?>
 
 <!-- Transaction Table -->
 <section class="ui-card overflow-hidden">

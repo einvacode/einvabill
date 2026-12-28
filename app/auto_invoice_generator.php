@@ -43,7 +43,7 @@ function generate_invoices_auto($db, $tenant_id = 1, $simulate = false, ?int $le
         // Company customers and POPs only; customers registered by partners are billed by the partner.
         $partner_ids = $db->query("SELECT id FROM users WHERE role = 'partner' AND tenant_id = $tenant_id")->fetchAll(PDO::FETCH_COLUMN);
         $partner_list = !empty($partner_ids) ? implode(',', array_map('intval', $partner_ids)) : '0';
-        $customers = $db->query("SELECT id, name, billing_date, monthly_fee, type FROM customers
+        $customers = $db->query("SELECT id, name, package_name, billing_date, monthly_fee, type, bhp_active, uso_active, bhp_rate, uso_rate, omset_basis FROM customers
             WHERE tenant_id = $tenant_id AND type IN ('customer', 'partner') AND monthly_fee > 0
               AND (created_by NOT IN ($partner_list) OR created_by = 0 OR created_by IS NULL)
             ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
@@ -61,12 +61,14 @@ function generate_invoices_auto($db, $tenant_id = 1, $simulate = false, ?int $le
 
         $exists = $db->prepare("SELECT id FROM invoices WHERE customer_id = ? AND tenant_id = ? AND strftime('%Y-%m', due_date) = ? LIMIT 1");
         $insert = $db->prepare("INSERT INTO invoices (customer_id, amount, due_date, status, created_at, discount, tenant_id) VALUES (?, ?, ?, 'Belum Lunas', CURRENT_TIMESTAMP, 0, ?)");
+        $insert_item = $db->prepare("INSERT INTO invoice_items (invoice_id, description, amount) VALUES (?, ?, ?)");
 
         foreach ($customers as $customer) {
             $cust_id = (int)$customer['id'];
             $cust_name = $customer['name'];
             $billing_day = max(1, min(31, (int)($customer['billing_date'] ?: 10)));
             $monthly_fee = (float)$customer['monthly_fee'];
+            $has_partner_levy = ($customer['type'] === 'partner') && (!empty($customer['bhp_active']) || !empty($customer['uso_active'])) && function_exists('partner_levy_calculate');
             $report['customers_processed']++;
             $handled = false;
 
@@ -82,12 +84,26 @@ function generate_invoices_auto($db, $tenant_id = 1, $simulate = false, ?int $le
                     $handled = true;
                     continue;
                 }
+                $inv_amount = $monthly_fee;
+                $inv_items = [];
+                if ($has_partner_levy) {
+                    $levy_calc = partner_levy_calculate($db, $tenant_id, $customer, null, $ym);
+                    $inv_amount = $levy_calc['grand_total'];
+                    $inv_items = $levy_calc['items'];
+                }
                 if (!$simulate) {
-                    try { $insert->execute([$cust_id, $monthly_fee, $due_date, $tenant_id]); }
-                    catch (Exception $e) { $report['errors'][] = "Customer $cust_name (ID: $cust_id): " . $e->getMessage(); continue; }
+                    try {
+                        $insert->execute([$cust_id, $inv_amount, $due_date, $tenant_id]);
+                        if (!empty($inv_items)) {
+                            $new_inv_id = (int)$db->lastInsertId();
+                            foreach ($inv_items as $li) {
+                                $insert_item->execute([$new_inv_id, $li['description'], $li['amount']]);
+                            }
+                        }
+                    } catch (Exception $e) { $report['errors'][] = "Customer $cust_name (ID: $cust_id): " . $e->getMessage(); continue; }
                 }
                 $report['invoices_created']++;
-                $add_detail(['customer_id' => $cust_id, 'customer_name' => $cust_name, 'billing_date' => $billing_day, 'due_date' => $due_date, 'status' => $simulate ? 'WOULD BE CREATED' : 'CREATED', 'amount' => $monthly_fee]);
+                $add_detail(['customer_id' => $cust_id, 'customer_name' => $cust_name, 'billing_date' => $billing_day, 'due_date' => $due_date, 'status' => $simulate ? 'WOULD BE CREATED' : 'CREATED', 'amount' => $inv_amount]);
                 $handled = true;
             }
 

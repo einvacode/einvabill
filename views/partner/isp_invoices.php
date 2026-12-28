@@ -63,6 +63,17 @@ $stmt_inv = $db->prepare("
 ");
 $stmt_inv->execute($params);
 $partner_invoices = $stmt_inv->fetchAll();
+
+$tenant_id_p = intval($_SESSION['tenant_id'] ?? 1);
+$st_pc = $db->prepare("SELECT * FROM customers WHERE id = ? AND tenant_id = ? LIMIT 1");
+$st_pc->execute([$partner_cid, $tenant_id_p]);
+$partner_cust = $st_pc->fetch(PDO::FETCH_ASSOC) ?: null;
+$cur_levy = ($partner_cust && function_exists('partner_levy_calculate'))
+    ? partner_levy_calculate($db, $tenant_id_p, $partner_cust, $user_id, date('Y-m'))
+    : null;
+$inv_items_map = function_exists('partner_invoice_items_map')
+    ? partner_invoice_items_map($db, array_column($partner_invoices, 'id'))
+    : [];
 ?>
 
 <!-- Page header -->
@@ -84,6 +95,40 @@ $partner_invoices = $stmt_inv->fetchAll();
         <div class="mt-1 text-xl font-extrabold tabular-nums text-signal sm:text-2xl">Rp <?= number_format($partner_stats['total_lunas'], 0, ',', '.') ?></div>
     </div>
 </div>
+
+<?php if ($cur_levy): ?>
+<section class="ui-card mb-5 p-4 sm:p-5">
+    <div class="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div>
+            <h3 class="m-0 text-[15px] font-bold">Estimasi Kewajiban Bulan Ini (<?= htmlspecialchars($cur_levy['period_label']) ?>)</h3>
+            <p class="m-0 mt-0.5 text-xs text-muted-foreground">Akumulasi komitmen bandwidth dengan BHP &amp; USO dari <?= htmlspecialchars(strtolower($cur_levy['omset_basis_label'])) ?>.</p>
+        </div>
+        <span class="ui-badge ui-badge-muted"><?= htmlspecialchars($partner_cust['package_name'] ?: 'Komitmen Bandwidth') ?></span>
+    </div>
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div class="rounded-lg border border-solid border-border bg-background p-3">
+            <div class="text-[11px] font-medium text-muted-foreground">Komitmen Bandwidth</div>
+            <div class="mt-1 text-base font-extrabold tabular-nums"><?= partner_levy_rp($cur_levy['bandwidth_fee']) ?></div>
+        </div>
+        <div class="rounded-lg border border-solid border-border bg-background p-3">
+            <div class="text-[11px] font-medium text-muted-foreground">Omset Bulan Ini</div>
+            <div class="mt-1 text-base font-extrabold tabular-nums"><?= partner_levy_rp($cur_levy['omset']) ?></div>
+        </div>
+        <div class="rounded-lg border border-solid border-border bg-background p-3">
+            <div class="text-[11px] font-medium text-muted-foreground">BHP <?= partner_levy_fmt_rate($cur_levy['bhp_rate']) ?>% + USO <?= partner_levy_fmt_rate($cur_levy['uso_rate']) ?>%</div>
+            <div class="mt-1 text-base font-extrabold tabular-nums text-accent-ink"><?= partner_levy_rp($cur_levy['levy_total']) ?></div>
+            <div class="text-[10px] text-muted-foreground">
+                <?= $cur_levy['bhp_active'] ? 'BHP ' . partner_levy_rp($cur_levy['bhp_amount']) : 'BHP nonaktif' ?> &middot;
+                <?= $cur_levy['uso_active'] ? 'USO ' . partner_levy_rp($cur_levy['uso_amount']) : 'USO nonaktif' ?>
+            </div>
+        </div>
+        <div class="rounded-lg border border-solid border-primary/40 bg-primary-soft p-3">
+            <div class="text-[11px] font-semibold text-primary">Total Akumulasi ke ISP</div>
+            <div class="mt-1 text-base font-extrabold tabular-nums text-primary"><?= partner_levy_rp($cur_levy['grand_total']) ?></div>
+        </div>
+    </div>
+</section>
+<?php endif; ?>
 
 <!-- Filter Form -->
 <form method="GET" class="ui-card mb-5 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto] lg:items-end">
@@ -143,9 +188,19 @@ $partner_invoices = $stmt_inv->fetchAll();
                         $paid_isp = floatval($p_inv['paid_amount'] ?? 0);
                         $sisa_isp = ($p_inv['status'] == 'Lunas') ? 0 : max(0, $net_isp - $paid_isp);
                         $is_cicil_isp = ($p_inv['status'] != 'Lunas' && $paid_isp > 0);
+                        $p_lines = $inv_items_map[(int)$p_inv['id']] ?? [];
                     ?>
                     <tr class="border-t border-solid border-border">
-                        <td class="px-4 py-3 font-semibold tabular-nums">#<?= str_pad($p_inv['id'], 5, "0", STR_PAD_LEFT) ?></td>
+                        <td class="px-4 py-3 font-semibold tabular-nums">
+                            <div>#<?= str_pad($p_inv['id'], 5, "0", STR_PAD_LEFT) ?></div>
+                            <?php if (!empty($p_lines)): ?>
+                                <div class="mt-1 space-y-0.5 text-[11px] font-normal text-muted-foreground">
+                                    <?php foreach ($p_lines as $ln): ?>
+                                        <div>&bull; <?= htmlspecialchars($ln['description']) ?>: <span class="font-semibold text-foreground tabular-nums">Rp <?= number_format((float)$ln['amount'], 0, ',', '.') ?></span></div>
+                                    <?php endforeach; ?>
+                                </div>
+                            <?php endif; ?>
+                        </td>
                         <td class="px-4 py-3 tabular-nums text-muted-foreground"><?= date('d/m/Y', strtotime($p_inv['due_date'])) ?></td>
                         <td class="px-4 py-3 tabular-nums whitespace-nowrap">
                             <div class="font-bold <?= $p_inv['status'] == 'Lunas' ? 'text-signal' : ($is_cicil_isp ? 'text-danger' : 'text-foreground') ?>">
@@ -175,6 +230,7 @@ $partner_invoices = $stmt_inv->fetchAll();
             $paid_isp = floatval($p_inv['paid_amount'] ?? 0);
             $sisa_isp = ($p_inv['status'] == 'Lunas') ? 0 : max(0, $net_isp - $paid_isp);
             $is_cicil_isp = ($p_inv['status'] != 'Lunas' && $paid_isp > 0);
+            $p_lines = $inv_items_map[(int)$p_inv['id']] ?? [];
         ?>
         <div class="ui-card mb-3 p-4">
             <div class="flex items-start justify-between gap-3">
@@ -184,6 +240,13 @@ $partner_invoices = $stmt_inv->fetchAll();
                 </div>
                 <span class="ui-badge <?= $p_inv['status'] == 'Lunas' ? 'ui-badge-signal' : ($is_cicil_isp ? 'ui-badge-accent' : 'ui-badge-danger') ?>"><?= $p_inv['status'] == 'Lunas' ? 'Lunas' : ($is_cicil_isp ? 'Cicilan' : htmlspecialchars($p_inv['status'])) ?></span>
             </div>
+            <?php if (!empty($p_lines)): ?>
+                <div class="mt-2 space-y-0.5 border-t border-solid border-border pt-2 text-[11px] text-muted-foreground">
+                    <?php foreach ($p_lines as $ln): ?>
+                        <div class="flex justify-between gap-2"><span><?= htmlspecialchars($ln['description']) ?></span><span class="font-semibold text-foreground tabular-nums">Rp <?= number_format((float)$ln['amount'], 0, ',', '.') ?></span></div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
             <div class="mt-3 grid grid-cols-2 gap-3 border-t border-solid border-border pt-3">
                 <div>
                     <div class="text-xs text-muted-foreground">Tanggal jatuh tempo</div>

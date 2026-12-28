@@ -132,6 +132,9 @@ if ($action === 'add' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $ppn_active = isset($_POST['ppn_active']) ? 1 : 0;
     $bhp_active = isset($_POST['bhp_active']) ? 1 : 0;
     $uso_active = isset($_POST['uso_active']) ? 1 : 0;
+    $bhp_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['bhp_rate'] ?? 0.5)))));
+    $uso_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['uso_rate'] ?? 1.25)))));
+    $omset_basis = function_exists('partner_levy_normalize_basis') ? partner_levy_normalize_basis($_POST['omset_basis'] ?? 'paid') : 'paid';
     
     // Auto-generate unique random customer code
     $stmt_check = $db->prepare("SELECT COUNT(*) FROM customers WHERE customer_code = ?");
@@ -142,10 +145,12 @@ if ($action === 'add' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     
     $tenant_id = $_SESSION['tenant_id'] ?? 1;
     $created_by = $_SESSION['user_id'];
-    $invoice_total = compute_customer_invoice_total_from_amount($monthly_fee, $ppn_active, $bhp_active, $uso_active)['total'];
+    $invoice_total = ($type === 'partner')
+        ? floatval($monthly_fee)
+        : compute_customer_invoice_total_from_amount($monthly_fee, $ppn_active, $bhp_active, $uso_active)['total'];
     
-    $stmt = $db->prepare("INSERT INTO customers (customer_code, name, address, contact, package_name, monthly_fee, ip_address, type, registration_date, billing_date, area, router_id, pppoe_name, collector_id, lat, lng, odp_id, odp_port, created_by, tenant_id, ppn_active, bhp_active, uso_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-    $stmt->execute([$customer_code, $name, $address, $contact, $package_name, $monthly_fee, $ip_address, $type, $registration_date, $billing_date, $area, $router_id, $pppoe_name, $collector_id, $lat, $lng, $odp_id, $odp_port, $created_by, $tenant_id, $ppn_active, $bhp_active, $uso_active]);
+    $stmt = $db->prepare("INSERT INTO customers (customer_code, name, address, contact, package_name, monthly_fee, ip_address, type, registration_date, billing_date, area, router_id, pppoe_name, collector_id, lat, lng, odp_id, odp_port, created_by, tenant_id, ppn_active, bhp_active, uso_active, bhp_rate, uso_rate, omset_basis) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    $stmt->execute([$customer_code, $name, $address, $contact, $package_name, $monthly_fee, $ip_address, $type, $registration_date, $billing_date, $area, $router_id, $pppoe_name, $collector_id, $lat, $lng, $odp_id, $odp_port, $created_by, $tenant_id, $ppn_active, $bhp_active, $uso_active, $bhp_rate, $uso_rate, $omset_basis]);
     $id = $db->lastInsertId();
 
     // SELECTIVE AUTOMATIC PAYMENT ON REGISTRATION
@@ -205,6 +210,9 @@ if ($action === 'update' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $ppn_active = isset($_POST['ppn_active']) ? 1 : 0;
     $bhp_active = isset($_POST['bhp_active']) ? 1 : 0;
     $uso_active = isset($_POST['uso_active']) ? 1 : 0;
+    $bhp_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['bhp_rate'] ?? 0.5)))));
+    $uso_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['uso_rate'] ?? 1.25)))));
+    $omset_basis = function_exists('partner_levy_normalize_basis') ? partner_levy_normalize_basis($_POST['omset_basis'] ?? 'paid') : 'paid';
     
     // Multi-Tenancy Ownership Check
     $tenant_id = $_SESSION['tenant_id'] ?? 1;
@@ -216,12 +224,15 @@ if ($action === 'update' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     
     $tenant_id = $_SESSION['tenant_id'] ?? 1;
-    $stmt = $db->prepare("UPDATE customers SET name=?, address=?, contact=?, package_name=?, monthly_fee=?, ip_address=?, type=?, registration_date=?, billing_date=?, area=?, router_id=?, pppoe_name=?, collector_id=?, lat=?, lng=?, odp_id=?, odp_port=?, ppn_active=?, bhp_active=?, uso_active=? WHERE id=? AND tenant_id=?");
-    $stmt->execute([$name, $address, $contact, $package_name, $monthly_fee, $ip_address, $type, $registration_date, $billing_date, $area, $router_id, $pppoe_name, $collector_id, $lat, $lng, $odp_id, $odp_port, $ppn_active, $bhp_active, $uso_active, $id, $tenant_id]);
+    $stmt = $db->prepare("UPDATE customers SET name=?, address=?, contact=?, package_name=?, monthly_fee=?, ip_address=?, type=?, registration_date=?, billing_date=?, area=?, router_id=?, pppoe_name=?, collector_id=?, lat=?, lng=?, odp_id=?, odp_port=?, ppn_active=?, bhp_active=?, uso_active=?, bhp_rate=?, uso_rate=?, omset_basis=? WHERE id=? AND tenant_id=?");
+    $stmt->execute([$name, $address, $contact, $package_name, $monthly_fee, $ip_address, $type, $registration_date, $billing_date, $area, $router_id, $pppoe_name, $collector_id, $lat, $lng, $odp_id, $odp_port, $ppn_active, $bhp_active, $uso_active, $bhp_rate, $uso_rate, $omset_basis, $id, $tenant_id]);
 
-    // OPTIMIZATION: Sync existing unpaid invoices with the new total amount, where the value already includes the active taxes
-    $invoice_total = compute_customer_invoice_total_from_amount($monthly_fee, $ppn_active, $bhp_active, $uso_active)['total'];
-    $db->prepare("UPDATE invoices SET amount = ? WHERE customer_id = ? AND status = 'Belum Lunas' AND tenant_id = ?")->execute([$invoice_total, $id, $tenant_id]);
+    // OPTIMIZATION: Sync existing non-itemized unpaid invoices with the new total amount.
+    // Itemized invoices (such as accumulated partner Bandwidth + BHP + USO or add-ons) are preserved.
+    $invoice_total = ($type === 'partner')
+        ? floatval($monthly_fee)
+        : compute_customer_invoice_total_from_amount($monthly_fee, $ppn_active, $bhp_active, $uso_active)['total'];
+    $db->prepare("UPDATE invoices SET amount = ? WHERE customer_id = ? AND status = 'Belum Lunas' AND tenant_id = ? AND id NOT IN (SELECT invoice_id FROM invoice_items)")->execute([$invoice_total, $id, $tenant_id]);
     
     // Process additional arrears if any during update
     $arrears_months = intval($_POST['arrears_months'] ?? 0);
@@ -243,6 +254,25 @@ if ($action === 'update' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     
     header("Location: index.php?page=admin_customers&action=details&id=$id&msg=profile_updated");
+    exit;
+}
+
+if ($action === 'generate_partner_levy' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (app_scope_role() !== 'admin') {
+        header("Location: index.php?page=admin_customers&msg=forbidden");
+        exit;
+    }
+    $partner_cid = intval($_POST['customer_id'] ?? 0);
+    $levy_period = trim((string)($_POST['period'] ?? date('Y-m')));
+    $due_date = trim((string)($_POST['due_date'] ?? ''));
+    $raw_omset = trim((string)($_POST['manual_omset'] ?? ''));
+    $manual_omset = ($raw_omset !== '') ? max(0.0, floatval(preg_replace('/[^0-9.]/', '', str_replace(',', '.', $raw_omset)))) : null;
+    $res = partner_create_or_sync_isp_invoice($db, (int)$tenant_id, $partner_cid, $levy_period, $due_date !== '' ? $due_date : null, $manual_omset);
+    if (!empty($res['ok'])) {
+        header("Location: index.php?page=admin_customers&action=details&id=$partner_cid&levy_period=" . urlencode($levy_period) . "&msg=partner_levy_ok&mode=" . urlencode($res['mode']));
+    } else {
+        header("Location: index.php?page=admin_customers&action=details&id=$partner_cid&levy_period=" . urlencode($levy_period) . "&msg=partner_levy_err&err=" . urlencode($res['error'] ?? 'Gagal membuat tagihan.'));
+    }
     exit;
 }
 
@@ -1352,7 +1382,7 @@ document.addEventListener("DOMContentLoaded", function() {
     } else {
         $u_role = app_scope_role();
         $default_type = ($u_role === 'partner') ? 'customer' : ($_GET['type'] ?? 'customer');
-        $c = ['type'=>$default_type, 'registration_date'=>date('Y-m-d'), 'billing_date'=>'', 'router_id'=>0, 'pppoe_name'=>'', 'name'=>'', 'address'=>'', 'contact'=>'', 'package_name'=>'', 'monthly_fee'=>'', 'ip_address'=>'', 'area'=>'', 'ppn_active'=>0, 'bhp_active'=>0, 'uso_active'=>0];
+        $c = ['type'=>$default_type, 'registration_date'=>date('Y-m-d'), 'billing_date'=>'', 'router_id'=>0, 'pppoe_name'=>'', 'name'=>'', 'address'=>'', 'contact'=>'', 'package_name'=>'', 'monthly_fee'=>'', 'ip_address'=>'', 'area'=>'', 'ppn_active'=>0, 'bhp_active'=>0, 'uso_active'=>0, 'bhp_rate'=>0.5, 'uso_rate'=>1.25, 'omset_basis'=>'paid'];
     }
 ?>
 <div class="ui-card mx-auto max-w-2xl p-5 sm:p-6">
@@ -1413,7 +1443,7 @@ document.addEventListener("DOMContentLoaded", function() {
                 <div class="mt-1 text-xs text-muted-foreground">Khusus mitra, tulis manual nama paketnya.</div>
             </div>
             <div class="sm:flex-1">
-                <label class="mb-1 block text-xs font-medium text-muted-foreground">Biaya custom (Rp)</label>
+                <label class="mb-1 block text-xs font-medium text-muted-foreground">Komitmen bandwidth / bulan (Rp)</label>
                 <input type="number" name="monthly_fee_custom" class="form-control" value="<?= $c['monthly_fee'] ?>" placeholder="Sesuai kontrak">
             </div>
         </div>
@@ -1508,6 +1538,30 @@ document.addEventListener("DOMContentLoaded", function() {
             </div>
         </div>
 
+        <div id="partner-levy-zone" class="mb-4 rounded-lg border border-solid border-border bg-muted/40 p-4" style="<?= $c['type'] != 'partner' ? 'display:none;' : '' ?>">
+            <div class="text-xs font-semibold text-foreground">Pengaturan BHP &amp; USO dari omset mitra</div>
+            <p class="m-0 mb-3 mt-1 text-xs text-muted-foreground">BHP &amp; USO dihitung dari omset pelanggan mitra dan diakumulasikan dengan komitmen bandwidth bulanan ke ISP.</p>
+            <div class="grid gap-3 sm:grid-cols-3">
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Tarif BHP (%)</span>
+                    <input type="number" name="bhp_rate" class="form-control tabular-nums" step="0.01" min="0" max="100" value="<?= htmlspecialchars((string)($c['bhp_rate'] ?? 0.5)) ?>">
+                </label>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Tarif USO (%)</span>
+                    <input type="number" name="uso_rate" class="form-control tabular-nums" step="0.01" min="0" max="100" value="<?= htmlspecialchars((string)($c['uso_rate'] ?? 1.25)) ?>">
+                </label>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Dasar omset</span>
+                    <?php $ob = $c['omset_basis'] ?? 'paid'; ?>
+                    <select name="omset_basis" class="form-control">
+                        <option value="paid" <?= $ob === 'paid' ? 'selected' : '' ?>>Omset terbayar</option>
+                        <option value="billed" <?= $ob === 'billed' ? 'selected' : '' ?>>Tagihan terbit</option>
+                        <option value="mrr" <?= $ob === 'mrr' ? 'selected' : '' ?>>Estimasi MRR</option>
+                    </select>
+                </label>
+            </div>
+        </div>
+
         <div class="mb-4 grid gap-4 sm:grid-cols-2">
             <label class="block">
                 <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal registrasi</span>
@@ -1574,12 +1628,15 @@ function updateFee(packageName) {
 function togglePkgFields(type) {
     const stdZone = document.getElementById('standard-pkg-zone');
     const customZone = document.getElementById('custom-pkg-zone');
+    const levyZone = document.getElementById('partner-levy-zone');
     if(type === 'partner') {
         stdZone.style.display = 'none';
         customZone.style.display = 'flex';
+        if (levyZone) levyZone.style.display = 'block';
     } else {
         stdZone.style.display = 'flex';
         customZone.style.display = 'none';
+        if (levyZone) levyZone.style.display = 'none';
     }
 }
 
@@ -1945,6 +2002,10 @@ document.addEventListener("DOMContentLoaded", () => {
     <div class="ui-card mb-5 p-4 text-sm"><span class="font-semibold text-signal">Berhasil.</span> Tagihan rincian (add-ons) telah diterbitkan.</div>
 <?php elseif($msg === 'bulk_payment_success' || $success === 'bulk'): ?>
     <div class="ui-card mb-5 p-4 text-sm"><span class="font-semibold text-signal">Berhasil.</span> Pembayaran untuk beberapa bulan telah tercatat.</div>
+<?php elseif($msg === 'partner_levy_ok'): ?>
+    <div class="ui-card mb-5 p-4 text-sm"><span class="font-semibold text-signal">Berhasil.</span> Tagihan akumulasi mitra (Bandwidth + BHP/USO) telah <?= (($_GET['mode'] ?? '') === 'updated') ? 'diperbarui' : 'diterbitkan' ?>.</div>
+<?php elseif($msg === 'partner_levy_err'): ?>
+    <div class="ui-card mb-5 border-danger/40 p-4 text-sm"><span class="font-semibold text-danger">Gagal.</span> <?= htmlspecialchars($_GET['err'] ?? 'Tidak dapat menerbitkan tagihan akumulasi mitra.') ?></div>
 <?php endif; ?>
 
 <div class="flex flex-col gap-5">
@@ -1997,6 +2058,70 @@ document.addEventListener("DOMContentLoaded", () => {
         </div>
     </div>
 
+    <?php if ($c['type'] === 'partner' && app_scope_role() === 'admin' && function_exists('partner_levy_calculate')):
+        $levy_period = $_GET['levy_period'] ?? date('Y-m');
+        if (!preg_match('/^\d{4}-\d{2}$/', $levy_period)) $levy_period = date('Y-m');
+        $levy_calc = partner_levy_calculate($db, (int)$tenant_id, $c, null, $levy_period);
+        $levy_last_day = (int)date('t', strtotime($levy_period . '-01'));
+        $levy_bday = min(max(1, (int)($c['billing_date'] ?: 10)), $levy_last_day);
+        $levy_default_due = $levy_period . '-' . str_pad((string)$levy_bday, 2, '0', STR_PAD_LEFT);
+    ?>
+    <section class="ui-card p-5 sm:p-6">
+        <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div>
+                <h3 class="m-0 text-[15px] font-bold">Kalkulator &amp; Tagihan Akumulasi Mitra (Bandwidth + BHP + USO)</h3>
+                <p class="m-0 mt-1 text-xs text-muted-foreground">Dasar hitung: <?= htmlspecialchars($levy_calc['omset_basis_label']) ?><?= !$levy_calc['has_account'] ? ' (akun login mitra belum terhubung — isi omset manual jika diperlukan)' : '' ?>.</p>
+            </div>
+            <form method="get" class="flex items-center gap-2">
+                <input type="hidden" name="page" value="admin_customers">
+                <input type="hidden" name="action" value="details">
+                <input type="hidden" name="id" value="<?= (int)$id ?>">
+                <input type="month" name="levy_period" class="form-control h-9" value="<?= htmlspecialchars($levy_period) ?>" onchange="this.form.submit()">
+            </form>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div class="rounded-lg border border-solid border-border bg-background p-3">
+                <div class="text-[11px] font-medium text-muted-foreground">Komitmen Bandwidth</div>
+                <div class="mt-1 text-base font-extrabold tabular-nums"><?= partner_levy_rp($levy_calc['bandwidth_fee']) ?></div>
+            </div>
+            <div class="rounded-lg border border-solid border-border bg-background p-3">
+                <div class="text-[11px] font-medium text-muted-foreground">Omset Mitra (<?= htmlspecialchars($levy_calc['period_label']) ?>)</div>
+                <div class="mt-1 text-base font-extrabold tabular-nums"><?= partner_levy_rp($levy_calc['omset']) ?></div>
+            </div>
+            <div class="rounded-lg border border-solid border-border bg-background p-3">
+                <div class="text-[11px] font-medium text-muted-foreground">BHP <?= partner_levy_fmt_rate($levy_calc['bhp_rate']) ?>% + USO <?= partner_levy_fmt_rate($levy_calc['uso_rate']) ?>%</div>
+                <div class="mt-1 text-base font-extrabold tabular-nums text-accent-ink"><?= partner_levy_rp($levy_calc['levy_total']) ?></div>
+                <div class="text-[10px] text-muted-foreground">
+                    <?= $levy_calc['bhp_active'] ? 'BHP ' . partner_levy_rp($levy_calc['bhp_amount']) : 'BHP nonaktif' ?> &middot;
+                    <?= $levy_calc['uso_active'] ? 'USO ' . partner_levy_rp($levy_calc['uso_amount']) : 'USO nonaktif' ?>
+                </div>
+            </div>
+            <div class="rounded-lg border border-solid border-primary/40 bg-primary-soft p-3">
+                <div class="text-[11px] font-semibold text-primary">Total Akumulasi ke ISP</div>
+                <div class="mt-1 text-base font-extrabold tabular-nums text-primary"><?= partner_levy_rp($levy_calc['grand_total']) ?></div>
+            </div>
+        </div>
+
+        <form method="POST" action="index.php?page=admin_customers&action=generate_partner_levy" class="mt-4 grid gap-3 border-t border-solid border-border pt-4 sm:grid-cols-3 sm:items-end">
+<?= csrf_field() ?>
+            <input type="hidden" name="customer_id" value="<?= (int)$id ?>">
+            <input type="hidden" name="period" value="<?= htmlspecialchars($levy_period) ?>">
+            <label class="block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Override omset manual (opsional)</span>
+                <input type="number" name="manual_omset" class="form-control tabular-nums" min="0" step="1" placeholder="Otomatis: <?= (int)round($levy_calc['omset']) ?>">
+            </label>
+            <label class="block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal jatuh tempo</span>
+                <input type="date" name="due_date" class="form-control" value="<?= htmlspecialchars($levy_default_due) ?>">
+            </label>
+            <button type="submit" class="ui-btn ui-btn-primary w-full" onclick="return confirm('Terbitkan atau perbarui tagihan akumulasi ISP untuk periode <?= htmlspecialchars($levy_calc['period_label']) ?>?')">
+                <i class="fas fa-file-invoice-dollar"></i> Terbitkan / Update Tagihan
+            </button>
+        </form>
+    </section>
+    <?php endif; ?>
+
     <div class="details-grid-container grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
         <!-- Riwayat Pembayaran -->
         <!-- Section Penagihan -->
@@ -2022,15 +2147,28 @@ document.addEventListener("DOMContentLoaded", () => {
                         <?php if(empty($unpaid_invoices)): ?>
                             <tr><td colspan="3" class="px-5 py-8 text-center text-sm text-muted-foreground">Semua tagihan lunas.</td></tr>
                         <?php endif; ?>
+                        <?php
+                            $ui_items_map = function_exists('partner_invoice_items_map')
+                                ? partner_invoice_items_map($db, array_column($unpaid_invoices, 'id'))
+                                : [];
+                        ?>
                         <?php foreach($unpaid_invoices as $ui):
                             $ui_net = max(0, floatval($ui['amount']) - floatval($ui['discount'] ?? 0));
                             $ui_paid = floatval($ui['paid_amount'] ?? 0);
                             $ui_rem = floatval($ui['remaining_amount'] ?? ($ui_net - $ui_paid));
+                            $ui_lines = $ui_items_map[(int)$ui['id']] ?? [];
                         ?>
                             <tr class="border-t border-solid border-border">
                                 <td class="px-4 py-3">
                                     <div class="font-semibold"><?= date('M Y', strtotime($ui['due_date'])) ?></div>
                                     <div class="text-xs text-muted-foreground">INV-<?= str_pad($ui['id'], 5, '0', STR_PAD_LEFT) ?> &middot; Tempo <?= date('d/m/Y', strtotime($ui['due_date'])) ?></div>
+                                    <?php if (!empty($ui_lines)): ?>
+                                        <div class="mt-1.5 space-y-0.5 text-[11px] text-muted-foreground">
+                                            <?php foreach ($ui_lines as $ln): ?>
+                                                <div>&bull; <?= htmlspecialchars($ln['description']) ?>: <span class="font-semibold text-foreground tabular-nums">Rp <?= number_format((float)$ln['amount'], 0, ',', '.') ?></span></div>
+                                            <?php endforeach; ?>
+                                        </div>
+                                    <?php endif; ?>
                                 </td>
                                 <td class="px-4 py-3 tabular-nums">
                                     <?php if ($ui_paid > 0): ?>
