@@ -157,10 +157,14 @@ if ($customer) {
         .pwa-dialog [data-pwa-mode], .pwa-dialog [data-pwa-native-btn], .pwa-dialog [data-pwa-ok-btn] { display: none; }
         .pwa-dialog[data-mode="native"] [data-pwa-mode="native"] { display: block; }
         .pwa-dialog[data-mode="ios"] [data-pwa-mode="ios"] { display: block; }
+        .pwa-dialog[data-mode="ios-chrome"] [data-pwa-mode="ios-chrome"] { display: block; }
+        .pwa-dialog[data-mode="ios-inapp"] [data-pwa-mode="ios-inapp"] { display: block; }
         .pwa-dialog[data-mode="inapp"] [data-pwa-mode="inapp"] { display: block; }
         .pwa-dialog[data-mode="manual"] [data-pwa-mode="manual"] { display: block; }
         .pwa-dialog[data-mode="native"] [data-pwa-native-btn] { display: inline-flex; }
         .pwa-dialog[data-mode="ios"] [data-pwa-ok-btn],
+        .pwa-dialog[data-mode="ios-chrome"] [data-pwa-ok-btn],
+        .pwa-dialog[data-mode="ios-inapp"] [data-pwa-ok-btn],
         .pwa-dialog[data-mode="inapp"] [data-pwa-ok-btn],
         .pwa-dialog[data-mode="manual"] [data-pwa-ok-btn] { display: inline-flex; }
         @media (max-width: 520px) {
@@ -448,6 +452,24 @@ if ($customer) {
                         <li>Pilih <strong>Tambah ke Layar Utama</strong>.</li>
                         <li>Ketuk <strong>Tambah</strong> di pojok kanan atas.</li>
                     </ol>
+                </div>
+                <div data-pwa-mode="ios-chrome">
+                    <ol class="pwa-dialog-steps">
+                        <li>Ketuk ikon <strong>Bagikan</strong> <i class="fas fa-arrow-up-from-bracket"></i> di pojok kanan kolom alamat Chrome.</li>
+                        <li>Pilih <strong>Tambahkan ke Layar Utama</strong>, lalu ketuk <strong>Tambah</strong>.</li>
+                    </ol>
+                    <div class="pwa-copy-row">
+                        <button type="button" class="btn btn-ghost" style="padding:7px 12px; font-size:12px; border:1px solid var(--glass-border);" onclick="pwaPortalCopyLink(this)"><i class="fas fa-copy"></i> Salin Link</button>
+                    </div>
+                </div>
+                <div data-pwa-mode="ios-inapp">
+                    <ol class="pwa-dialog-steps">
+                        <li>Ketuk ikon <strong>Safari</strong> <i class="fas fa-compass"></i> di pojok kanan bawah layar (atau menu buka di browser) untuk membuka di <strong>Safari</strong>.</li>
+                        <li>Di Safari, ketuk <strong>Bagikan</strong> <i class="fas fa-arrow-up-from-bracket"></i> → <strong>Tambah ke Layar Utama</strong> → <strong>Tambah</strong>.</li>
+                    </ol>
+                    <div class="pwa-copy-row">
+                        <button type="button" class="btn btn-ghost" style="padding:7px 12px; font-size:12px; border:1px solid var(--glass-border);" onclick="pwaPortalCopyLink(this)"><i class="fas fa-copy"></i> Salin Link</button>
+                    </div>
                 </div>
                 <div data-pwa-mode="inapp">
                     <ol class="pwa-dialog-steps">
@@ -870,10 +892,13 @@ if ($customer) {
         var ua = navigator.userAgent || '';
         var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
         var isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+        var isIOSChrome = isIOS && /CriOS/i.test(ua);
         var isInAppBrowser = /WhatsApp|FBAN|FBAV|Instagram|Line\/|MicroMessenger|TikTok|;\s*wv\)/i.test(ua);
 
         function fallbackMode() {
             if (isIOS && isSafari) return 'ios';
+            if (isIOSChrome) return 'ios-chrome';
+            if (isIOS) return 'ios-inapp';
             if (isInAppBrowser) return 'inapp';
             return 'manual';
         }
@@ -1011,9 +1036,9 @@ if ($customer) {
 
         // Auto-open on customer portal page when not recently dismissed.
         if (dialog && !recentlyDismissed()) {
-            if (isIOS && isSafari) {
+            if (isIOS) {
                 autoOpenTimer = setTimeout(function () {
-                    if (!dialog.open && !installed) openDialog('ios');
+                    if (!dialog.open && !installed) openDialog(fallbackMode());
                 }, 700);
             } else {
                 fallbackTimer = setTimeout(function () {
