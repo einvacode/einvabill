@@ -81,6 +81,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                ->execute([$fin_opening_date, $fin_num('fin_opening_cash'), $fin_num('fin_paid_capital'), $fin_num('fin_liabilities'), max(1, (int)$fin_num('fin_asset_life_years')), max(0, $fin_num('fin_tax_rate')), $tenant_id]);
         } catch (Exception $e) {}
 
+        // Kepatuhan Komdigi / Salam T3
+        $isp_license_number = trim((string)($_POST['isp_license_number'] ?? ''));
+        $t3_official_receipt = !empty($_POST['t3_official_receipt']) ? 1 : 0;
+        $t3_use_isp_bank = !empty($_POST['t3_use_isp_bank']) ? 1 : 0;
+        try {
+            $db->prepare("UPDATE settings SET isp_license_number=?, t3_official_receipt=?, t3_use_isp_bank=? WHERE tenant_id=?")
+               ->execute([$isp_license_number, $t3_official_receipt, $t3_use_isp_bank, $tenant_id]);
+        } catch (Exception $e) {}
+
         $active_tab = 'profil';
         $success = "Profil perusahaan berhasil disimpan.";
     }
@@ -190,6 +199,29 @@ $tab_meta = [
                     </label>
                 </div>
                 <p class="m-0 mt-3 text-xs text-muted-foreground">Kas di neraca = saldo kas awal + seluruh penerimaan − seluruh pengeluaran sejak tanggal awal. Perangkat jaringan (kelompok 1) umumnya disusutkan 4 tahun; PPh final 0,5% berlaku bagi wajib pajak yang memakai PP 55/2022.</p>
+            </div>
+
+            <div class="rounded-md border border-solid border-border bg-background p-4">
+                <div class="text-sm font-semibold">Kepatuhan Komdigi / Salam T3</div>
+                <p class="m-0 mb-3 mt-1 text-xs text-muted-foreground">Mengatur identitas resmi PT ISP pada nota pelanggan mitra dan header laporan LKO Komdigi.</p>
+                <div class="grid gap-3">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Nomor Izin Penyelenggaraan ISP / NIB (Komdigi)</span>
+                        <input type="text" name="isp_license_number" class="form-control" value="<?= htmlspecialchars($settings['isp_license_number'] ?? '') ?>" placeholder="Contoh: JASA-ISP/001/KOMDIGI/2026">
+                    </label>
+                    <?php
+                        $t3_official_on = isset($settings['t3_official_receipt']) ? !empty($settings['t3_official_receipt']) : true;
+                        $t3_bank_on = !empty($settings['t3_use_isp_bank']);
+                    ?>
+                    <label class="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                        <input type="checkbox" name="t3_official_receipt" value="1" <?= $t3_official_on ? 'checked' : '' ?>>
+                        Tampilkan identitas resmi PT ISP pada nota pelanggan mitra (Salam T3)
+                    </label>
+                    <label class="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                        <input type="checkbox" name="t3_use_isp_bank" value="1" <?= $t3_bank_on ? 'checked' : '' ?>>
+                        Gunakan rekening &amp; QRIS pusat ISP pada nota pelanggan mitra
+                    </label>
+                </div>
             </div>
 
             <div class="rounded-md border border-solid border-border bg-background p-4">

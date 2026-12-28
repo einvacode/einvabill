@@ -306,3 +306,76 @@ function partner_invoice_items_map(PDO $db, array $invoice_ids): array {
     } catch (Exception $e) {}
     return $map;
 }
+
+/**
+ * Evaluate PKS (Perjanjian Kerja Sama) compliance status & expiry badge for a partner.
+ * Returns: ['code' => 'active'|'expiring'|'expired'|'none', 'label', 'badge', 'days_left', 'period_text']
+ */
+function partner_pks_status(?string $pks_number, ?string $start_date, ?string $end_date): array {
+    $num = trim((string)$pks_number);
+    $start = trim((string)$start_date);
+    $end = trim((string)$end_date);
+
+    if ($num === '' && $start === '' && $end === '') {
+        return [
+            'code' => 'none',
+            'label' => 'Belum ada PKS',
+            'badge' => 'ui-badge-muted',
+            'days_left' => null,
+            'period_text' => '-',
+        ];
+    }
+
+    $fmt = fn(string $d) => ($d !== '' && strtotime($d)) ? date('d/m/Y', strtotime($d)) : '';
+    $start_fmt = $fmt($start);
+    $end_fmt = $fmt($end);
+    if ($start_fmt !== '' && $end_fmt !== '') {
+        $period_text = $start_fmt . ' – ' . $end_fmt;
+    } elseif ($end_fmt !== '') {
+        $period_text = 's/d ' . $end_fmt;
+    } elseif ($start_fmt !== '') {
+        $period_text = 'Mulai ' . $start_fmt;
+    } else {
+        $period_text = 'Masa berlaku belum diisi';
+    }
+
+    if ($end === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $end)) {
+        return [
+            'code' => 'active',
+            'label' => 'PKS Aktif',
+            'badge' => 'ui-badge-signal',
+            'days_left' => null,
+            'period_text' => $period_text,
+        ];
+    }
+
+    $today_ts = strtotime(date('Y-m-d'));
+    $end_ts = strtotime($end);
+    $days_left = (int)floor(($end_ts - $today_ts) / 86400);
+
+    if ($days_left < 0) {
+        return [
+            'code' => 'expired',
+            'label' => 'PKS Kedaluwarsa',
+            'badge' => 'ui-badge-danger',
+            'days_left' => $days_left,
+            'period_text' => $period_text,
+        ];
+    }
+    if ($days_left <= 30) {
+        return [
+            'code' => 'expiring',
+            'label' => 'Segera Berakhir (' . $days_left . ' hr)',
+            'badge' => 'ui-badge-accent',
+            'days_left' => $days_left,
+            'period_text' => $period_text,
+        ];
+    }
+    return [
+        'code' => 'active',
+        'label' => 'PKS Aktif',
+        'badge' => 'ui-badge-signal',
+        'days_left' => $days_left,
+        'period_text' => $period_text,
+    ];
+}

@@ -39,6 +39,7 @@ $page_titles = [
     'admin_expenses' => 'Manajemen Pengeluaran',
     'admin_reports' => 'Laporan Keuangan',
     'admin_report_assets' => 'Laporan Inventaris Aset',
+    'admin_lko_report' => 'Laporan LKO Komdigi',
     'admin_updater' => 'Update System',
     'admin_updater_run' => 'Update System',
     'admin_banners' => 'Manajemen Banner Informasi',
@@ -274,6 +275,7 @@ function nav_heading(string $text): string {
 
                 <?= nav_heading('Laporan') ?>
                 <?= nav_item('index.php?page=admin_reports', 'fas fa-chart-line', 'Laporan Keuangan', $page == 'admin_reports') ?>
+                <?= nav_item('index.php?page=admin_lko_report', 'fas fa-landmark', 'Laporan LKO Komdigi', $page == 'admin_lko_report') ?>
                 <?= nav_item('index.php?page=admin_report_assets', 'fas fa-file-contract', 'Laporan Aset', $page == 'admin_report_assets') ?>
 
                 <?= nav_heading('Infrastruktur') ?>
@@ -317,6 +319,7 @@ function nav_heading(string $text): string {
 
                 <?= nav_heading('Laporan') ?>
                 <?= nav_item('index.php?page=admin_reports', 'fas fa-chart-line', 'Laporan Keuangan', $page == 'admin_reports') ?>
+                <?= nav_item('index.php?page=admin_lko_report', 'fas fa-landmark', 'Laporan LKO Komdigi', $page == 'admin_lko_report') ?>
                 <?= nav_item('index.php?page=admin_report_assets', 'fas fa-file-contract', 'Laporan Aset', $page == 'admin_report_assets') ?>
                 <?= nav_item('index.php?page=admin_audit', 'fas fa-clipboard-list', 'Jejak Audit', $page == 'admin_audit') ?>
 
@@ -497,6 +500,7 @@ function nav_heading(string $text): string {
                 <a href="index.php?page=admin_create_invoice" class="sheet-item <?= $page == 'admin_create_invoice' ? 'active' : '' ?>"><i class="fas fa-file-invoice"></i>Invoice Eksternal</a>
                 <a href="index.php?page=admin_assets" class="sheet-item <?= $page == 'admin_assets' ? 'active' : '' ?>"><i class="fas fa-boxes"></i>Aset</a>
                 <a href="index.php?page=admin_reports" class="sheet-item <?= $page == 'admin_reports' ? 'active' : '' ?>"><i class="fas fa-chart-line"></i>Laporan Keuangan</a>
+                <a href="index.php?page=admin_lko_report" class="sheet-item <?= $page == 'admin_lko_report' ? 'active' : '' ?>"><i class="fas fa-landmark"></i>LKO Komdigi</a>
                 <a href="index.php?page=admin_report_assets" class="sheet-item <?= $page == 'admin_report_assets' ? 'active' : '' ?>"><i class="fas fa-file-contract"></i>Laporan Aset</a>
                 <a href="index.php?page=admin_wa_gateway" class="sheet-item <?= $page == 'admin_wa_gateway' ? 'active' : '' ?>"><i class="fab fa-whatsapp"></i>WA Perangkat</a>
                 <a href="index.php?page=admin_landing" class="sheet-item <?= $page == 'admin_landing' ? 'active' : '' ?>"><i class="fas fa-globe"></i>Web Profil</a>

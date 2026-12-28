@@ -17,11 +17,20 @@ if ($req_action === 'save_levy_settings' && $_SERVER['REQUEST_METHOD'] === 'POST
     $bhp_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['bhp_rate'] ?? 0.5)))));
     $uso_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['uso_rate'] ?? 1.25)))));
     $omset_basis = function_exists('partner_levy_normalize_basis') ? partner_levy_normalize_basis($_POST['omset_basis'] ?? 'paid') : 'paid';
+    $has_pks_fields = array_key_exists('pks_number', $_POST) || array_key_exists('pks_start_date', $_POST) || array_key_exists('pks_end_date', $_POST);
+    $pks_number = trim((string)($_POST['pks_number'] ?? ''));
+    $pks_start_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($_POST['pks_start_date'] ?? ''))) ? trim((string)$_POST['pks_start_date']) : '';
+    $pks_end_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($_POST['pks_end_date'] ?? ''))) ? trim((string)$_POST['pks_end_date']) : '';
 
     $saved = false;
     if ($cid > 0) {
-        $st = $db->prepare("UPDATE customers SET bhp_active=?, uso_active=?, bhp_rate=?, uso_rate=?, omset_basis=? WHERE id=? AND tenant_id=? AND type='partner'");
-        $saved = $st->execute([$bhp_active, $uso_active, $bhp_rate, $uso_rate, $omset_basis, $cid, $tenant_id]);
+        if ($has_pks_fields) {
+            $st = $db->prepare("UPDATE customers SET bhp_active=?, uso_active=?, bhp_rate=?, uso_rate=?, omset_basis=?, pks_number=?, pks_start_date=?, pks_end_date=? WHERE id=? AND tenant_id=? AND type='partner'");
+            $saved = $st->execute([$bhp_active, $uso_active, $bhp_rate, $uso_rate, $omset_basis, $pks_number, $pks_start_date, $pks_end_date, $cid, $tenant_id]);
+        } else {
+            $st = $db->prepare("UPDATE customers SET bhp_active=?, uso_active=?, bhp_rate=?, uso_rate=?, omset_basis=? WHERE id=? AND tenant_id=? AND type='partner'");
+            $saved = $st->execute([$bhp_active, $uso_active, $bhp_rate, $uso_rate, $omset_basis, $cid, $tenant_id]);
+        }
     }
     $qs = $redirect === 'detail'
         ? 'index.php?page=admin_partner_dashboard&action=detail&' . ($pid > 0 ? 'id=' . $pid : 'cid=' . $cid) . '&period=' . urlencode($period_back)
@@ -68,14 +77,15 @@ $period_label = $period === 'all' ? 'semua periode' : 'jatuh tempo ' . $month_la
 $partners = $db->prepare("SELECT c.id AS customer_id, c.name AS pop_name, c.customer_code AS pop_code, c.address AS pop_address,
         c.monthly_fee AS pop_fee, c.package_name AS pop_package, c.billing_date AS pop_billing_date,
         c.bhp_active, c.uso_active, c.bhp_rate, c.uso_rate, c.omset_basis,
+        c.pks_number, c.pks_start_date, c.pks_end_date,
         u.id AS id, u.name AS name
     FROM customers c LEFT JOIN users u ON u.customer_id = c.id AND u.role = 'partner' AND u.tenant_id = :t
     WHERE c.type = 'partner' AND c.tenant_id = :t
     UNION ALL
-    SELECT NULL, NULL, NULL, NULL, 0, NULL, NULL, 0, 0, 0.5, 1.25, 'paid', u.id, u.name FROM users u
+    SELECT NULL, NULL, NULL, NULL, 0, NULL, NULL, 0, 0, 0.5, 1.25, 'paid', NULL, NULL, NULL, u.id, u.name FROM users u
     WHERE u.role = 'partner' AND u.tenant_id = :t
       AND (u.customer_id IS NULL OR u.customer_id NOT IN (SELECT id FROM customers WHERE type = 'partner' AND tenant_id = :t))
-    ORDER BY 2, 14");
+    ORDER BY 2, 17");
 $partners->execute([':t' => $tenant_id]);
 $partners = $partners->fetchAll(PDO::FETCH_ASSOC);
 
@@ -171,18 +181,21 @@ if (($_GET['action'] ?? '') === 'detail') { require __DIR__ . '/partner_detail.p
             <h2 class="m-0 text-xl font-bold sm:text-2xl">Dashboard mitra</h2>
             <p class="m-0 mt-1 text-sm text-muted-foreground">Jumlah pelanggan dan tagihan setiap mitra, <?= htmlspecialchars($period_label) ?>.</p>
         </div>
-        <form method="get" class="flex items-end gap-2">
-            <input type="hidden" name="page" value="admin_partner_dashboard">
-            <label class="block">
-                <span class="mb-1 block text-xs font-medium text-muted-foreground">Periode</span>
-                <select name="period" class="form-control h-10 w-[200px]" onchange="this.form.submit()">
-                    <option value="all" <?= $period === 'all' ? 'selected' : '' ?>>Semua periode</option>
-                    <?php foreach ($months as $m): ?>
-                        <option value="<?= $m ?>" <?= $period === $m ? 'selected' : '' ?>><?= $month_label($m) ?></option>
-                    <?php endforeach; ?>
-                </select>
-            </label>
-        </form>
+        <div class="flex flex-wrap items-end gap-2">
+            <a href="index.php?page=admin_lko_report" class="ui-btn ui-btn-outline h-10"><i class="fas fa-landmark"></i> Laporan LKO Komdigi</a>
+            <form method="get" class="flex items-end gap-2">
+                <input type="hidden" name="page" value="admin_partner_dashboard">
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Periode</span>
+                    <select name="period" class="form-control h-10 w-[200px]" onchange="this.form.submit()">
+                        <option value="all" <?= $period === 'all' ? 'selected' : '' ?>>Semua periode</option>
+                        <?php foreach ($months as $m): ?>
+                            <option value="<?= $m ?>" <?= $period === $m ? 'selected' : '' ?>><?= $month_label($m) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+            </form>
+        </div>
     </div>
 
     <?php $pd_msg = $_GET['msg'] ?? ''; ?>
@@ -245,6 +258,14 @@ if (($_GET['action'] ?? '') === 'detail') { require __DIR__ . '/partner_detail.p
                         <td class="px-4 py-3 align-top sm:px-5">
                             <div class="font-semibold"><?= htmlspecialchars($r['pop_name'] ?: $r['name']) ?></div>
                             <div class="text-xs text-muted-foreground"><?= !empty($r['pop_code']) ? htmlspecialchars($r['pop_code']) . ' &middot; ' : '' ?><?= !empty($r['id']) ? ($r['pop_name'] ? 'akun ' . htmlspecialchars($r['name']) : 'Akun belum terhubung ke data POP') : 'Belum punya akun mitra' ?></div>
+                            <?php if (!empty($r['customer_id']) && function_exists('partner_pks_status')):
+                                $pks_st = partner_pks_status($r['pks_number'] ?? '', $r['pks_start_date'] ?? '', $r['pks_end_date'] ?? '');
+                            ?>
+                                <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                                    <span class="ui-badge <?= $pks_st['badge'] ?>"><?= htmlspecialchars($pks_st['label']) ?></span>
+                                    <?php if (!empty($r['pks_number'])): ?><span class="text-[11px] text-muted-foreground"><?= htmlspecialchars($r['pks_number']) ?></span><?php endif; ?>
+                                </div>
+                            <?php endif; ?>
                         </td>
                         <td class="px-3 py-3 text-right align-top tabular-nums whitespace-nowrap">
                             <div class="font-semibold"><?= number_format($r['cust_total']) ?></div>

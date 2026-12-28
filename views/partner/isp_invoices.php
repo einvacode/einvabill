@@ -96,12 +96,23 @@ $inv_items_map = function_exists('partner_invoice_items_map')
     </div>
 </div>
 
-<?php if ($cur_levy): ?>
+<?php if ($cur_levy):
+    $my_pks = function_exists('partner_pks_status')
+        ? partner_pks_status($partner_cust['pks_number'] ?? '', $partner_cust['pks_start_date'] ?? '', $partner_cust['pks_end_date'] ?? '')
+        : null;
+?>
 <section class="ui-card mb-5 p-4 sm:p-5">
     <div class="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
             <h3 class="m-0 text-[15px] font-bold">Estimasi Kewajiban Bulan Ini (<?= htmlspecialchars($cur_levy['period_label']) ?>)</h3>
             <p class="m-0 mt-0.5 text-xs text-muted-foreground">Akumulasi komitmen bandwidth dengan BHP &amp; USO dari <?= htmlspecialchars(strtolower($cur_levy['omset_basis_label'])) ?>.</p>
+            <?php if ($my_pks): ?>
+                <div class="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+                    <span class="ui-badge <?= $my_pks['badge'] ?>"><?= htmlspecialchars($my_pks['label']) ?></span>
+                    <span class="font-medium text-foreground">No. PKS: <?= htmlspecialchars($partner_cust['pks_number'] ?: '-') ?></span>
+                    <span class="text-muted-foreground">(<?= htmlspecialchars($my_pks['period_text']) ?>)</span>
+                </div>
+            <?php endif; ?>
         </div>
         <span class="ui-badge ui-badge-muted"><?= htmlspecialchars($partner_cust['package_name'] ?: 'Komitmen Bandwidth') ?></span>
     </div>

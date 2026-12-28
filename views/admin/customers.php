@@ -135,6 +135,9 @@ if ($action === 'add' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $bhp_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['bhp_rate'] ?? 0.5)))));
     $uso_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['uso_rate'] ?? 1.25)))));
     $omset_basis = function_exists('partner_levy_normalize_basis') ? partner_levy_normalize_basis($_POST['omset_basis'] ?? 'paid') : 'paid';
+    $pks_number = trim((string)($_POST['pks_number'] ?? ''));
+    $pks_start_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($_POST['pks_start_date'] ?? ''))) ? trim((string)$_POST['pks_start_date']) : '';
+    $pks_end_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($_POST['pks_end_date'] ?? ''))) ? trim((string)$_POST['pks_end_date']) : '';
     
     // Auto-generate unique random customer code
     $stmt_check = $db->prepare("SELECT COUNT(*) FROM customers WHERE customer_code = ?");
@@ -149,8 +152,8 @@ if ($action === 'add' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         ? floatval($monthly_fee)
         : compute_customer_invoice_total_from_amount($monthly_fee, $ppn_active, $bhp_active, $uso_active)['total'];
     
-    $stmt = $db->prepare("INSERT INTO customers (customer_code, name, address, contact, package_name, monthly_fee, ip_address, type, registration_date, billing_date, area, router_id, pppoe_name, collector_id, lat, lng, odp_id, odp_port, created_by, tenant_id, ppn_active, bhp_active, uso_active, bhp_rate, uso_rate, omset_basis) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-    $stmt->execute([$customer_code, $name, $address, $contact, $package_name, $monthly_fee, $ip_address, $type, $registration_date, $billing_date, $area, $router_id, $pppoe_name, $collector_id, $lat, $lng, $odp_id, $odp_port, $created_by, $tenant_id, $ppn_active, $bhp_active, $uso_active, $bhp_rate, $uso_rate, $omset_basis]);
+    $stmt = $db->prepare("INSERT INTO customers (customer_code, name, address, contact, package_name, monthly_fee, ip_address, type, registration_date, billing_date, area, router_id, pppoe_name, collector_id, lat, lng, odp_id, odp_port, created_by, tenant_id, ppn_active, bhp_active, uso_active, bhp_rate, uso_rate, omset_basis, pks_number, pks_start_date, pks_end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    $stmt->execute([$customer_code, $name, $address, $contact, $package_name, $monthly_fee, $ip_address, $type, $registration_date, $billing_date, $area, $router_id, $pppoe_name, $collector_id, $lat, $lng, $odp_id, $odp_port, $created_by, $tenant_id, $ppn_active, $bhp_active, $uso_active, $bhp_rate, $uso_rate, $omset_basis, $pks_number, $pks_start_date, $pks_end_date]);
     $id = $db->lastInsertId();
 
     // SELECTIVE AUTOMATIC PAYMENT ON REGISTRATION
@@ -213,6 +216,9 @@ if ($action === 'update' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $bhp_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['bhp_rate'] ?? 0.5)))));
     $uso_rate = max(0.0, min(100.0, floatval(str_replace(',', '.', (string)($_POST['uso_rate'] ?? 1.25)))));
     $omset_basis = function_exists('partner_levy_normalize_basis') ? partner_levy_normalize_basis($_POST['omset_basis'] ?? 'paid') : 'paid';
+    $pks_number = trim((string)($_POST['pks_number'] ?? ''));
+    $pks_start_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($_POST['pks_start_date'] ?? ''))) ? trim((string)$_POST['pks_start_date']) : '';
+    $pks_end_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($_POST['pks_end_date'] ?? ''))) ? trim((string)$_POST['pks_end_date']) : '';
     
     // Multi-Tenancy Ownership Check
     $tenant_id = $_SESSION['tenant_id'] ?? 1;
@@ -224,8 +230,8 @@ if ($action === 'update' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     
     $tenant_id = $_SESSION['tenant_id'] ?? 1;
-    $stmt = $db->prepare("UPDATE customers SET name=?, address=?, contact=?, package_name=?, monthly_fee=?, ip_address=?, type=?, registration_date=?, billing_date=?, area=?, router_id=?, pppoe_name=?, collector_id=?, lat=?, lng=?, odp_id=?, odp_port=?, ppn_active=?, bhp_active=?, uso_active=?, bhp_rate=?, uso_rate=?, omset_basis=? WHERE id=? AND tenant_id=?");
-    $stmt->execute([$name, $address, $contact, $package_name, $monthly_fee, $ip_address, $type, $registration_date, $billing_date, $area, $router_id, $pppoe_name, $collector_id, $lat, $lng, $odp_id, $odp_port, $ppn_active, $bhp_active, $uso_active, $bhp_rate, $uso_rate, $omset_basis, $id, $tenant_id]);
+    $stmt = $db->prepare("UPDATE customers SET name=?, address=?, contact=?, package_name=?, monthly_fee=?, ip_address=?, type=?, registration_date=?, billing_date=?, area=?, router_id=?, pppoe_name=?, collector_id=?, lat=?, lng=?, odp_id=?, odp_port=?, ppn_active=?, bhp_active=?, uso_active=?, bhp_rate=?, uso_rate=?, omset_basis=?, pks_number=?, pks_start_date=?, pks_end_date=? WHERE id=? AND tenant_id=?");
+    $stmt->execute([$name, $address, $contact, $package_name, $monthly_fee, $ip_address, $type, $registration_date, $billing_date, $area, $router_id, $pppoe_name, $collector_id, $lat, $lng, $odp_id, $odp_port, $ppn_active, $bhp_active, $uso_active, $bhp_rate, $uso_rate, $omset_basis, $pks_number, $pks_start_date, $pks_end_date, $id, $tenant_id]);
 
     // OPTIMIZATION: Sync existing non-itemized unpaid invoices with the new total amount.
     // Itemized invoices (such as accumulated partner Bandwidth + BHP + USO or add-ons) are preserved.
@@ -1382,7 +1388,7 @@ document.addEventListener("DOMContentLoaded", function() {
     } else {
         $u_role = app_scope_role();
         $default_type = ($u_role === 'partner') ? 'customer' : ($_GET['type'] ?? 'customer');
-        $c = ['type'=>$default_type, 'registration_date'=>date('Y-m-d'), 'billing_date'=>'', 'router_id'=>0, 'pppoe_name'=>'', 'name'=>'', 'address'=>'', 'contact'=>'', 'package_name'=>'', 'monthly_fee'=>'', 'ip_address'=>'', 'area'=>'', 'ppn_active'=>0, 'bhp_active'=>0, 'uso_active'=>0, 'bhp_rate'=>0.5, 'uso_rate'=>1.25, 'omset_basis'=>'paid'];
+        $c = ['type'=>$default_type, 'registration_date'=>date('Y-m-d'), 'billing_date'=>'', 'router_id'=>0, 'pppoe_name'=>'', 'name'=>'', 'address'=>'', 'contact'=>'', 'package_name'=>'', 'monthly_fee'=>'', 'ip_address'=>'', 'area'=>'', 'ppn_active'=>0, 'bhp_active'=>0, 'uso_active'=>0, 'bhp_rate'=>0.5, 'uso_rate'=>1.25, 'omset_basis'=>'paid', 'pks_number'=>'', 'pks_start_date'=>'', 'pks_end_date'=>''];
     }
 ?>
 <div class="ui-card mx-auto max-w-2xl p-5 sm:p-6">
@@ -1558,6 +1564,20 @@ document.addEventListener("DOMContentLoaded", function() {
                         <option value="billed" <?= $ob === 'billed' ? 'selected' : '' ?>>Tagihan terbit</option>
                         <option value="mrr" <?= $ob === 'mrr' ? 'selected' : '' ?>>Estimasi MRR</option>
                     </select>
+                </label>
+            </div>
+            <div class="mt-3 grid gap-3 border-t border-solid border-border pt-3 sm:grid-cols-3">
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Nomor PKS</span>
+                    <input type="text" name="pks_number" class="form-control" value="<?= htmlspecialchars($c['pks_number'] ?? '') ?>" placeholder="Contoh: PKS-001/2026">
+                </label>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">PKS Mulai</span>
+                    <input type="date" name="pks_start_date" class="form-control" value="<?= htmlspecialchars($c['pks_start_date'] ?? '') ?>">
+                </label>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">PKS Berakhir</span>
+                    <input type="date" name="pks_end_date" class="form-control" value="<?= htmlspecialchars($c['pks_end_date'] ?? '') ?>">
                 </label>
             </div>
         </div>
@@ -2028,6 +2048,15 @@ document.addEventListener("DOMContentLoaded", () => {
                 <div class="text-xs font-medium text-muted-foreground">Info layanan</div>
                 <div class="mt-1 font-semibold"><?= htmlspecialchars($c['package_name']) ?></div>
                 <div class="mt-0.5 text-[13px] text-muted-foreground">Tagihan: tanggal <?= $c['billing_date'] ?></div>
+                <?php if ($c['type'] === 'partner' && function_exists('partner_pks_status')):
+                    $cust_pks = partner_pks_status($c['pks_number'] ?? '', $c['pks_start_date'] ?? '', $c['pks_end_date'] ?? '');
+                ?>
+                    <div class="mt-2 flex flex-wrap items-center gap-1.5 border-t border-solid border-border pt-2 text-xs">
+                        <span class="font-semibold text-foreground">PKS: <?= htmlspecialchars($c['pks_number'] ?: '-') ?></span>
+                        <span class="ui-badge <?= $cust_pks['badge'] ?>"><?= htmlspecialchars($cust_pks['label']) ?></span>
+                        <span class="w-full text-[11px] text-muted-foreground"><?= htmlspecialchars($cust_pks['period_text']) ?></span>
+                    </div>
+                <?php endif; ?>
             </div>
             <div class="rounded-lg border border-solid border-border p-4">
                 <div class="text-xs font-medium text-muted-foreground">Kontak &amp; alamat</div>

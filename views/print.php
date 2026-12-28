@@ -23,26 +23,63 @@ if (empty($invoice['name']) && !empty($invoice['customer_id'])) {
     } catch (Exception $e) { /* ignore */ }
 }
 
-// 2. Branding Override for Partners
-// Check created_by (invoice level) or customer_owner (passed from index.php) or created_by from customer (padded above)
+// 2. Branding Override for Partners (with Salam T3 official PT ISP mode)
+$isp_official = $company;
+$t3_partner_badge = null;
+$t3_official_enabled = isset($isp_official['t3_official_receipt']) ? !empty($isp_official['t3_official_receipt']) : true;
+$t3_use_isp_bank = !empty($isp_official['t3_use_isp_bank']);
+$pop_pks_number = '';
+
+// If this invoice is billed directly to a partner POP record, display its PKS number
+if (($invoice['type'] ?? '') === 'partner' && !empty($invoice['customer_id'])) {
+    try {
+        $st_pks = $db->prepare("SELECT pks_number FROM customers WHERE id = ? LIMIT 1");
+        $st_pks->execute([intval($invoice['customer_id'])]);
+        $pop_pks_number = trim((string)($st_pks->fetchColumn() ?: ''));
+    } catch (Exception $e) {}
+}
+
 $effective_owner_id = intval($invoice['created_by'] ?? ($invoice['customer_owner'] ?? 0));
 
 if ($effective_owner_id != 0) {
-    // Only apply branding override if the owner is a PARTNER
-    $partner_brand = $db->query("SELECT role, brand_name, brand_logo, brand_qris, brand_address, brand_contact, brand_bank, brand_rekening FROM users WHERE id = $effective_owner_id")->fetch();
+    $partner_brand = $db->query("SELECT role, name, customer_id, brand_name, brand_logo, brand_qris, brand_address, brand_contact, brand_bank, brand_rekening FROM users WHERE id = $effective_owner_id")->fetch();
     
     if ($partner_brand && $partner_brand['role'] === 'partner') {
-        $company['company_name'] = !empty($partner_brand['brand_name']) ? $partner_brand['brand_name'] : '';
-        $company['company_address'] = !empty($partner_brand['brand_address']) ? $partner_brand['brand_address'] : '';
-        $company['company_contact'] = !empty($partner_brand['brand_contact']) ? $partner_brand['brand_contact'] : '';
-        $company['company_qris'] = !empty($partner_brand['brand_qris']) ? $partner_brand['brand_qris'] : '';
-        $company['company_bank'] = !empty($partner_brand['brand_bank']) ? $partner_brand['brand_bank'] : '';
-        $company['company_rekening'] = !empty($partner_brand['brand_rekening']) ? $partner_brand['brand_rekening'] : '';
-        
-        // Brand logo is excluded from override (must follow Admin logo as per policy)
-        
-        // Ensure we don't fallback to Admin's general bank_account text for Partner receipts
-        $company['bank_account'] = ''; 
+        $partner_pks = '';
+        if (!empty($partner_brand['customer_id'])) {
+            try {
+                $st_ppks = $db->prepare("SELECT pks_number FROM customers WHERE id = ? LIMIT 1");
+                $st_ppks->execute([intval($partner_brand['customer_id'])]);
+                $partner_pks = trim((string)($st_ppks->fetchColumn() ?: ''));
+            } catch (Exception $e) {}
+        }
+
+        if ($t3_official_enabled) {
+            // Salam T3: Keep official PT ISP identity & logo as primary operator.
+            $t3_partner_badge = [
+                'name' => !empty($partner_brand['brand_name']) ? $partner_brand['brand_name'] : ($partner_brand['name'] ?? ''),
+                'contact' => $partner_brand['brand_contact'] ?? '',
+                'address' => $partner_brand['brand_address'] ?? '',
+                'pks_number' => $partner_pks,
+            ];
+            if (!$t3_use_isp_bank) {
+                if (!empty($partner_brand['brand_qris'])) $company['company_qris'] = $partner_brand['brand_qris'];
+                if (!empty($partner_brand['brand_bank'])) $company['company_bank'] = $partner_brand['brand_bank'];
+                if (!empty($partner_brand['brand_rekening'])) $company['company_rekening'] = $partner_brand['brand_rekening'];
+                if (!empty($partner_brand['brand_bank']) || !empty($partner_brand['brand_rekening'])) {
+                    $company['bank_account'] = '';
+                }
+            }
+        } else {
+            // Legacy partner-branded mode (logo still follows ISP policy)
+            $company['company_name'] = !empty($partner_brand['brand_name']) ? $partner_brand['brand_name'] : '';
+            $company['company_address'] = !empty($partner_brand['brand_address']) ? $partner_brand['brand_address'] : '';
+            $company['company_contact'] = !empty($partner_brand['brand_contact']) ? $partner_brand['brand_contact'] : '';
+            $company['company_qris'] = !empty($partner_brand['brand_qris']) ? $partner_brand['brand_qris'] : '';
+            $company['company_bank'] = !empty($partner_brand['brand_bank']) ? $partner_brand['brand_bank'] : '';
+            $company['company_rekening'] = !empty($partner_brand['brand_rekening']) ? $partner_brand['brand_rekening'] : '';
+            $company['bank_account'] = '';
+        }
     }
 }
 
@@ -309,9 +346,17 @@ $autoprint = ($_GET['autoprint'] ?? '1') !== '0';
                     <br>
                 <?php endif; ?>
                 <strong style="font-size:18px;"><?= htmlspecialchars($company['company_name']) ?></strong><br>
-                <?php if($company['company_tagline']): ?><span style="font-size:12px;"><?= htmlspecialchars($company['company_tagline']) ?></span><br><?php endif; ?>
+                <?php if(!empty($company['company_tagline'])): ?><span style="font-size:12px;"><?= htmlspecialchars($company['company_tagline']) ?></span><br><?php endif; ?>
+                <?php if(!empty($company['isp_license_number'])): ?><span style="font-size:10px;">Izin Komdigi: <?= htmlspecialchars($company['isp_license_number']) ?></span><br><?php endif; ?>
                 <span style="font-size:12px;">Telp/WA: <?= htmlspecialchars($company['company_contact']) ?></span><br>
                 <span style="font-size:11px;"><?= htmlspecialchars($company['company_address']) ?></span>
+                <?php if ($t3_partner_badge && !empty($t3_partner_badge['name'])): ?>
+                    <div style="margin-top:6px; padding-top:4px; border-top:1px dotted #94a3b8; font-size:10px;">
+                        <strong>Mitra Resmi:</strong> <?= htmlspecialchars($t3_partner_badge['name']) ?>
+                        <?php if (!empty($t3_partner_badge['pks_number'])): ?><br>No. PKS: <?= htmlspecialchars($t3_partner_badge['pks_number']) ?><?php endif; ?>
+                        <?php if (!empty($t3_partner_badge['contact'])): ?><br>CS Mitra: <?= htmlspecialchars($t3_partner_badge['contact']) ?><?php endif; ?>
+                    </div>
+                <?php endif; ?>
             </div>
             
             <div class="divider"></div>
@@ -329,6 +374,9 @@ $autoprint = ($_GET['autoprint'] ?? '1') !== '0';
                 <strong>Nama:</strong> <?= htmlspecialchars($invoice['name']) ?><br>
                 <?php if(!empty($invoice['billing_company'])): ?>
                     <strong>Perusahaan:</strong> <?= htmlspecialchars($invoice['billing_company']) ?><br>
+                <?php endif; ?>
+                <?php if($pop_pks_number !== ''): ?>
+                    <strong>No. PKS:</strong> <?= htmlspecialchars($pop_pks_number) ?><br>
                 <?php endif; ?>
                 <?php if(!empty($invoice['billing_npwp'])): ?>
                     <strong>NPWP:</strong> <?= htmlspecialchars($invoice['billing_npwp']) ?><br>
@@ -522,10 +570,19 @@ $autoprint = ($_GET['autoprint'] ?? '1') !== '0';
                     <div>
                         <div style="font-size:20px; font-weight:bold;"><?= htmlspecialchars($company['company_name']) ?></div>
                         <div style="color:#64748b; font-size:12px;"><?= htmlspecialchars($company['company_tagline'] ?? '') ?></div>
-                        <div style="margin-top:5px; font-size:12px; color:#475569; max-width:250px; line-height:1.3;">
+                        <?php if(!empty($company['isp_license_number'])): ?>
+                            <div style="color:#1e40af; font-size:11px; font-weight:600; margin-top:2px;">Izin Komdigi: <?= htmlspecialchars($company['isp_license_number']) ?></div>
+                        <?php endif; ?>
+                        <div style="margin-top:5px; font-size:12px; color:#475569; max-width:280px; line-height:1.3;">
                             <?= htmlspecialchars($company['company_address']) ?><br>
                             Telp. <?= htmlspecialchars($company['company_contact']) ?>
                         </div>
+                        <?php if ($t3_partner_badge && !empty($t3_partner_badge['name'])): ?>
+                            <div style="margin-top:6px; display:inline-block; padding:3px 8px; border-radius:4px; background:#eff6ff; border:1px solid #bfdbfe; font-size:11px; color:#1e3a8a;">
+                                <strong>Mitra Resmi:</strong> <?= htmlspecialchars($t3_partner_badge['name']) ?><?= !empty($t3_partner_badge['pks_number']) ? ' &middot; PKS: ' . htmlspecialchars($t3_partner_badge['pks_number']) : '' ?>
+                                <?php if (!empty($t3_partner_badge['contact'])): ?><span style="color:#475569;"> (CS: <?= htmlspecialchars($t3_partner_badge['contact']) ?>)</span><?php endif; ?>
+                            </div>
+                        <?php endif; ?>
                     </div>
                 </div>
                 <div style="text-align:right;">
@@ -546,6 +603,9 @@ $autoprint = ($_GET['autoprint'] ?? '1') !== '0';
                     <div style="font-size:16px; font-weight:bold;"><?= htmlspecialchars($invoice['name']) ?></div>
                     <?php if(!empty($invoice['billing_company'])): ?>
                         <div style="font-size:13px; font-weight:bold; color:#334155;"><?= htmlspecialchars($invoice['billing_company']) ?></div>
+                    <?php endif; ?>
+                    <?php if($pop_pks_number !== ''): ?>
+                        <div style="font-size:12px; font-weight:600; color:#1e40af;">No. PKS: <?= htmlspecialchars($pop_pks_number) ?></div>
                     <?php endif; ?>
                     <div style="font-size:13px; color:#475569; margin-top:2px; white-space:pre-line;"><?= htmlspecialchars($a4_addr ?: '-') ?></div>
                     <div style="font-size:13px; color:#475569;">WA/Telp: <?= htmlspecialchars($a4_phone ?: '-') ?></div>

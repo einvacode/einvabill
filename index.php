@@ -158,7 +158,7 @@ $permissions = [
     // Bendahara: seluruh sisi keuangan, tanpa pengaturan sistem, pengguna, dan backup.
     'bendahara' => ['admin_dashboard', 'admin_cash', 'admin_expenses', 'admin_receivables', 'admin_reports', 'admin_report_assets',
         'admin_invoices', 'admin_create_invoice', 'admin_edit_quick_invoice', 'admin_customers', 'admin_new_customers',
-        'admin_partner_dashboard', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_audit', 'admin_hrd',
+        'admin_partner_dashboard', 'admin_lko_report', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_audit', 'admin_hrd',
         'hrd_contract_print',
         'invoice_print', 'admin_wa_gateway', 'change_password', 'change_password_post'],
     'collector' => ['collector', 'admin_customers', 'admin_invoices', 'invoice_print', 'router_data', 'admin_areas', 'admin_wa_gateway', 'collector_settings', 'staff_portal', 'hrd_contract_print', 'change_password', 'change_password_post'],
@@ -278,6 +278,9 @@ switch ($page) {
         break;
     case 'admin_partner_dashboard':
         require __DIR__ . '/views/admin/partner_dashboard.php';
+        break;
+    case 'admin_lko_report':
+        require __DIR__ . '/views/admin/lko_report.php';
         break;
     case 'admin_create_invoice':
         require __DIR__ . '/views/admin/create_invoice.php';

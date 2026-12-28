@@ -1,0 +1,268 @@
+<?php
+/**
+ * Laporan Kegiatan Operasional (LKO) Komdigi & Konsolidasi BHP/USO
+ *
+ * Consolidates gross revenue across ISP retail customers, partner end-customers,
+ * external invoices, and unlinked offline POP partners — while eliminating
+ * collective partner invoices for partners that already have linked login accounts
+ * so revenue is never double-counted.
+ */
+
+function lko_month_name(int $m): string {
+    $names = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    return $names[$m] ?? (string)$m;
+}
+
+/**
+ * Build consolidated LKO Komdigi report for a tenant, year, and month ('all' or '01'..'12').
+ */
+function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'all', float $bhp_rate = 0.5, float $uso_rate = 1.25): array {
+    $year = max(2020, min(2100, $year));
+    $bhp_rate = max(0.0, min(100.0, $bhp_rate));
+    $uso_rate = max(0.0, min(100.0, $uso_rate));
+    $month_clean = ($month !== 'all' && preg_match('/^(0?[1-9]|1[0-2])$/', $month))
+        ? str_pad((string)(int)$month, 2, '0', STR_PAD_LEFT)
+        : 'all';
+
+    $period_label = $month_clean === 'all'
+        ? "Tahun $year"
+        : lko_month_name((int)$month_clean) . " $year";
+
+    $company = $db->prepare("SELECT * FROM settings WHERE tenant_id = ? LIMIT 1");
+    $company->execute([$tenant_id]);
+    $company_row = $company->fetch(PDO::FETCH_ASSOC) ?: [];
+
+    // Partner user accounts & linked POP customer IDs
+    $st_pu = $db->prepare("SELECT id, name, customer_id FROM users WHERE role = 'partner' AND tenant_id = ?");
+    $st_pu->execute([$tenant_id]);
+    $partner_users = $st_pu->fetchAll(PDO::FETCH_ASSOC);
+
+    $partner_user_ids = [];
+    $linked_pop_map = []; // pop customer_id => user row
+    foreach ($partner_users as $pu) {
+        $uid = (int)$pu['id'];
+        $partner_user_ids[$uid] = true;
+        $cid = (int)($pu['customer_id'] ?? 0);
+        if ($cid > 0 && !isset($linked_pop_map[$cid])) {
+            $linked_pop_map[$cid] = $pu;
+        }
+    }
+
+    // Initialize monthly buckets
+    $months_range = ($month_clean === 'all')
+        ? array_map(fn($m) => str_pad((string)$m, 2, '0', STR_PAD_LEFT), range(1, 12))
+        : [$month_clean];
+
+    $monthly = [];
+    foreach ($months_range as $mm) {
+        $ym = $year . '-' . $mm;
+        $monthly[$ym] = [
+            'ym' => $ym,
+            'label' => lko_month_name((int)$mm) . ' ' . $year,
+            'retail_rev' => 0.0,
+            'partner_cust_rev' => 0.0,
+            'external_rev' => 0.0,
+            'unlinked_pop_rev' => 0.0,
+            'eliminated_pop_rev' => 0.0,
+            'gross_consolidated' => 0.0,
+            'bhp_due' => 0.0,
+            'uso_due' => 0.0,
+            'pnbp_total' => 0.0,
+        ];
+    }
+
+    // Fetch all payments in the selected year (filtered by month in PHP for exact bucket alignment)
+    $year_prefix = sprintf('%04d-%%', $year);
+    $st_pay = $db->prepare("
+        SELECT p.amount, p.payment_date, i.created_via, i.tenant_id AS inv_tenant,
+               c.id AS cust_id, c.type AS cust_type, c.created_by AS cust_owner
+        FROM payments p
+        JOIN invoices i ON i.id = p.invoice_id
+        JOIN customers c ON c.id = i.customer_id
+        WHERE i.tenant_id = ? AND p.payment_date LIKE ?
+    ");
+    $st_pay->execute([$tenant_id, $year_prefix]);
+    $payments = $st_pay->fetchAll(PDO::FETCH_ASSOC);
+
+    $partner_rev_by_owner = []; // partner users.id => paid revenue in period
+    $pop_rev_by_cid = [];       // partner customers.id => paid revenue in period
+
+    foreach ($payments as $row) {
+        $ym = substr((string)$row['payment_date'], 0, 7);
+        if (!isset($monthly[$ym])) continue;
+
+        $amt = (float)$row['amount'];
+        $cust_id = (int)$row['cust_id'];
+        $cust_type = (string)$row['cust_type'];
+        $cust_owner = (int)($row['cust_owner'] ?? 0);
+        $created_via = (string)($row['created_via'] ?? '');
+
+        if ($cust_type === 'partner') {
+            $pop_rev_by_cid[$cust_id] = ($pop_rev_by_cid[$cust_id] ?? 0.0) + $amt;
+            if (isset($linked_pop_map[$cust_id])) {
+                // Partner has a login account: its end-customer revenue is already counted below.
+                $monthly[$ym]['eliminated_pop_rev'] += $amt;
+            } else {
+                // Offline/unlinked POP: keep revenue in consolidated gross so nothing is lost.
+                $monthly[$ym]['unlinked_pop_rev'] += $amt;
+            }
+        } elseif ($cust_type === 'note' || $cust_type === 'temp' || $created_via === 'external') {
+            $monthly[$ym]['external_rev'] += $amt;
+        } elseif ($cust_owner > 0 && isset($partner_user_ids[$cust_owner])) {
+            $monthly[$ym]['partner_cust_rev'] += $amt;
+            $partner_rev_by_owner[$cust_owner] = ($partner_rev_by_owner[$cust_owner] ?? 0.0) + $amt;
+        } else {
+            $monthly[$ym]['retail_rev'] += $amt;
+        }
+    }
+
+    $totals = [
+        'retail_rev' => 0.0,
+        'partner_cust_rev' => 0.0,
+        'external_rev' => 0.0,
+        'unlinked_pop_rev' => 0.0,
+        'eliminated_pop_rev' => 0.0,
+        'gross_consolidated' => 0.0,
+        'bhp_due' => 0.0,
+        'uso_due' => 0.0,
+        'pnbp_total' => 0.0,
+    ];
+
+    foreach ($monthly as &$m) {
+        $m['gross_consolidated'] = round($m['retail_rev'] + $m['partner_cust_rev'] + $m['external_rev'] + $m['unlinked_pop_rev'], 2);
+        $m['bhp_due'] = round($m['gross_consolidated'] * ($bhp_rate / 100.0));
+        $m['uso_due'] = round($m['gross_consolidated'] * ($uso_rate / 100.0));
+        $m['pnbp_total'] = $m['bhp_due'] + $m['uso_due'];
+
+        foreach ($totals as $k => $_) {
+            $totals[$k] += $m[$k];
+        }
+    }
+    unset($m);
+
+    // Subscriber distribution (retail + partner end-customers)
+    $st_cust = $db->prepare("SELECT id, area, package_name, created_by FROM customers WHERE tenant_id = ? AND type = 'customer'");
+    $st_cust->execute([$tenant_id]);
+    $all_cust = $st_cust->fetchAll(PDO::FETCH_ASSOC);
+
+    $retail_count = 0;
+    $partner_cust_count = 0;
+    $cust_count_by_owner = [];
+    $area_dist = [];
+    $pkg_dist = [];
+
+    foreach ($all_cust as $c) {
+        $owner = (int)($c['created_by'] ?? 0);
+        if ($owner > 0 && isset($partner_user_ids[$owner])) {
+            $partner_cust_count++;
+            $cust_count_by_owner[$owner] = ($cust_count_by_owner[$owner] ?? 0) + 1;
+        } else {
+            $retail_count++;
+        }
+        $area = trim((string)($c['area'] ?? '')) ?: 'Tanpa Area';
+        $pkg = trim((string)($c['package_name'] ?? '')) ?: 'Tanpa Paket';
+        $area_dist[$area] = ($area_dist[$area] ?? 0) + 1;
+        $pkg_dist[$pkg] = ($pkg_dist[$pkg] ?? 0) + 1;
+    }
+    arsort($area_dist);
+    arsort($pkg_dist);
+
+    // Partner compliance rows (PKS status, omset, levy, elimination status)
+    $st_pops = $db->prepare("SELECT id, customer_code, name, monthly_fee, bhp_active, uso_active, bhp_rate, uso_rate, omset_basis, pks_number, pks_start_date, pks_end_date FROM customers WHERE tenant_id = ? AND type = 'partner' ORDER BY name ASC");
+    $st_pops->execute([$tenant_id]);
+    $pops = $st_pops->fetchAll(PDO::FETCH_ASSOC);
+
+    $partners_compliance = [];
+    $seen_user_ids = [];
+    $pks_counts = ['active' => 0, 'expiring' => 0, 'expired' => 0, 'none' => 0];
+
+    foreach ($pops as $pop) {
+        $cid = (int)$pop['id'];
+        $linked_u = $linked_pop_map[$cid] ?? null;
+        $uid = $linked_u ? (int)$linked_u['id'] : 0;
+        if ($uid > 0) $seen_user_ids[$uid] = true;
+
+        $pks = function_exists('partner_pks_status')
+            ? partner_pks_status($pop['pks_number'] ?? '', $pop['pks_start_date'] ?? '', $pop['pks_end_date'] ?? '')
+            : ['code' => 'none', 'label' => 'Belum ada PKS', 'badge' => 'ui-badge-muted', 'days_left' => null, 'period_text' => '-'];
+        $pks_counts[$pks['code']] = ($pks_counts[$pks['code']] ?? 0) + 1;
+
+        $cfg = function_exists('partner_levy_get_config') ? partner_levy_get_config($pop) : ['bhp_active' => 0, 'uso_active' => 0, 'bhp_rate' => 0.5, 'uso_rate' => 1.25];
+        $pop_paid = (float)($pop_rev_by_cid[$cid] ?? 0.0);
+        $end_cust_paid = $uid > 0 ? (float)($partner_rev_by_owner[$uid] ?? 0.0) : 0.0;
+        $basis_omset = $uid > 0 ? $end_cust_paid : $pop_paid;
+
+        $partners_compliance[] = [
+            'customer_id' => $cid,
+            'user_id' => $uid,
+            'pop_name' => $pop['name'],
+            'pop_code' => $pop['customer_code'] ?? '',
+            'account_name' => $linked_u['name'] ?? '',
+            'has_account' => $uid > 0,
+            'pks_number' => trim((string)($pop['pks_number'] ?? '')),
+            'pks_status' => $pks,
+            'cust_count' => $uid > 0 ? (int)($cust_count_by_owner[$uid] ?? 0) : 0,
+            'bandwidth_fee' => (float)($pop['monthly_fee'] ?? 0),
+            'pop_paid' => $pop_paid,
+            'end_cust_paid' => $end_cust_paid,
+            'omset_counted' => $basis_omset,
+            'elimination_note' => $uid > 0 ? 'Dieliminasi (dihitung dari omset pelanggan mitra)' : 'Dihitung dari pembayaran POP (tanpa akun)',
+            'bhp_due' => $cfg['bhp_active'] ? round($basis_omset * ($cfg['bhp_rate'] / 100.0)) : 0.0,
+            'uso_due' => $cfg['uso_active'] ? round($basis_omset * ($cfg['uso_rate'] / 100.0)) : 0.0,
+            'bhp_active' => $cfg['bhp_active'],
+            'uso_active' => $cfg['uso_active'],
+            'bhp_rate' => $cfg['bhp_rate'],
+            'uso_rate' => $cfg['uso_rate'],
+        ];
+    }
+
+    // Include orphan partner user accounts not linked to any POP record
+    foreach ($partner_users as $pu) {
+        $uid = (int)$pu['id'];
+        if (isset($seen_user_ids[$uid])) continue;
+        $end_cust_paid = (float)($partner_rev_by_owner[$uid] ?? 0.0);
+        $pks_counts['none']++;
+        $partners_compliance[] = [
+            'customer_id' => 0,
+            'user_id' => $uid,
+            'pop_name' => $pu['name'],
+            'pop_code' => '',
+            'account_name' => $pu['name'],
+            'has_account' => true,
+            'pks_number' => '',
+            'pks_status' => ['code' => 'none', 'label' => 'Belum terhubung POP', 'badge' => 'ui-badge-muted', 'days_left' => null, 'period_text' => '-'],
+            'cust_count' => (int)($cust_count_by_owner[$uid] ?? 0),
+            'bandwidth_fee' => 0.0,
+            'pop_paid' => 0.0,
+            'end_cust_paid' => $end_cust_paid,
+            'omset_counted' => $end_cust_paid,
+            'elimination_note' => 'Dihitung dari omset pelanggan mitra (akun tanpa POP)',
+            'bhp_due' => round($end_cust_paid * ($bhp_rate / 100.0)),
+            'uso_due' => round($end_cust_paid * ($uso_rate / 100.0)),
+            'bhp_active' => 1,
+            'uso_active' => 1,
+            'bhp_rate' => $bhp_rate,
+            'uso_rate' => $uso_rate,
+        ];
+    }
+
+    return [
+        'company' => $company_row,
+        'year' => $year,
+        'month' => $month_clean,
+        'period_label' => $period_label,
+        'bhp_rate' => $bhp_rate,
+        'uso_rate' => $uso_rate,
+        'totals' => $totals,
+        'monthly' => array_values($monthly),
+        'partners' => $partners_compliance,
+        'pks_counts' => $pks_counts,
+        'subscribers' => [
+            'retail' => $retail_count,
+            'partner_cust' => $partner_cust_count,
+            'total' => $retail_count + $partner_cust_count,
+            'by_area' => $area_dist,
+            'by_package' => $pkg_dist,
+        ],
+    ];
+}

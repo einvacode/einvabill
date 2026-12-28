@@ -54,7 +54,10 @@ function run_database_setup($db) {
             uso_active INTEGER DEFAULT 0,
             bhp_rate REAL DEFAULT 0.5,
             uso_rate REAL DEFAULT 1.25,
-            omset_basis TEXT DEFAULT 'paid'
+            omset_basis TEXT DEFAULT 'paid',
+            pks_number TEXT,
+            pks_start_date TEXT,
+            pks_end_date TEXT
         );
 
         CREATE TABLE IF NOT EXISTS invoices (
@@ -428,7 +431,7 @@ function run_database_setup($db) {
 
     // 2. Incremental Schema Migrations (Safety check for existing databases)
     $cols_to_add = [
-        'customers' => ['router_id' => 'INTEGER DEFAULT 0', 'pppoe_name' => 'TEXT', 'customer_code' => 'TEXT', 'area' => 'TEXT', 'created_by' => 'INTEGER DEFAULT 0', 'lat' => 'TEXT', 'lng' => 'TEXT', 'odp_id' => 'INTEGER DEFAULT 0', 'odp_port' => 'INTEGER', 'path_json' => 'TEXT', 'collector_id' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'ppn_active' => 'INTEGER DEFAULT 0', 'bhp_active' => 'INTEGER DEFAULT 0', 'uso_active' => 'INTEGER DEFAULT 0', 'bhp_rate' => 'REAL DEFAULT 0.5', 'uso_rate' => 'REAL DEFAULT 1.25', 'omset_basis' => "TEXT DEFAULT 'paid'", 'email' => 'TEXT', 'company_name' => 'TEXT', 'npwp' => 'TEXT'],
+        'customers' => ['router_id' => 'INTEGER DEFAULT 0', 'pppoe_name' => 'TEXT', 'customer_code' => 'TEXT', 'area' => 'TEXT', 'created_by' => 'INTEGER DEFAULT 0', 'lat' => 'TEXT', 'lng' => 'TEXT', 'odp_id' => 'INTEGER DEFAULT 0', 'odp_port' => 'INTEGER', 'path_json' => 'TEXT', 'collector_id' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'ppn_active' => 'INTEGER DEFAULT 0', 'bhp_active' => 'INTEGER DEFAULT 0', 'uso_active' => 'INTEGER DEFAULT 0', 'bhp_rate' => 'REAL DEFAULT 0.5', 'uso_rate' => 'REAL DEFAULT 1.25', 'omset_basis' => "TEXT DEFAULT 'paid'", 'pks_number' => 'TEXT', 'pks_start_date' => 'TEXT', 'pks_end_date' => 'TEXT', 'email' => 'TEXT', 'company_name' => 'TEXT', 'npwp' => 'TEXT'],
         'users' => ['area' => 'TEXT', 'customer_id' => 'INTEGER', 'brand_name' => 'TEXT', 'brand_logo' => 'TEXT', 'brand_qris' => 'TEXT', 'brand_address' => 'TEXT', 'brand_contact' => 'TEXT', 'brand_bank' => 'TEXT', 'brand_rekening' => 'TEXT', 'wa_template' => 'TEXT', 'wa_template_paid' => 'TEXT', 'tenant_id' => 'INTEGER DEFAULT 1', 'must_change_password' => 'INTEGER DEFAULT 0'],
         'invoices' => ['discount' => 'REAL DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'billing_address' => 'TEXT', 'billing_phone' => 'TEXT', 'billing_email' => 'TEXT', 'issued_by_id' => 'INTEGER', 'issued_by_name' => 'TEXT', 'payment_instructions' => 'TEXT', 'created_via' => 'TEXT', 'billing_company' => 'TEXT', 'billing_npwp' => 'TEXT'],
         'routers' => ['created_by' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'api_type' => "TEXT DEFAULT 'api'", 'verify_ssl' => 'INTEGER DEFAULT 0'],
@@ -442,7 +445,7 @@ function run_database_setup($db) {
         'landing_logos' => ['tenant_id' => 'INTEGER DEFAULT 1'],
         'hrd_settings' => ['default_weekly_off' => 'INTEGER DEFAULT 1', 'default_annual_leave' => 'INTEGER DEFAULT 12'],
         'hrd_contracts' => ['wage_items_json' => 'TEXT', 'weekly_off_days' => 'INTEGER DEFAULT 1', 'annual_leave_days' => 'INTEGER DEFAULT 12'],
-        'settings' => ['license_key' => 'TEXT', 'license_expiry' => 'TEXT', 'license_type' => 'TEXT', 'installation_date' => 'TEXT', 'site_url' => "TEXT DEFAULT 'http://fibernodeinternet.com'", 'acs_url' => 'TEXT', 'acs_user' => 'TEXT', 'acs_pass' => 'TEXT', 'landing_hero_title' => 'TEXT', 'landing_hero_text' => 'TEXT', 'landing_about_us' => 'TEXT', 'db_version' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'debug_mode' => 'INTEGER DEFAULT 0', 'company_qris' => 'TEXT', 'company_contact' => 'TEXT', 'fin_opening_date' => 'TEXT', 'fin_opening_cash' => 'REAL DEFAULT 0', 'fin_paid_capital' => 'REAL DEFAULT 0', 'fin_liabilities' => 'REAL DEFAULT 0', 'fin_asset_life_years' => 'INTEGER DEFAULT 4', 'fin_tax_rate' => 'REAL DEFAULT 0.5', 'auto_invoice_enabled' => 'INTEGER DEFAULT 1', 'auto_invoice_lead_days' => 'INTEGER DEFAULT 3']
+        'settings' => ['license_key' => 'TEXT', 'license_expiry' => 'TEXT', 'license_type' => 'TEXT', 'installation_date' => 'TEXT', 'site_url' => "TEXT DEFAULT 'http://fibernodeinternet.com'", 'acs_url' => 'TEXT', 'acs_user' => 'TEXT', 'acs_pass' => 'TEXT', 'landing_hero_title' => 'TEXT', 'landing_hero_text' => 'TEXT', 'landing_about_us' => 'TEXT', 'db_version' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'debug_mode' => 'INTEGER DEFAULT 0', 'company_qris' => 'TEXT', 'company_contact' => 'TEXT', 'fin_opening_date' => 'TEXT', 'fin_opening_cash' => 'REAL DEFAULT 0', 'fin_paid_capital' => 'REAL DEFAULT 0', 'fin_liabilities' => 'REAL DEFAULT 0', 'fin_asset_life_years' => 'INTEGER DEFAULT 4', 'fin_tax_rate' => 'REAL DEFAULT 0.5', 'auto_invoice_enabled' => 'INTEGER DEFAULT 1', 'auto_invoice_lead_days' => 'INTEGER DEFAULT 3', 'isp_license_number' => 'TEXT', 't3_official_receipt' => 'INTEGER DEFAULT 1', 't3_use_isp_bank' => 'INTEGER DEFAULT 0']
     ];
 
     foreach ($cols_to_add as $table => $cols) {

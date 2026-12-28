@@ -7,11 +7,11 @@
 $pid = intval($_GET['id'] ?? 0);
 $cid = intval($_GET['cid'] ?? 0);
 if ($pid > 0) {
-    $st = $db->prepare("SELECT u.id, u.name, u.username, u.customer_id, c.name AS pop_name, c.customer_code AS pop_code, c.contact AS pop_contact, c.address AS pop_address, c.monthly_fee AS pop_fee, c.package_name AS pop_package, c.billing_date AS pop_billing_date, c.bhp_active, c.uso_active, c.bhp_rate, c.uso_rate, c.omset_basis
+    $st = $db->prepare("SELECT u.id, u.name, u.username, u.customer_id, c.name AS pop_name, c.customer_code AS pop_code, c.contact AS pop_contact, c.address AS pop_address, c.monthly_fee AS pop_fee, c.package_name AS pop_package, c.billing_date AS pop_billing_date, c.bhp_active, c.uso_active, c.bhp_rate, c.uso_rate, c.omset_basis, c.pks_number, c.pks_start_date, c.pks_end_date
         FROM users u LEFT JOIN customers c ON c.id = u.customer_id WHERE u.id = ? AND u.role = 'partner' AND u.tenant_id = ?");
     $st->execute([$pid, $tenant_id]);
 } else {
-    $st = $db->prepare("SELECT u.id, COALESCE(u.name, c.name) AS name, u.username, c.id AS customer_id, c.name AS pop_name, c.customer_code AS pop_code, c.contact AS pop_contact, c.address AS pop_address, c.monthly_fee AS pop_fee, c.package_name AS pop_package, c.billing_date AS pop_billing_date, c.bhp_active, c.uso_active, c.bhp_rate, c.uso_rate, c.omset_basis
+    $st = $db->prepare("SELECT u.id, COALESCE(u.name, c.name) AS name, u.username, c.id AS customer_id, c.name AS pop_name, c.customer_code AS pop_code, c.contact AS pop_contact, c.address AS pop_address, c.monthly_fee AS pop_fee, c.package_name AS pop_package, c.billing_date AS pop_billing_date, c.bhp_active, c.uso_active, c.bhp_rate, c.uso_rate, c.omset_basis, c.pks_number, c.pks_start_date, c.pks_end_date
         FROM customers c LEFT JOIN users u ON u.customer_id = c.id AND u.role = 'partner' AND u.tenant_id = ?
         WHERE c.id = ? AND c.type = 'partner' AND c.tenant_id = ?");
     $st->execute([$tenant_id, $cid, $tenant_id]);
@@ -94,6 +94,9 @@ if ($period !== 'all' && !empty($partner['customer_id'])) {
     $bd = min(max(1, (int)($partner['pop_billing_date'] ?: 10)), $ld);
     $levy_due_default = $period . '-' . str_pad((string)$bd, 2, '0', STR_PAD_LEFT);
 }
+$pks_info = function_exists('partner_pks_status')
+    ? partner_pks_status($partner['pks_number'] ?? '', $partner['pks_start_date'] ?? '', $partner['pks_end_date'] ?? '')
+    : ['code' => 'none', 'label' => 'Belum ada PKS', 'badge' => 'ui-badge-muted', 'days_left' => null, 'period_text' => '-'];
 ?>
 
 <div>
@@ -105,6 +108,13 @@ if ($period !== 'all' && !empty($partner['customer_id'])) {
                 <?= htmlspecialchars($partner['pop_name'] ?: 'Belum terhubung ke data POP') ?><?= !empty($partner['pop_code']) ? ' &middot; ' . htmlspecialchars($partner['pop_code']) : '' ?><?= !empty($partner['pop_contact']) ? ' &middot; ' . htmlspecialchars($partner['pop_contact']) : '' ?>
                 &middot; <?= $has_account ? 'akun <span class="font-medium text-foreground">' . htmlspecialchars($partner['username']) . '</span>' : '<span class="text-accent-ink">belum punya akun mitra</span>' ?>
             </p>
+            <?php if (!empty($partner['customer_id'])): ?>
+                <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                    <span class="ui-badge <?= $pks_info['badge'] ?>"><?= htmlspecialchars($pks_info['label']) ?></span>
+                    <span class="font-medium text-foreground">No. PKS: <?= htmlspecialchars($partner['pks_number'] ?: '-') ?></span>
+                    <span class="text-muted-foreground">(<?= htmlspecialchars($pks_info['period_text']) ?>)</span>
+                </div>
+            <?php endif; ?>
         </div>
         <div class="flex flex-wrap items-end gap-2">
             <?php if (!empty($partner['customer_id'])): ?>
@@ -272,7 +282,21 @@ if ($period !== 'all' && !empty($partner['customer_id'])) {
                             <option value="mrr" <?= $levy_calc['omset_basis'] === 'mrr' ? 'selected' : '' ?>>Estimasi MRR pelanggan</option>
                         </select>
                     </label>
-                    <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline w-full">Simpan aturan BHP/USO</button>
+                    <label class="block">
+                        <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Nomor PKS</span>
+                        <input type="text" name="pks_number" class="form-control h-9" value="<?= htmlspecialchars($partner['pks_number'] ?? '') ?>" placeholder="Contoh: PKS-001/2026">
+                    </label>
+                    <div class="grid grid-cols-2 gap-2">
+                        <label class="block">
+                            <span class="mb-1 block text-[11px] font-medium text-muted-foreground">PKS Mulai</span>
+                            <input type="date" name="pks_start_date" class="form-control h-9" value="<?= htmlspecialchars($partner['pks_start_date'] ?? '') ?>">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-[11px] font-medium text-muted-foreground">PKS Berakhir</span>
+                            <input type="date" name="pks_end_date" class="form-control h-9" value="<?= htmlspecialchars($partner['pks_end_date'] ?? '') ?>">
+                        </label>
+                    </div>
+                    <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline w-full">Simpan aturan BHP/USO &amp; PKS</button>
                 </form>
 
                 <?php if ($period !== 'all'): ?>
