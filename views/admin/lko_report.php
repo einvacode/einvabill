@@ -20,6 +20,7 @@ $lko = lko_build_report($db, $tenant_id, $year, $month, $bhp_rate, $uso_rate, $b
 $t = $lko['totals'];
 $sub = $lko['subscribers'];
 $comp = $lko['company'];
+$kbli_summary = function_exists('isp_kbli_licenses_summary') ? isp_kbli_licenses_summary($comp) : '';
 $rp_lko = fn($n) => 'Rp ' . number_format(round((float)$n), 0, ',', '.');
 
 // CSV Export
@@ -32,6 +33,11 @@ if (($_GET['action'] ?? '') === 'export_csv') {
     fputcsv($out, ['LAPORAN KEGIATAN OPERASIONAL (LKO) & REKAP BHP/USO KOMDIGI']);
     fputcsv($out, ['Penyelenggara ISP', $comp['company_name'] ?? '']);
     fputcsv($out, ['No. Izin Komdigi / NIB', $comp['isp_license_number'] ?? '-']);
+    if (function_exists('isp_kbli_licenses_filled')) {
+        foreach (isp_kbli_licenses_filled($comp) as $kl) {
+            fputcsv($out, ['Izin KBLI ' . $kl['code'], $kl['number']]);
+        }
+    }
     fputcsv($out, ['Periode', $lko['period_label']]);
     fputcsv($out, ['Basis Pendapatan', $lko['basis_label']]);
     fputcsv($out, ['Tarif BHP (%)', $lko['bhp_rate']]);
@@ -128,6 +134,7 @@ $export_qs = http_build_query([
     <div class="text-lg font-extrabold"><?= htmlspecialchars($comp['company_name'] ?? 'Penyelenggara ISP') ?></div>
     <div class="text-xs text-muted-foreground">
         Izin Komdigi / NIB: <?= htmlspecialchars($comp['isp_license_number'] ?: '-') ?>
+        <?php if ($kbli_summary !== ''): ?> &middot; <?= htmlspecialchars($kbli_summary) ?><?php endif; ?>
         <?php if (!empty($comp['company_address'])): ?> &middot; <?= htmlspecialchars($comp['company_address']) ?><?php endif; ?>
     </div>
     <div class="mt-2 text-base font-bold">Laporan Kegiatan Operasional (LKO) &amp; Rekap PNBP BHP/USO — <?= htmlspecialchars($lko['period_label']) ?></div>
@@ -144,6 +151,9 @@ $export_qs = http_build_query([
                 <span class="font-medium text-foreground">Izin: <?= htmlspecialchars($comp['isp_license_number']) ?></span>
             <?php else: ?>
                 <a href="index.php?page=admin_settings&tab=profil" class="font-medium text-primary">Isi Nomor Izin Komdigi &rarr;</a>
+            <?php endif; ?>
+            <?php if ($kbli_summary !== ''): ?>
+                <span class="block text-xs text-muted-foreground"><?= htmlspecialchars($kbli_summary) ?></span>
             <?php endif; ?>
         </p>
     </div>

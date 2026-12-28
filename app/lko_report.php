@@ -13,6 +13,26 @@ function lko_month_name(int $m): string {
     return $names[$m] ?? (string)$m;
 }
 
+/** Return the 3 ISP KBLI entries (61101, 61102, 61104) with their configured license numbers. */
+function isp_kbli_licenses(array $settings): array {
+    return [
+        ['code' => '61101', 'field' => 'kbli_61101_license', 'number' => trim((string)($settings['kbli_61101_license'] ?? ''))],
+        ['code' => '61102', 'field' => 'kbli_61102_license', 'number' => trim((string)($settings['kbli_61102_license'] ?? ''))],
+        ['code' => '61104', 'field' => 'kbli_61104_license', 'number' => trim((string)($settings['kbli_61104_license'] ?? ''))],
+    ];
+}
+
+/** Return only KBLI entries that have a non-empty license number. */
+function isp_kbli_licenses_filled(array $settings): array {
+    return array_values(array_filter(isp_kbli_licenses($settings), fn($k) => $k['number'] !== ''));
+}
+
+/** Format filled KBLI license numbers as a compact single-line summary. */
+function isp_kbli_licenses_summary(array $settings): string {
+    $parts = array_map(fn($k) => 'KBLI ' . $k['code'] . ': ' . $k['number'], isp_kbli_licenses_filled($settings));
+    return implode(' · ', $parts);
+}
+
 /**
  * Build consolidated LKO Komdigi report for a tenant, year, month ('all' or '01'..'12'),
  * and revenue basis ('billed' = all issued invoices paid+unpaid, default; 'paid' = cash collected).

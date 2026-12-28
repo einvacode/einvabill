@@ -348,6 +348,12 @@ $autoprint = ($_GET['autoprint'] ?? '1') !== '0';
                 <strong style="font-size:18px;"><?= htmlspecialchars($company['company_name']) ?></strong><br>
                 <?php if(!empty($company['company_tagline'])): ?><span style="font-size:12px;"><?= htmlspecialchars($company['company_tagline']) ?></span><br><?php endif; ?>
                 <?php if(!empty($company['isp_license_number'])): ?><span style="font-size:10px;">Izin Komdigi: <?= htmlspecialchars($company['isp_license_number']) ?></span><br><?php endif; ?>
+                <?php
+                    $print_kbli_line = function_exists('isp_kbli_licenses_summary') ? isp_kbli_licenses_summary($company) : '';
+                    if ($print_kbli_line !== ''):
+                ?>
+                    <span style="font-size:9px; color:#475569;"><?= htmlspecialchars($print_kbli_line) ?></span><br>
+                <?php endif; ?>
                 <span style="font-size:12px;">Telp/WA: <?= htmlspecialchars($company['company_contact']) ?></span><br>
                 <span style="font-size:11px;"><?= htmlspecialchars($company['company_address']) ?></span>
                 <?php if ($t3_partner_badge && !empty($t3_partner_badge['name'])): ?>
@@ -572,6 +578,12 @@ $autoprint = ($_GET['autoprint'] ?? '1') !== '0';
                         <div style="color:#64748b; font-size:12px;"><?= htmlspecialchars($company['company_tagline'] ?? '') ?></div>
                         <?php if(!empty($company['isp_license_number'])): ?>
                             <div style="color:#1e40af; font-size:11px; font-weight:600; margin-top:2px;">Izin Komdigi: <?= htmlspecialchars($company['isp_license_number']) ?></div>
+                        <?php endif; ?>
+                        <?php
+                            $print_kbli_a4 = function_exists('isp_kbli_licenses_summary') ? isp_kbli_licenses_summary($company) : '';
+                            if ($print_kbli_a4 !== ''):
+                        ?>
+                            <div style="color:#475569; font-size:10px; margin-top:1px;"><?= htmlspecialchars($print_kbli_a4) ?></div>
                         <?php endif; ?>
                         <div style="margin-top:5px; font-size:12px; color:#475569; max-width:280px; line-height:1.3;">
                             <?= htmlspecialchars($company['company_address']) ?><br>

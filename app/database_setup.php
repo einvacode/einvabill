@@ -445,7 +445,7 @@ function run_database_setup($db) {
         'landing_logos' => ['tenant_id' => 'INTEGER DEFAULT 1'],
         'hrd_settings' => ['default_weekly_off' => 'INTEGER DEFAULT 1', 'default_annual_leave' => 'INTEGER DEFAULT 12'],
         'hrd_contracts' => ['wage_items_json' => 'TEXT', 'weekly_off_days' => 'INTEGER DEFAULT 1', 'annual_leave_days' => 'INTEGER DEFAULT 12'],
-        'settings' => ['license_key' => 'TEXT', 'license_expiry' => 'TEXT', 'license_type' => 'TEXT', 'installation_date' => 'TEXT', 'site_url' => "TEXT DEFAULT 'http://fibernodeinternet.com'", 'acs_url' => 'TEXT', 'acs_user' => 'TEXT', 'acs_pass' => 'TEXT', 'landing_hero_title' => 'TEXT', 'landing_hero_text' => 'TEXT', 'landing_about_us' => 'TEXT', 'db_version' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'debug_mode' => 'INTEGER DEFAULT 0', 'company_qris' => 'TEXT', 'company_contact' => 'TEXT', 'fin_opening_date' => 'TEXT', 'fin_opening_cash' => 'REAL DEFAULT 0', 'fin_paid_capital' => 'REAL DEFAULT 0', 'fin_liabilities' => 'REAL DEFAULT 0', 'fin_asset_life_years' => 'INTEGER DEFAULT 4', 'fin_tax_rate' => 'REAL DEFAULT 0.5', 'auto_invoice_enabled' => 'INTEGER DEFAULT 1', 'auto_invoice_lead_days' => 'INTEGER DEFAULT 3', 'isp_license_number' => 'TEXT', 't3_official_receipt' => 'INTEGER DEFAULT 1', 't3_use_isp_bank' => 'INTEGER DEFAULT 0']
+        'settings' => ['license_key' => 'TEXT', 'license_expiry' => 'TEXT', 'license_type' => 'TEXT', 'installation_date' => 'TEXT', 'site_url' => "TEXT DEFAULT 'http://fibernodeinternet.com'", 'acs_url' => 'TEXT', 'acs_user' => 'TEXT', 'acs_pass' => 'TEXT', 'landing_hero_title' => 'TEXT', 'landing_hero_text' => 'TEXT', 'landing_about_us' => 'TEXT', 'db_version' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'debug_mode' => 'INTEGER DEFAULT 0', 'company_qris' => 'TEXT', 'company_contact' => 'TEXT', 'fin_opening_date' => 'TEXT', 'fin_opening_cash' => 'REAL DEFAULT 0', 'fin_paid_capital' => 'REAL DEFAULT 0', 'fin_liabilities' => 'REAL DEFAULT 0', 'fin_asset_life_years' => 'INTEGER DEFAULT 4', 'fin_tax_rate' => 'REAL DEFAULT 0.5', 'auto_invoice_enabled' => 'INTEGER DEFAULT 1', 'auto_invoice_lead_days' => 'INTEGER DEFAULT 3', 'isp_license_number' => 'TEXT', 'kbli_61101_license' => 'TEXT', 'kbli_61102_license' => 'TEXT', 'kbli_61104_license' => 'TEXT', 't3_official_receipt' => 'INTEGER DEFAULT 1', 't3_use_isp_bank' => 'INTEGER DEFAULT 0']
     ];
 
     foreach ($cols_to_add as $table => $cols) {
@@ -537,9 +537,9 @@ function run_database_setup($db) {
     $check_settings = $db->query("SELECT COUNT(*) FROM settings")->fetchColumn();
     if ($check_settings == 0) {
         $db->exec("INSERT INTO settings (id, company_name, company_tagline, company_address, wa_template, landing_hero_title, landing_hero_text, db_version) 
-                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 40)");
+                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 41)");
     } else {
-        $db->exec("UPDATE settings SET db_version = 40 WHERE id = 1");
+        $db->exec("UPDATE settings SET db_version = 41 WHERE id = 1");
     }
 
     // Default Users

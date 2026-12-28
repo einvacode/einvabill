@@ -81,13 +81,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                ->execute([$fin_opening_date, $fin_num('fin_opening_cash'), $fin_num('fin_paid_capital'), $fin_num('fin_liabilities'), max(1, (int)$fin_num('fin_asset_life_years')), max(0, $fin_num('fin_tax_rate')), $tenant_id]);
         } catch (Exception $e) {}
 
-        // Kepatuhan Komdigi / Salam T3
+        // Kepatuhan Komdigi / Salam T3 & KBLI
         $isp_license_number = trim((string)($_POST['isp_license_number'] ?? ''));
+        $kbli_61101_license = trim((string)($_POST['kbli_61101_license'] ?? ''));
+        $kbli_61102_license = trim((string)($_POST['kbli_61102_license'] ?? ''));
+        $kbli_61104_license = trim((string)($_POST['kbli_61104_license'] ?? ''));
         $t3_official_receipt = !empty($_POST['t3_official_receipt']) ? 1 : 0;
         $t3_use_isp_bank = !empty($_POST['t3_use_isp_bank']) ? 1 : 0;
         try {
-            $db->prepare("UPDATE settings SET isp_license_number=?, t3_official_receipt=?, t3_use_isp_bank=? WHERE tenant_id=?")
-               ->execute([$isp_license_number, $t3_official_receipt, $t3_use_isp_bank, $tenant_id]);
+            $db->prepare("UPDATE settings SET isp_license_number=?, kbli_61101_license=?, kbli_61102_license=?, kbli_61104_license=?, t3_official_receipt=?, t3_use_isp_bank=? WHERE tenant_id=?")
+               ->execute([$isp_license_number, $kbli_61101_license, $kbli_61102_license, $kbli_61104_license, $t3_official_receipt, $t3_use_isp_bank, $tenant_id]);
         } catch (Exception $e) {}
 
         $active_tab = 'profil';
@@ -108,7 +111,7 @@ $tab_meta = [
 ];
 ?>
 
-<div class="mx-auto max-w-3xl">
+<div class="mx-auto max-w-4xl">
     <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
             <h2 class="m-0 text-xl font-bold sm:text-2xl"><?= htmlspecialchars($tab_meta[$active_tab]['title']) ?></h2>
@@ -124,122 +127,167 @@ $tab_meta = [
     <?php endif; ?>
 
     <?php if ($active_tab === 'profil'): ?>
-    <form method="POST" action="index.php?page=admin_settings&tab=profil" enctype="multipart/form-data" class="ui-card p-5 sm:p-6">
+    <?php
+        $t3_official_on = isset($settings['t3_official_receipt']) ? !empty($settings['t3_official_receipt']) : true;
+        $t3_bank_on = !empty($settings['t3_use_isp_bank']);
+    ?>
+    <form method="POST" action="index.php?page=admin_settings&tab=profil" enctype="multipart/form-data" class="grid gap-5">
 <?= csrf_field() ?>
         <input type="hidden" name="settings_tab" value="profil">
-        <div class="grid gap-4">
-            <label class="block">
-                <span class="mb-1 block text-xs font-medium text-muted-foreground">Nama perusahaan / branding</span>
-                <input type="text" name="company_name" class="form-control" value="<?= htmlspecialchars($settings['company_name'] ?? '') ?>" required>
-            </label>
-            <label class="block">
-                <span class="mb-1 block text-xs font-medium text-muted-foreground">Slogan (tagline)</span>
-                <input type="text" name="company_tagline" class="form-control" value="<?= htmlspecialchars($settings['company_tagline'] ?? '') ?>">
-            </label>
-            <label class="block">
-                <span class="mb-1 block text-xs font-medium text-muted-foreground">WhatsApp utama (pusat bantuan)</span>
-                <input type="text" name="company_contact" class="form-control" value="<?= htmlspecialchars($settings['company_contact'] ?? '') ?>" required>
-            </label>
-            <label class="block">
-                <span class="mb-1 block text-xs font-medium text-muted-foreground">Alamat kantor</span>
-                <textarea name="company_address" class="form-control" rows="2"><?= htmlspecialchars($settings['company_address'] ?? '') ?></textarea>
-            </label>
-            <label class="block">
-                <span class="mb-1 block text-xs font-medium text-muted-foreground">Domain / URL aplikasi (untuk link WA)</span>
-                <input type="text" name="site_url" class="form-control" value="<?= htmlspecialchars($settings['site_url'] ?? 'http://fibernodeinternet.com') ?>" placeholder="http://domainanda.com">
-                <span class="mt-1 block text-xs text-muted-foreground">Gunakan domain Anda untuk membuat link otomatis di pesan WhatsApp.</span>
-            </label>
 
-            <div class="rounded-md border border-solid border-border bg-background p-4">
-                <div class="mb-3 text-sm font-semibold">Logo perusahaan</div>
-                <div class="mb-3 flex h-40 items-center justify-center overflow-hidden rounded-md border border-solid border-border bg-card p-3">
-                    <?php if (!empty($settings['company_logo'])): ?>
-                        <img src="<?= htmlspecialchars($settings['company_logo']) ?>" alt="Preview" class="max-h-full max-w-full object-contain">
-                    <?php else: ?>
-                        <span class="text-xs text-muted-foreground">Belum ada logo</span>
-                    <?php endif; ?>
-                </div>
-                <div class="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-center">
-                    <input type="file" name="logo_file" class="form-control" accept="image/*">
-                    <button type="button" class="ui-btn ui-btn-outline" onclick="document.querySelector('[name=company_logo]').value=''" title="Hapus URL"><i class="fas fa-times"></i> Hapus URL</button>
-                </div>
-                <input type="text" name="company_logo" class="form-control mt-2" value="<?= htmlspecialchars($settings['company_logo'] ?? '') ?>" placeholder="Atau tempel URL logo di sini">
-                <p class="m-0 mt-2 text-xs text-muted-foreground">Logo kotak maupun persegi panjang akan disesuaikan otomatis.</p>
+        <!-- 1. Identitas & Kontak Perusahaan -->
+        <section class="ui-card p-5 sm:p-6">
+            <div class="mb-4 border-b border-solid border-border pb-3">
+                <h3 class="m-0 text-[15px] font-bold">Identitas &amp; Kontak Perusahaan</h3>
+                <p class="m-0 mt-0.5 text-xs text-muted-foreground">Informasi utama perusahaan yang tampil pada nota, portal pelanggan, dan pesan WhatsApp.</p>
             </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Nama perusahaan / branding</span>
+                    <input type="text" name="company_name" class="form-control" value="<?= htmlspecialchars($settings['company_name'] ?? '') ?>" required>
+                </label>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Slogan (tagline)</span>
+                    <input type="text" name="company_tagline" class="form-control" value="<?= htmlspecialchars($settings['company_tagline'] ?? '') ?>">
+                </label>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">WhatsApp utama (pusat bantuan)</span>
+                    <input type="text" name="company_contact" class="form-control" value="<?= htmlspecialchars($settings['company_contact'] ?? '') ?>" required>
+                </label>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Domain / URL aplikasi (untuk link WA)</span>
+                    <input type="text" name="site_url" class="form-control" value="<?= htmlspecialchars($settings['site_url'] ?? 'http://fibernodeinternet.com') ?>" placeholder="http://domainanda.com">
+                </label>
+                <label class="block sm:col-span-2">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Alamat kantor</span>
+                    <textarea name="company_address" class="form-control" rows="2"><?= htmlspecialchars($settings['company_address'] ?? '') ?></textarea>
+                </label>
+                <label class="block sm:col-span-2">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Info rekening pembayaran</span>
+                    <textarea name="bank_account" class="form-control" rows="2" placeholder="BCA: 123xxxx a/n Nama"><?= htmlspecialchars($settings['bank_account'] ?? '') ?></textarea>
+                </label>
+            </div>
+        </section>
 
-            <label class="block">
-                <span class="mb-1 block text-xs font-medium text-muted-foreground">Info rekening pembayaran</span>
-                <textarea name="bank_account" class="form-control" rows="2" placeholder="BCA: 123xxxx a/n Nama"><?= htmlspecialchars($settings['bank_account'] ?? '') ?></textarea>
-            </label>
+        <!-- 2. Perizinan Komdigi, KBLI & Salam T3 -->
+        <section class="ui-card p-5 sm:p-6">
+            <div class="mb-4 border-b border-solid border-border pb-3">
+                <h3 class="m-0 text-[15px] font-bold">Perizinan Komdigi, KBLI &amp; Salam T3</h3>
+                <p class="m-0 mt-0.5 text-xs text-muted-foreground">Nomor izin induk serta izin per KBLI yang ditampilkan pada nota resmi PT ISP dan Laporan LKO Komdigi.</p>
+            </div>
+            <div class="grid gap-4">
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Nomor Izin Penyelenggaraan ISP / NIB Induk (Komdigi)</span>
+                    <input type="text" name="isp_license_number" class="form-control" value="<?= htmlspecialchars($settings['isp_license_number'] ?? '') ?>" placeholder="Contoh: JASA-ISP/001/KOMDIGI/2026">
+                </label>
 
-            <div class="rounded-md border border-solid border-border bg-background p-4">
-                <div class="text-sm font-semibold">Laporan keuangan untuk SPT Tahunan</div>
-                <p class="m-0 mb-3 mt-1 text-xs text-muted-foreground">Dipakai oleh Laporan Posisi Keuangan dan Laba Rugi di menu Laporan. Isi sesuai kondisi saat pembukuan di aplikasi ini dimulai.</p>
-                <div class="grid gap-4 sm:grid-cols-2">
-                    <input type="hidden" name="fin_opening_date" value="<?= htmlspecialchars($settings['fin_opening_date'] ?? '') ?>">
-                    <input type="hidden" name="fin_opening_cash" value="<?= (int)($settings['fin_opening_cash'] ?? 0) ?>">
-                    <div class="rounded-md border border-solid border-border bg-card p-3 text-xs text-muted-foreground sm:col-span-2">
-                        Saldo kas awal diatur per akun di menu <a href="index.php?page=admin_cash" class="font-medium text-primary">Kas &amp; Bank</a> (saldo awal dan tanggalnya pada tiap akun). Kas di neraca adalah jumlah saldo seluruh akun.
+                <div class="rounded-md border border-solid border-border bg-background p-4">
+                    <div class="mb-3 text-xs font-semibold text-foreground">Nomor Izin per KBLI</div>
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        <label class="block">
+                            <span class="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground"><span class="ui-badge ui-badge-muted">61101</span></span>
+                            <input type="text" name="kbli_61101_license" class="form-control" value="<?= htmlspecialchars($settings['kbli_61101_license'] ?? '') ?>" placeholder="Nomor izin KBLI 61101">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground"><span class="ui-badge ui-badge-muted">61102</span></span>
+                            <input type="text" name="kbli_61102_license" class="form-control" value="<?= htmlspecialchars($settings['kbli_61102_license'] ?? '') ?>" placeholder="Nomor izin KBLI 61102">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground"><span class="ui-badge ui-badge-muted">61104</span></span>
+                            <input type="text" name="kbli_61104_license" class="form-control" value="<?= htmlspecialchars($settings['kbli_61104_license'] ?? '') ?>" placeholder="Nomor izin KBLI 61104">
+                        </label>
                     </div>
-                    <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Modal disetor (Rp)</span>
-                        <input type="number" name="fin_paid_capital" class="form-control" min="0" step="1" value="<?= (int)($settings['fin_paid_capital'] ?? 0) ?>">
-                    </label>
-                    <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Utang usaha / pinjaman (Rp)</span>
-                        <input type="number" name="fin_liabilities" class="form-control" min="0" step="1" value="<?= (int)($settings['fin_liabilities'] ?? 0) ?>">
-                    </label>
-                    <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Masa manfaat aset tetap (tahun)</span>
-                        <input type="number" name="fin_asset_life_years" class="form-control" min="1" max="20" step="1" value="<?= (int)($settings['fin_asset_life_years'] ?? 4) ?>">
-                    </label>
-                    <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Tarif PPh final (%)</span>
-                        <input type="number" name="fin_tax_rate" class="form-control" min="0" max="100" step="0.01" value="<?= htmlspecialchars((string)($settings['fin_tax_rate'] ?? 0.5)) ?>">
-                    </label>
+                    <p class="m-0 mt-2 text-[11px] text-muted-foreground">Hanya nomor izin KBLI yang diisi yang akan tercetak di nota dan laporan LKO Komdigi.</p>
                 </div>
-                <p class="m-0 mt-3 text-xs text-muted-foreground">Kas di neraca = saldo kas awal + seluruh penerimaan − seluruh pengeluaran sejak tanggal awal. Perangkat jaringan (kelompok 1) umumnya disusutkan 4 tahun; PPh final 0,5% berlaku bagi wajib pajak yang memakai PP 55/2022.</p>
-            </div>
 
-            <div class="rounded-md border border-solid border-border bg-background p-4">
-                <div class="text-sm font-semibold">Kepatuhan Komdigi / Salam T3</div>
-                <p class="m-0 mb-3 mt-1 text-xs text-muted-foreground">Mengatur identitas resmi PT ISP pada nota pelanggan mitra dan header laporan LKO Komdigi.</p>
-                <div class="grid gap-3">
-                    <label class="block">
-                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Nomor Izin Penyelenggaraan ISP / NIB (Komdigi)</span>
-                        <input type="text" name="isp_license_number" class="form-control" value="<?= htmlspecialchars($settings['isp_license_number'] ?? '') ?>" placeholder="Contoh: JASA-ISP/001/KOMDIGI/2026">
-                    </label>
-                    <?php
-                        $t3_official_on = isset($settings['t3_official_receipt']) ? !empty($settings['t3_official_receipt']) : true;
-                        $t3_bank_on = !empty($settings['t3_use_isp_bank']);
-                    ?>
-                    <label class="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                <div class="grid gap-2.5 sm:grid-cols-2">
+                    <label class="flex cursor-pointer items-center gap-2 rounded-md border border-solid border-border bg-background px-3 py-2.5 text-xs font-medium text-foreground">
                         <input type="checkbox" name="t3_official_receipt" value="1" <?= $t3_official_on ? 'checked' : '' ?>>
-                        Tampilkan identitas resmi PT ISP pada nota pelanggan mitra (Salam T3)
+                        <span>Tampilkan identitas resmi PT ISP pada nota pelanggan mitra (Salam T3)</span>
                     </label>
-                    <label class="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground">
+                    <label class="flex cursor-pointer items-center gap-2 rounded-md border border-solid border-border bg-background px-3 py-2.5 text-xs font-medium text-foreground">
                         <input type="checkbox" name="t3_use_isp_bank" value="1" <?= $t3_bank_on ? 'checked' : '' ?>>
-                        Gunakan rekening &amp; QRIS pusat ISP pada nota pelanggan mitra
+                        <span>Gunakan rekening &amp; QRIS pusat ISP pada nota pelanggan mitra</span>
                     </label>
                 </div>
             </div>
+        </section>
 
-            <div class="rounded-md border border-solid border-border bg-background p-4">
-                <div class="mb-3 text-sm font-semibold">Foto QRIS pembayaran</div>
-                <?php if (!empty($settings['company_qris'])): ?>
-                    <div class="mb-3 flex max-h-52 items-center justify-center overflow-hidden rounded-md border border-solid border-border bg-card p-3">
-                        <img src="<?= htmlspecialchars($settings['company_qris']) ?>" alt="QRIS" class="max-h-48 max-w-full object-contain">
-                    </div>
-                <?php endif; ?>
-                <input type="file" name="qris_file" class="form-control" accept="image/*">
-                <input type="text" name="company_qris" class="form-control mt-2" value="<?= htmlspecialchars($settings['company_qris'] ?? '') ?>" placeholder="Atau tempel URL QRIS di sini">
-                <p class="m-0 mt-2 text-xs text-muted-foreground">Unggah foto QRIS perusahaan Anda agar pelanggan bisa membayar dengan memindai.</p>
+        <!-- 3. Media & Pembayaran (Logo & QRIS berdampingan) -->
+        <section class="ui-card p-5 sm:p-6">
+            <div class="mb-4 border-b border-solid border-border pb-3">
+                <h3 class="m-0 text-[15px] font-bold">Logo Perusahaan &amp; QRIS Pembayaran</h3>
+                <p class="m-0 mt-0.5 text-xs text-muted-foreground">Digunakan pada sidebar aplikasi, halaman login, portal pelanggan, dan nota cetak.</p>
             </div>
-        </div>
+            <div class="grid gap-4 md:grid-cols-2">
+                <div class="flex flex-col rounded-md border border-solid border-border bg-background p-4">
+                    <div class="mb-2.5 text-xs font-semibold text-foreground">Logo perusahaan</div>
+                    <div class="mb-3 flex h-40 items-center justify-center overflow-hidden rounded-md border border-solid border-border bg-card p-3">
+                        <?php if (!empty($settings['company_logo'])): ?>
+                            <img src="<?= htmlspecialchars($settings['company_logo']) ?>" alt="Preview Logo" class="max-h-full max-w-full object-contain">
+                        <?php else: ?>
+                            <span class="text-xs text-muted-foreground">Belum ada logo</span>
+                        <?php endif; ?>
+                    </div>
+                    <div class="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-center">
+                        <input type="file" name="logo_file" class="form-control" accept="image/*">
+                        <button type="button" class="ui-btn ui-btn-outline" onclick="document.querySelector('[name=company_logo]').value=''" title="Hapus URL"><i class="fas fa-times"></i></button>
+                    </div>
+                    <input type="text" name="company_logo" class="form-control mt-2" value="<?= htmlspecialchars($settings['company_logo'] ?? '') ?>" placeholder="Atau tempel URL logo di sini">
+                    <p class="m-0 mt-2 text-[11px] text-muted-foreground">Logo kotak maupun persegi panjang akan disesuaikan otomatis.</p>
+                </div>
 
-        <div class="mt-6 flex justify-end gap-2 border-t border-solid border-border pt-4">
-            <button type="submit" class="ui-btn ui-btn-primary w-full sm:w-auto"><i class="fas fa-save"></i> Simpan profil</button>
-        </div>
+                <div class="flex flex-col rounded-md border border-solid border-border bg-background p-4">
+                    <div class="mb-2.5 text-xs font-semibold text-foreground">Foto QRIS pembayaran</div>
+                    <div class="mb-3 flex h-40 items-center justify-center overflow-hidden rounded-md border border-solid border-border bg-card p-3">
+                        <?php if (!empty($settings['company_qris'])): ?>
+                            <img src="<?= htmlspecialchars($settings['company_qris']) ?>" alt="Preview QRIS" class="max-h-full max-w-full object-contain">
+                        <?php else: ?>
+                            <span class="text-xs text-muted-foreground">Belum ada QRIS</span>
+                        <?php endif; ?>
+                    </div>
+                    <input type="file" name="qris_file" class="form-control" accept="image/*">
+                    <input type="text" name="company_qris" class="form-control mt-2" value="<?= htmlspecialchars($settings['company_qris'] ?? '') ?>" placeholder="Atau tempel URL QRIS di sini">
+                    <p class="m-0 mt-2 text-[11px] text-muted-foreground">Unggah foto QRIS perusahaan agar pelanggan bisa membayar dengan memindai.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- 4. Laporan Keuangan (SPT Tahunan) -->
+        <section class="ui-card p-5 sm:p-6">
+            <div class="mb-4 border-b border-solid border-border pb-3">
+                <h3 class="m-0 text-[15px] font-bold">Laporan Keuangan untuk SPT Tahunan</h3>
+                <p class="m-0 mt-0.5 text-xs text-muted-foreground">Dipakai oleh Laporan Posisi Keuangan dan Laba Rugi di menu Laporan.</p>
+            </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+                <input type="hidden" name="fin_opening_date" value="<?= htmlspecialchars($settings['fin_opening_date'] ?? '') ?>">
+                <input type="hidden" name="fin_opening_cash" value="<?= (int)($settings['fin_opening_cash'] ?? 0) ?>">
+                <div class="rounded-md border border-solid border-border bg-background p-3 text-xs text-muted-foreground sm:col-span-2">
+                    Saldo kas awal diatur per akun di menu <a href="index.php?page=admin_cash" class="font-medium text-primary">Kas &amp; Bank</a> (saldo awal dan tanggalnya pada tiap akun). Kas di neraca adalah jumlah saldo seluruh akun.
+                </div>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Modal disetor (Rp)</span>
+                    <input type="number" name="fin_paid_capital" class="form-control" min="0" step="1" value="<?= (int)($settings['fin_paid_capital'] ?? 0) ?>">
+                </label>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Utang usaha / pinjaman (Rp)</span>
+                    <input type="number" name="fin_liabilities" class="form-control" min="0" step="1" value="<?= (int)($settings['fin_liabilities'] ?? 0) ?>">
+                </label>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Masa manfaat aset tetap (tahun)</span>
+                    <input type="number" name="fin_asset_life_years" class="form-control" min="1" max="20" step="1" value="<?= (int)($settings['fin_asset_life_years'] ?? 4) ?>">
+                </label>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Tarif PPh final (%)</span>
+                    <input type="number" name="fin_tax_rate" class="form-control" min="0" max="100" step="0.01" value="<?= htmlspecialchars((string)($settings['fin_tax_rate'] ?? 0.5)) ?>">
+                </label>
+            </div>
+            <p class="m-0 mt-3 text-xs text-muted-foreground">Kas di neraca = saldo kas awal + seluruh penerimaan − seluruh pengeluaran sejak tanggal awal. Perangkat jaringan (kelompok 1) umumnya disusutkan 4 tahun; PPh final 0,5% berlaku bagi wajib pajak yang memakai PP 55/2022.</p>
+
+            <div class="mt-5 flex justify-end gap-2 border-t border-solid border-border pt-4">
+                <button type="submit" class="ui-btn ui-btn-primary w-full sm:w-auto"><i class="fas fa-save"></i> Simpan profil</button>
+            </div>
+        </section>
     </form>
 
     <?php elseif ($active_tab === 'whatsapp'): ?>
