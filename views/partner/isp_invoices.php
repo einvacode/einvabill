@@ -106,11 +106,18 @@ $inv_items_map = function_exists('partner_invoice_items_map')
         <div>
             <h3 class="m-0 text-[15px] font-bold">Estimasi Kewajiban Bulan Ini (<?= htmlspecialchars($cur_levy['period_label']) ?>)</h3>
             <p class="m-0 mt-0.5 text-xs text-muted-foreground">Akumulasi komitmen bandwidth dengan BHP &amp; USO dari <?= htmlspecialchars(strtolower($cur_levy['omset_basis_label'])) ?>.</p>
-            <?php if ($my_pks): ?>
+            <?php if ($my_pks):
+                $my_pks_doc = (function_exists('pks_find_latest_for_partner') && !empty($partner_cust['id']))
+                    ? pks_find_latest_for_partner($db, $tenant_id, (int)$partner_cust['id'])
+                    : null;
+            ?>
                 <div class="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
                     <span class="ui-badge <?= $my_pks['badge'] ?>"><?= htmlspecialchars($my_pks['label']) ?></span>
                     <span class="font-medium text-foreground">No. PKS: <?= htmlspecialchars($partner_cust['pks_number'] ?: '-') ?></span>
                     <span class="text-muted-foreground">(<?= htmlspecialchars($my_pks['period_text']) ?>)</span>
+                    <?php if ($my_pks_doc): ?>
+                        <a href="index.php?page=pks_print&id=<?= (int)$my_pks_doc['id'] ?>" target="_blank" rel="noopener" class="ui-btn ui-btn-xs ui-btn-outline"><i class="fas fa-print"></i> Lihat / Cetak PKS</a>
+                    <?php endif; ?>
                 </div>
             <?php endif; ?>
         </div>

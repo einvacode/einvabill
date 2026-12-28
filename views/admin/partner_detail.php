@@ -108,11 +108,19 @@ $pks_info = function_exists('partner_pks_status')
                 <?= htmlspecialchars($partner['pop_name'] ?: 'Belum terhubung ke data POP') ?><?= !empty($partner['pop_code']) ? ' &middot; ' . htmlspecialchars($partner['pop_code']) : '' ?><?= !empty($partner['pop_contact']) ? ' &middot; ' . htmlspecialchars($partner['pop_contact']) : '' ?>
                 &middot; <?= $has_account ? 'akun <span class="font-medium text-foreground">' . htmlspecialchars($partner['username']) . '</span>' : '<span class="text-accent-ink">belum punya akun mitra</span>' ?>
             </p>
-            <?php if (!empty($partner['customer_id'])): ?>
+            <?php if (!empty($partner['customer_id'])):
+                $latest_pks_doc = function_exists('pks_find_latest_for_partner')
+                    ? pks_find_latest_for_partner($db, $tenant_id, (int)$partner['customer_id'])
+                    : null;
+            ?>
                 <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
                     <span class="ui-badge <?= $pks_info['badge'] ?>"><?= htmlspecialchars($pks_info['label']) ?></span>
                     <span class="font-medium text-foreground">No. PKS: <?= htmlspecialchars($partner['pks_number'] ?: '-') ?></span>
                     <span class="text-muted-foreground">(<?= htmlspecialchars($pks_info['period_text']) ?>)</span>
+                    <?php if ($latest_pks_doc): ?>
+                        <a href="index.php?page=pks_print&id=<?= (int)$latest_pks_doc['id'] ?>" target="_blank" rel="noopener" class="ui-btn ui-btn-xs ui-btn-outline"><i class="fas fa-print"></i> Cetak PKS</a>
+                    <?php endif; ?>
+                    <a href="index.php?page=admin_pks&partner_id=<?= (int)$partner['customer_id'] ?>" class="ui-btn ui-btn-xs ui-btn-outline"><i class="fas fa-file-signature"></i> <?= $latest_pks_doc ? 'Kelola PKS' : 'Buat PKS' ?></a>
                 </div>
             <?php endif; ?>
         </div>

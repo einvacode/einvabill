@@ -429,6 +429,57 @@ function run_database_setup($db) {
         );
     ");
 
+    // Partner PKS Contracts (Komdigi Salam T3 Compliance)
+    $db->exec("
+        CREATE TABLE IF NOT EXISTS partner_pks_contracts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER DEFAULT 1,
+            partner_customer_id INTEGER,
+            pks_number TEXT NOT NULL,
+            title TEXT,
+            status TEXT DEFAULT 'Aktif',
+            signed_place TEXT,
+            signed_date TEXT,
+            start_date TEXT NOT NULL,
+            end_date TEXT NOT NULL,
+            duration_months INTEGER DEFAULT 12,
+            first_party_signer_name TEXT,
+            first_party_signer_title TEXT DEFAULT 'Direktur Utama',
+            first_party_company_name TEXT,
+            first_party_nib TEXT,
+            first_party_isp_license TEXT,
+            first_party_kbli_licenses TEXT,
+            first_party_address TEXT,
+            second_party_name TEXT NOT NULL,
+            second_party_title TEXT DEFAULT 'Pemilik / Pimpinan Mitra',
+            second_party_company TEXT,
+            second_party_nik_npwp TEXT,
+            second_party_address TEXT,
+            second_party_phone TEXT,
+            second_party_area TEXT,
+            bandwidth_package TEXT,
+            bandwidth_capacity TEXT,
+            bandwidth_commitment_fee REAL DEFAULT 0,
+            bhp_active INTEGER DEFAULT 1,
+            bhp_rate REAL DEFAULT 0.5,
+            uso_active INTEGER DEFAULT 1,
+            uso_rate REAL DEFAULT 1.25,
+            omset_basis TEXT DEFAULT 'billed',
+            billing_due_day INTEGER DEFAULT 10,
+            late_penalty_pct REAL DEFAULT 0,
+            sla_uptime_pct REAL DEFAULT 99.0,
+            t3_centralized_billing INTEGER DEFAULT 1,
+            t3_official_receipt INTEGER DEFAULT 1,
+            t3_no_subreseller INTEGER DEFAULT 1,
+            bank_account_info TEXT,
+            custom_clauses TEXT,
+            created_by INTEGER,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT,
+            FOREIGN KEY(partner_customer_id) REFERENCES customers(id) ON DELETE SET NULL
+        );
+    ");
+
     // 2. Incremental Schema Migrations (Safety check for existing databases)
     $cols_to_add = [
         'customers' => ['router_id' => 'INTEGER DEFAULT 0', 'pppoe_name' => 'TEXT', 'customer_code' => 'TEXT', 'area' => 'TEXT', 'created_by' => 'INTEGER DEFAULT 0', 'lat' => 'TEXT', 'lng' => 'TEXT', 'odp_id' => 'INTEGER DEFAULT 0', 'odp_port' => 'INTEGER', 'path_json' => 'TEXT', 'collector_id' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'ppn_active' => 'INTEGER DEFAULT 0', 'bhp_active' => 'INTEGER DEFAULT 0', 'uso_active' => 'INTEGER DEFAULT 0', 'bhp_rate' => 'REAL DEFAULT 0.5', 'uso_rate' => 'REAL DEFAULT 1.25', 'omset_basis' => "TEXT DEFAULT 'billed'", 'pks_number' => 'TEXT', 'pks_start_date' => 'TEXT', 'pks_end_date' => 'TEXT', 'email' => 'TEXT', 'company_name' => 'TEXT', 'npwp' => 'TEXT'],
@@ -521,6 +572,8 @@ function run_database_setup($db) {
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_reimb_user ON hrd_reimbursements(user_id, created_at)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_leave_tenant_status ON hrd_leave_requests(tenant_id, status, start_date)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_leave_user ON hrd_leave_requests(user_id, start_date)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_partner_pks_tenant_partner ON partner_pks_contracts(tenant_id, partner_customer_id)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_partner_pks_tenant_status ON partner_pks_contracts(tenant_id, status, end_date)");
 
     // 4. Seed Data
     // Default Settings
@@ -537,9 +590,9 @@ function run_database_setup($db) {
     $check_settings = $db->query("SELECT COUNT(*) FROM settings")->fetchColumn();
     if ($check_settings == 0) {
         $db->exec("INSERT INTO settings (id, company_name, company_tagline, company_address, wa_template, landing_hero_title, landing_hero_text, db_version) 
-                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 41)");
+                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 42)");
     } else {
-        $db->exec("UPDATE settings SET db_version = 41 WHERE id = 1");
+        $db->exec("UPDATE settings SET db_version = 42 WHERE id = 1");
     }
 
     // Default Users

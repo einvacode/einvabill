@@ -31,6 +31,7 @@ $page_titles = [
 
     'admin_invoices' => 'Manajemen Tagihan',
     'admin_partner_dashboard' => 'Dashboard Mitra',
+    'admin_pks' => 'PKS Kemitraan (T3 Komdigi)',
     'admin_create_invoice' => 'Invoice Eksternal',
     'admin_edit_quick_invoice' => 'Edit Invoice',
     'admin_audit' => 'Jejak Audit',
@@ -263,6 +264,7 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=admin_new_customers', 'fas fa-star', 'Pelanggan Baru', $page == 'admin_new_customers') ?>
                 <?= nav_item('index.php?page=admin_customers&filter_type=partner', 'fas fa-handshake', 'Kemitraan (B2B)', $page == 'admin_customers' && ($_GET['filter_type'] ?? '') == 'partner') ?>
                 <?= nav_item('index.php?page=admin_partner_dashboard', 'fas fa-chart-pie', 'Dashboard Mitra', $page == 'admin_partner_dashboard') ?>
+                <?= nav_item('index.php?page=admin_pks', 'fas fa-file-signature', 'PKS Mitra (T3)', $page == 'admin_pks') ?>
 
                 <?= nav_heading('Keuangan') ?>
                 <?= nav_item('index.php?page=admin_invoices&filter_type=customer', 'fas fa-file-invoice-dollar', 'Tagihan Pelanggan', $page == 'admin_invoices' && ($_GET['filter_type'] ?? '') == 'customer' && ($filter_status ?? '') != 'belum') ?>
@@ -315,6 +317,7 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=admin_invoices&filter_type=partner', 'fas fa-handshake', 'Tagihan Kemitraan', $page == 'admin_invoices' && ($_GET['filter_type'] ?? '') == 'partner') ?>
                 <?= nav_item('index.php?page=admin_create_invoice', 'fas fa-file-invoice', 'Invoice Eksternal', $page == 'admin_create_invoice') ?>
                 <?= nav_item('index.php?page=admin_partner_dashboard', 'fas fa-chart-pie', 'Dashboard Mitra', $page == 'admin_partner_dashboard') ?>
+                <?= nav_item('index.php?page=admin_pks', 'fas fa-file-signature', 'PKS Mitra (T3)', $page == 'admin_pks') ?>
 
                 <?= nav_heading('Laporan') ?>
                 <?= nav_item('index.php?page=admin_reports', 'fas fa-chart-line', 'Laporan Keuangan', $page == 'admin_reports') ?>
@@ -486,6 +489,7 @@ function nav_heading(string $text): string {
             </div>
             <div class="grid grid-cols-3 gap-2">
                 <a href="index.php?page=admin_partner_dashboard" class="sheet-item <?= $page == 'admin_partner_dashboard' ? 'active' : '' ?>"><i class="fas fa-chart-pie"></i>Mitra</a>
+                <a href="index.php?page=admin_pks" class="sheet-item <?= $page == 'admin_pks' ? 'active' : '' ?>"><i class="fas fa-file-signature"></i>PKS Mitra</a>
                 <a href="index.php?page=admin_users" class="sheet-item <?= $page == 'admin_users' ? 'active' : '' ?>"><i class="fas fa-user-shield"></i>Pengguna</a>
                 <a href="index.php?page=admin_hrd" class="sheet-item <?= $page == 'admin_hrd' ? 'active' : '' ?>"><i class="fas fa-user-check"></i>HRD</a>
                 <a href="index.php?page=admin_invoices&filter_status=belum" class="sheet-item <?= $page == 'admin_invoices' && ($filter_status ?? '') == 'belum' ? 'active' : '' ?>"><i class="fas fa-user-clock text-danger"></i>Tunggakan</a>

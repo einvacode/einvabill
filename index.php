@@ -158,11 +158,11 @@ $permissions = [
     // Bendahara: seluruh sisi keuangan, tanpa pengaturan sistem, pengguna, dan backup.
     'bendahara' => ['admin_dashboard', 'admin_cash', 'admin_expenses', 'admin_receivables', 'admin_reports', 'admin_report_assets',
         'admin_invoices', 'admin_create_invoice', 'admin_edit_quick_invoice', 'admin_customers', 'admin_new_customers',
-        'admin_partner_dashboard', 'admin_lko_report', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_audit', 'admin_hrd',
+        'admin_partner_dashboard', 'admin_pks', 'pks_print', 'admin_lko_report', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_audit', 'admin_hrd',
         'hrd_contract_print',
         'invoice_print', 'admin_wa_gateway', 'change_password', 'change_password_post'],
     'collector' => ['collector', 'admin_customers', 'admin_invoices', 'invoice_print', 'router_data', 'admin_areas', 'admin_wa_gateway', 'collector_settings', 'staff_portal', 'hrd_contract_print', 'change_password', 'change_password_post'],
-    'partner' => ['partner', 'partner_collection', 'partner_settings', 'partner_isp_invoices', 'partner_reports', 'admin_expenses', 'admin_packages', 'invoice_print', 'admin_invoices', 'partner_wa_device', 'change_password', 'change_password_post'],
+    'partner' => ['partner', 'partner_collection', 'partner_settings', 'partner_isp_invoices', 'partner_reports', 'pks_print', 'admin_expenses', 'admin_packages', 'invoice_print', 'admin_invoices', 'partner_wa_device', 'change_password', 'change_password_post'],
     'teknisi' => ['staff_portal', 'hrd_contract_print', 'change_password', 'change_password_post']
 ];
 
@@ -195,6 +195,7 @@ $role_blocked_actions = [
         'admin_areas'     => ['delete'],
         'admin_hrd'       => ['delete_contract', 'delete_attendance', 'delete_reimbursement', 'delete_leave_request', 'save_settings'],
         'admin_partner_dashboard' => ['delete_partner_customer', 'bulk_delete_partner_customers', 'delete_all_partner_customers'],
+        'admin_pks'               => ['delete_pks'],
     ],
 ];
 if (isset($role_blocked_actions[$user_role][$page])) {
@@ -217,6 +218,7 @@ $post_only_actions = [
     'admin_banners'   => ['delete', 'toggle'],
     'admin_customers' => ['delete', 'bulk_delete', 'generate_partner_levy'],
     'admin_partner_dashboard' => ['save_levy_settings', 'generate_levy_invoice', 'delete_partner_customer', 'bulk_delete_partner_customers', 'delete_all_partner_customers'],
+    'admin_pks'       => ['save_pks', 'delete_pks', 'update_status'],
     'admin_expenses'  => ['delete'],
     'admin_invoices'  => ['mark_paid', 'unpay', 'delete', 'mark_paid_bulk', 'update_payment_date'],
     'admin_landing'   => ['delete_package', 'delete_logo'],
@@ -280,6 +282,12 @@ switch ($page) {
     case 'admin_partner_dashboard':
         require __DIR__ . '/views/admin/partner_dashboard.php';
         break;
+    case 'admin_pks':
+        require __DIR__ . '/views/admin/pks.php';
+        break;
+    case 'pks_print':
+        require __DIR__ . '/views/pks_print.php';
+        exit;
     case 'admin_lko_report':
         require __DIR__ . '/views/admin/lko_report.php';
         break;
