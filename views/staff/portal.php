@@ -15,7 +15,7 @@ if ($u_id <= 0 || !in_array($u_role, ['teknisi', 'collector'], true)) {
 }
 
 $action = (string)($_GET['action'] ?? '');
-$tab = in_array($_GET['tab'] ?? '', ['attendance', 'leave', 'wage', 'reimbursement', 'contract'], true) ? $_GET['tab'] : 'attendance';
+$tab = in_array($_GET['tab'] ?? '', ['attendance', 'leave', 'wage', 'kasbon', 'reimbursement', 'contract'], true) ? $_GET['tab'] : 'attendance';
 $hrd_cfg = hrd_settings_get($db, $tenant_id);
 $today = date('Y-m-d');
 $att_dir_fs = __DIR__ . '/../../public/uploads/hrd/attendance';
@@ -338,6 +338,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'cancel_leave_request')
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'submit_kasbon') {
+    $redir = 'index.php?page=staff_portal&tab=kasbon';
+    $res = hrd_kasbon_create($db, $tenant_id, [
+        'user_id' => $u_id,
+        'request_date' => date('Y-m-d'),
+        'amount' => $_POST['amount'] ?? 0,
+        'installment_months' => $_POST['installment_months'] ?? 1,
+        'reason' => $_POST['reason'] ?? '',
+    ], $u_id, false);
+    if (empty($res['ok'])) {
+        header('Location: ' . $redir . '&err=' . urlencode($res['error'] ?? 'Gagal mengajukan kasbon.'));
+        exit;
+    }
+    header('Location: ' . $redir . '&msg=kasbon_submitted');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'cancel_kasbon') {
+    $redir = 'index.php?page=staff_portal&tab=kasbon';
+    $kid = intval($_POST['id'] ?? 0);
+    if ($kid > 0) {
+        $st_k = $db->prepare("SELECT id, status FROM hrd_cash_advances WHERE id = ? AND tenant_id = ? AND user_id = ? LIMIT 1");
+        $st_k->execute([$kid, $tenant_id, $u_id]);
+        $row_k = $st_k->fetch(PDO::FETCH_ASSOC);
+        if ($row_k && $row_k['status'] === 'Menunggu') {
+            $db->prepare("DELETE FROM hrd_cash_advances WHERE id = ? AND tenant_id = ? AND user_id = ?")->execute([$kid, $tenant_id, $u_id]);
+            header('Location: ' . $redir . '&msg=kasbon_cancelled');
+            exit;
+        }
+    }
+    header('Location: ' . $redir . '&err=' . urlencode('Pengajuan kasbon tidak dapat dibatalkan.'));
+    exit;
+}
+
 // ---------------------------------------------------------------------
 // View Data Loading
 // ---------------------------------------------------------------------
@@ -392,6 +426,24 @@ $my_contracts = $st_contracts->fetchAll(PDO::FETCH_ASSOC);
 
 $leave_sum = hrd_employee_leave_summary($db, $tenant_id, $u_id);
 $active_contract = hrd_employee_active_contract($db, $tenant_id, $u_id);
+$my_employee = function_exists('hrd_employee_find_by_user') ? hrd_employee_find_by_user($db, $tenant_id, $u_id) : null;
+$my_kasbon_sum = function_exists('hrd_kasbon_employee_summary') ? hrd_kasbon_employee_summary($db, $tenant_id, $my_employee ? (int)$my_employee['id'] : null, $u_id) : ['active_count' => 0, 'total_remaining' => 0.0, 'monthly_deduction' => 0.0, 'pending_count' => 0];
+$my_kasbons = [];
+$my_kasbon_reps = [];
+try {
+    $st_kb = $db->prepare("SELECT * FROM hrd_cash_advances WHERE tenant_id = ? AND (user_id = ?" . ($my_employee ? " OR employee_id = " . (int)$my_employee['id'] : "") . ") ORDER BY created_at DESC, id DESC LIMIT 50");
+    $st_kb->execute([$tenant_id, $u_id]);
+    $my_kasbons = $st_kb->fetchAll(PDO::FETCH_ASSOC);
+    if (!empty($my_kasbons)) {
+        $kids = array_map('intval', array_column($my_kasbons, 'id'));
+        $kph = implode(',', array_fill(0, count($kids), '?'));
+        $st_kr = $db->prepare("SELECT * FROM hrd_cash_advance_repayments WHERE tenant_id = ? AND cash_advance_id IN ($kph) ORDER BY payment_date DESC, id DESC");
+        $st_kr->execute(array_merge([$tenant_id], $kids));
+        foreach ($st_kr->fetchAll(PDO::FETCH_ASSOC) as $kr) {
+            $my_kasbon_reps[(int)$kr['cash_advance_id']][] = $kr;
+        }
+    }
+} catch (Exception $e) {}
 
 $st_my_leaves = $db->prepare("
     SELECT l.*, u_rev.name AS reviewer_name
@@ -448,6 +500,7 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
         <a href="index.php?page=staff_portal&tab=attendance" class="flex-1 text-center sm:flex-initial <?= $tab === 'attendance' ? $tab_active : $tab_idle ?>"><i class="fas fa-camera mr-1"></i> Absensi</a>
         <a href="index.php?page=staff_portal&tab=leave" class="flex-1 text-center sm:flex-initial <?= $tab === 'leave' ? $tab_active : $tab_idle ?>"><i class="fas fa-calendar-check mr-1"></i> Libur &amp; Cuti</a>
         <a href="index.php?page=staff_portal&tab=wage" class="flex-1 text-center sm:flex-initial <?= $tab === 'wage' ? $tab_active : $tab_idle ?>"><i class="fas fa-money-bill-wave mr-1"></i> Upah</a>
+        <a href="index.php?page=staff_portal&tab=kasbon" class="flex-1 text-center sm:flex-initial <?= $tab === 'kasbon' ? $tab_active : $tab_idle ?>"><i class="fas fa-hand-holding-usd mr-1"></i> Kasbon</a>
         <a href="index.php?page=staff_portal&tab=reimbursement" class="flex-1 text-center sm:flex-initial <?= $tab === 'reimbursement' ? $tab_active : $tab_idle ?>"><i class="fas fa-receipt mr-1"></i> Reimbursement</a>
         <a href="index.php?page=staff_portal&tab=contract" class="flex-1 text-center sm:flex-initial <?= $tab === 'contract' ? $tab_active : $tab_idle ?>"><i class="fas fa-file-contract mr-1"></i> Kontrak</a>
     </div>
@@ -832,10 +885,45 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 </table>
             </section>
         <?php else: ?>
+            <?php if ($my_employee && ((float)$my_employee['base_salary'] > 0 || (float)$my_employee['fixed_allowances'] > 0)):
+                $ew_base = (float)$my_employee['base_salary'];
+                $ew_allow = (float)$my_employee['fixed_allowances'];
+                $ew_total = $ew_base + $ew_allow;
+                $ew_net = max(0.0, $ew_total - (float)$my_kasbon_sum['monthly_deduction']);
+            ?>
+            <section class="ui-card mb-5 p-5">
+                <div class="text-xs font-medium text-muted-foreground">Total Upah Tetap per Bulan (Data Karyawan <?= htmlspecialchars($my_employee['employee_code'] ?: '') ?>)</div>
+                <div class="mt-0.5 text-3xl font-extrabold tabular-nums text-primary">Rp <?= number_format($ew_total, 0, ',', '.') ?></div>
+                <div class="mt-2 grid gap-2 text-xs text-muted-foreground sm:grid-cols-3">
+                    <div>Gaji Pokok: <strong class="text-foreground">Rp <?= number_format($ew_base, 0, ',', '.') ?></strong></div>
+                    <div>Tunjangan Tetap: <strong class="text-foreground">Rp <?= number_format($ew_allow, 0, ',', '.') ?></strong></div>
+                    <div>Estimasi Bersih: <strong class="text-signal">Rp <?= number_format($ew_net, 0, ',', '.') ?></strong></div>
+                </div>
+                <?php if ((float)$my_employee['meal_allowance_daily'] > 0 || (float)$my_employee['transport_allowance_daily'] > 0): ?>
+                    <div class="mt-2 text-xs text-muted-foreground">
+                        Tunjangan Harian: Makan <strong>Rp <?= number_format((float)$my_employee['meal_allowance_daily'], 0, ',', '.') ?>/hari</strong> · Transport <strong>Rp <?= number_format((float)$my_employee['transport_allowance_daily'], 0, ',', '.') ?>/hari</strong>
+                    </div>
+                <?php endif; ?>
+            </section>
+            <?php else: ?>
             <div class="ui-card mb-5 p-6 text-center">
                 <h3 class="m-0 text-base font-bold">Rincian Upah Belum Tersedia</h3>
-                <p class="m-0 mt-1 text-sm text-muted-foreground">Belum ada kontrak kerja yang ditautkan ke akun Anda. Hubungi Admin/HRD agar kontrak Anda ditautkan.</p>
+                <p class="m-0 mt-1 text-sm text-muted-foreground">Belum ada data gaji atau kontrak kerja yang ditautkan ke akun Anda. Hubungi Admin/HRD.</p>
             </div>
+            <?php endif; ?>
+        <?php endif; ?>
+
+        <?php if ($my_kasbon_sum['total_remaining'] > 0 || $my_kasbon_sum['pending_count'] > 0): ?>
+        <section class="ui-card mb-5 flex flex-wrap items-center justify-between gap-3 border-accent/40 bg-accent-soft/30 p-4">
+            <div class="text-sm">
+                <div class="font-bold text-foreground">Potongan Kasbon Aktif</div>
+                <div class="text-xs text-muted-foreground">
+                    Sisa kasbon: <strong class="text-danger">Rp <?= number_format((float)$my_kasbon_sum['total_remaining'], 0, ',', '.') ?></strong>
+                    · Cicilan / bulan: <strong class="text-foreground">Rp <?= number_format((float)$my_kasbon_sum['monthly_deduction'], 0, ',', '.') ?></strong>
+                </div>
+            </div>
+            <a href="index.php?page=staff_portal&tab=kasbon" class="ui-btn ui-btn-sm ui-btn-outline">Lihat Kasbon &rarr;</a>
+        </section>
         <?php endif; ?>
 
         <!-- Entitlements, Benefits & Monthly Attendance/Reimbursement Summary -->
@@ -1024,6 +1112,116 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                                 </form>
                             <?php endif; ?>
                         </div>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </section>
+
+    <?php elseif ($tab === 'kasbon'): ?>
+        <?php if (($_GET['msg'] ?? '') === 'kasbon_submitted'): ?>
+            <div class="ui-card mb-5 p-4 text-sm"><span class="font-semibold text-signal">Terkirim.</span> Pengajuan kasbon Anda menunggu persetujuan Admin/Bendahara.</div>
+        <?php elseif (($_GET['msg'] ?? '') === 'kasbon_cancelled'): ?>
+            <div class="ui-card mb-5 p-4 text-sm">Pengajuan kasbon dibatalkan.</div>
+        <?php endif; ?>
+
+        <div class="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Sisa Kasbon Aktif</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-danger">Rp <?= number_format((float)$my_kasbon_sum['total_remaining'], 0, ',', '.') ?></div>
+                <div class="text-xs text-muted-foreground"><?= (int)$my_kasbon_sum['active_count'] ?> kasbon berjalan</div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Cicilan Potong Gaji / Bulan</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums">Rp <?= number_format((float)$my_kasbon_sum['monthly_deduction'], 0, ',', '.') ?></div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Pengajuan Menunggu</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-accent-ink"><?= (int)$my_kasbon_sum['pending_count'] ?></div>
+            </div>
+        </div>
+
+        <section class="ui-card mb-5 p-4 sm:p-5">
+            <h3 class="m-0 mb-3 text-base font-bold">Ajukan Kasbon Baru</h3>
+            <form action="index.php?page=staff_portal&tab=kasbon&action=submit_kasbon" method="POST" class="grid gap-3">
+                <?= csrf_field() ?>
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Nominal Kasbon (Rp)</span>
+                        <input type="number" name="amount" min="10000" step="1000" class="form-control font-bold tabular-nums" required placeholder="500000">
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Rencana Cicilan (Bulan)</span>
+                        <select name="installment_months" class="form-control">
+                            <?php foreach ([1, 2, 3, 4, 6, 12] as $tm): ?>
+                                <option value="<?= $tm ?>"><?= $tm ?> bulan</option>
+                            <?php endforeach; ?>
+                        </select>
+                    </label>
+                </div>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Keperluan / Alasan</span>
+                    <textarea name="reason" rows="2" class="form-control" maxlength="500" required placeholder="Contoh: Keperluan mendesak keluarga / biaya sekolah"></textarea>
+                </label>
+                <div class="flex justify-end">
+                    <button type="submit" class="ui-btn ui-btn-primary w-full sm:w-auto"><i class="fas fa-paper-plane"></i> Kirim Pengajuan Kasbon</button>
+                </div>
+            </form>
+        </section>
+
+        <section class="ui-card overflow-hidden">
+            <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
+                <h3 class="m-0 text-[15px] font-bold">Riwayat Kasbon &amp; Cicilan Saya</h3>
+            </div>
+            <?php if (empty($my_kasbons)): ?>
+                <div class="px-5 py-8 text-center text-sm text-muted-foreground">Belum ada pengajuan kasbon.</div>
+            <?php else: ?>
+                <div class="divide-y divide-border">
+                    <?php foreach ($my_kasbons as $kb):
+                        $km = hrd_kasbon_status_meta((string)$kb['status']);
+                        $reps = $my_kasbon_reps[(int)$kb['id']] ?? [];
+                    ?>
+                    <div class="p-4 sm:p-5">
+                        <div class="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="ui-badge <?= $km['badge'] ?>"><?= htmlspecialchars($km['label']) ?></span>
+                                    <span class="text-xs text-muted-foreground"><?= hrd_format_date_id($kb['request_date']) ?> · Tenor <?= (int)$kb['installment_months'] ?> bln</span>
+                                </div>
+                                <div class="mt-1 text-sm font-semibold"><?= htmlspecialchars($kb['reason']) ?></div>
+                                <div class="mt-0.5 text-xs text-muted-foreground">
+                                    Cicilan: Rp <?= number_format((float)$kb['monthly_deduction'], 0, ',', '.') ?>/bln
+                                    · Terbayar: Rp <?= number_format((float)$kb['paid_amount'], 0, ',', '.') ?>
+                                    · Sisa: <strong class="<?= (float)$kb['remaining_amount'] > 0 ? 'text-danger' : 'text-signal' ?>">Rp <?= number_format((float)$kb['remaining_amount'], 0, ',', '.') ?></strong>
+                                </div>
+                            </div>
+                            <div class="text-right">
+                                <div class="text-base font-extrabold tabular-nums">Rp <?= number_format((float)$kb['amount'], 0, ',', '.') ?></div>
+                                <?php if ($kb['status'] === 'Menunggu'): ?>
+                                    <form action="index.php?page=staff_portal&tab=kasbon&action=cancel_kasbon" method="POST" class="mt-1" onsubmit="return confirm('Batalkan pengajuan kasbon ini?')">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="id" value="<?= (int)$kb['id'] ?>">
+                                        <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline text-danger">Batalkan</button>
+                                    </form>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                        <?php if ($kb['status'] === 'Ditolak' && !empty($kb['reject_reason'])): ?>
+                            <div class="mt-2 rounded-md border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
+                                <strong>Alasan Penolakan:</strong> <?= htmlspecialchars($kb['reject_reason']) ?>
+                            </div>
+                        <?php endif; ?>
+                        <?php if (!empty($reps)): ?>
+                            <div class="mt-2 rounded-md bg-muted/40 p-2.5 text-xs">
+                                <div class="mb-1 font-semibold text-foreground">Riwayat Cicilan:</div>
+                                <?php foreach ($reps as $rp_row): ?>
+                                    <div class="flex justify-between py-0.5 text-muted-foreground">
+                                        <span><?= date('d/m/Y', strtotime($rp_row['payment_date'])) ?> · <?= htmlspecialchars($rp_row['method']) ?><?= !empty($rp_row['period_ym']) ? ' (' . htmlspecialchars($rp_row['period_ym']) . ')' : '' ?></span>
+                                        <strong class="tabular-nums text-signal">-Rp <?= number_format((float)$rp_row['amount'], 0, ',', '.') ?></strong>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php endif; ?>
                     </div>
                     <?php endforeach; ?>
                 </div>

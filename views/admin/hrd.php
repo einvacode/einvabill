@@ -18,8 +18,8 @@ $is_super_hrd = ($raw_role === 'admin');
 
 $action = (string)($_GET['action'] ?? '');
 $allowed_tabs = $is_super_hrd
-    ? ['attendance', 'leaves', 'contracts', 'jobdesks', 'reimbursements', 'settings']
-    : ['attendance', 'leaves', 'contracts', 'jobdesks', 'reimbursements'];
+    ? ['employees', 'kasbon', 'attendance', 'leaves', 'contracts', 'jobdesks', 'reimbursements', 'settings']
+    : ['employees', 'kasbon', 'attendance', 'leaves', 'contracts', 'jobdesks', 'reimbursements'];
 $tab = in_array($_GET['tab'] ?? '', $allowed_tabs, true) ? $_GET['tab'] : 'attendance';
 
 $att_dir_fs = __DIR__ . '/../../public/uploads/hrd/attendance';
@@ -292,6 +292,116 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_jobdesk') {
     if ($jid > 0) {
         hrd_jobdesk_delete($db, $tenant_id, $jid);
         audit_log($db, 'hrd_jobdesk_delete', 'hrd_contract_jobdesks', $jid, "Menghapus template jobdesk kontrak #$jid");
+    }
+    header('Location: ' . $redir . '&msg=deleted');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_employee') {
+    $redir = 'index.php?page=admin_hrd&tab=employees';
+    $res = hrd_employee_save($db, $tenant_id, $_POST);
+    if (empty($res['ok'])) {
+        header('Location: ' . $redir . '&err=' . urlencode($res['error'] ?? 'Gagal menyimpan data karyawan.'));
+        exit;
+    }
+    audit_log($db, 'hrd_employee_save', 'hrd_employees', $res['id'], 'Menyimpan data karyawan: ' . trim((string)($_POST['full_name'] ?? '')), ['mode' => $res['mode']]);
+    header('Location: ' . $redir . '&msg=employee_saved');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_employee') {
+    $redir = 'index.php?page=admin_hrd&tab=employees';
+    if (!$is_super_hrd) {
+        header('Location: ' . $redir . '&msg=forbidden_role');
+        exit;
+    }
+    $eid = intval($_POST['id'] ?? 0);
+    if ($eid > 0) {
+        hrd_employee_delete($db, $tenant_id, $eid);
+        audit_log($db, 'hrd_employee_delete', 'hrd_employees', $eid, "Menghapus data karyawan #$eid");
+    }
+    header('Location: ' . $redir . '&msg=deleted');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'create_kasbon') {
+    $redir = 'index.php?page=admin_hrd&tab=kasbon';
+    $auto_disburse = !empty($_POST['disburse_now']);
+    $res = hrd_kasbon_create($db, $tenant_id, $_POST, $u_id, $auto_disburse);
+    if (empty($res['ok'])) {
+        header('Location: ' . $redir . '&err=' . urlencode($res['error'] ?? 'Gagal mencatat kasbon.'));
+        exit;
+    }
+    audit_log($db, 'hrd_kasbon_create', 'hrd_cash_advances', $res['id'], 'Mencatat kasbon baru Rp ' . number_format((float)($_POST['amount'] ?? 0), 0, ',', '.') . ($auto_disburse ? ' (langsung dicairkan)' : ''));
+    header('Location: ' . $redir . '&msg=' . ($auto_disburse ? 'kasbon_disbursed' : 'kasbon_created'));
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'approve_kasbon') {
+    $redir = 'index.php?page=admin_hrd&tab=kasbon';
+    $kid = intval($_POST['id'] ?? 0);
+    if ($kid > 0) {
+        $now = date('Y-m-d H:i:s');
+        $db->prepare("UPDATE hrd_cash_advances SET status = 'Disetujui', approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND status = 'Menunggu'")
+           ->execute([$u_id, $now, $now, $kid, $tenant_id]);
+        audit_log($db, 'hrd_kasbon_approve', 'hrd_cash_advances', $kid, "Menyetujui kasbon #$kid");
+    }
+    header('Location: ' . $redir . '&msg=kasbon_approved');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'reject_kasbon') {
+    $redir = 'index.php?page=admin_hrd&tab=kasbon';
+    $kid = intval($_POST['id'] ?? 0);
+    $reason = mb_substr(trim((string)($_POST['reject_reason'] ?? '')), 0, 500);
+    if ($reason === '') {
+        header('Location: ' . $redir . '&err=' . urlencode('Alasan penolakan kasbon wajib diisi.'));
+        exit;
+    }
+    $now = date('Y-m-d H:i:s');
+    $db->prepare("UPDATE hrd_cash_advances SET status = 'Ditolak', approved_by = ?, approved_at = ?, reject_reason = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND status IN ('Menunggu', 'Disetujui')")
+       ->execute([$u_id, $now, $reason, $now, $kid, $tenant_id]);
+    audit_log($db, 'hrd_kasbon_reject', 'hrd_cash_advances', $kid, "Menolak kasbon #$kid: $reason");
+    header('Location: ' . $redir . '&msg=kasbon_rejected');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'disburse_kasbon') {
+    $redir = 'index.php?page=admin_hrd&tab=kasbon';
+    $kid = intval($_POST['id'] ?? 0);
+    $res = hrd_kasbon_disburse($db, $tenant_id, $kid, $u_id, $_POST);
+    if (empty($res['ok'])) {
+        header('Location: ' . $redir . '&err=' . urlencode($res['error'] ?? 'Gagal mencairkan kasbon.'));
+        exit;
+    }
+    audit_log($db, 'hrd_kasbon_disburse', 'hrd_cash_advances', $kid, "Mencairkan kasbon #$kid");
+    header('Location: ' . $redir . '&msg=kasbon_disbursed');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'repay_kasbon') {
+    $redir = 'index.php?page=admin_hrd&tab=kasbon';
+    $kid = intval($_POST['id'] ?? 0);
+    $res = hrd_kasbon_repay($db, $tenant_id, $kid, $u_id, $_POST);
+    if (empty($res['ok'])) {
+        header('Location: ' . $redir . '&err=' . urlencode($res['error'] ?? 'Gagal mencatat cicilan kasbon.'));
+        exit;
+    }
+    audit_log($db, 'hrd_kasbon_repay', 'hrd_cash_advances', $kid, "Mencatat cicilan kasbon #$kid Rp " . number_format((float)($_POST['amount'] ?? 0), 0, ',', '.') . ' (' . $res['status'] . ')');
+    header('Location: ' . $redir . '&msg=' . ($res['status'] === 'Lunas' ? 'kasbon_paid_off' : 'kasbon_repaid'));
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_kasbon') {
+    $redir = 'index.php?page=admin_hrd&tab=kasbon';
+    if (!$is_super_hrd) {
+        header('Location: ' . $redir . '&msg=forbidden_role');
+        exit;
+    }
+    $kid = intval($_POST['id'] ?? 0);
+    if ($kid > 0) {
+        $db->prepare("DELETE FROM hrd_cash_advances WHERE id = ? AND tenant_id = ?")->execute([$kid, $tenant_id]);
+        audit_log($db, 'hrd_kasbon_delete', 'hrd_cash_advances', $kid, "Menghapus data kasbon #$kid");
     }
     header('Location: ' . $redir . '&msg=deleted');
     exit;
@@ -574,6 +684,7 @@ $staff_only_count = count($employees);
 
 $pending_reimb_count = hrd_pending_reimbursement_count($db, $tenant_id);
 $pending_leave_count = hrd_pending_leave_count($db, $tenant_id);
+$pending_kasbon_count = hrd_pending_kasbon_count($db, $tenant_id);
 $tab_active = 'rounded-sm bg-card px-3 py-1.5 text-sm font-semibold text-foreground shadow-card no-underline';
 $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground no-underline';
 ?>
@@ -587,6 +698,13 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
     </div>
 
     <div class="mb-5 flex w-fit flex-wrap gap-1 rounded-md bg-muted p-1" role="tablist">
+        <a href="index.php?page=admin_hrd&tab=employees" class="<?= $tab === 'employees' ? $tab_active : $tab_idle ?>"><i class="fas fa-id-card mr-1"></i> Data Karyawan &amp; Gaji</a>
+        <a href="index.php?page=admin_hrd&tab=kasbon" class="<?= $tab === 'kasbon' ? $tab_active : $tab_idle ?> inline-flex items-center gap-1.5">
+            <i class="fas fa-hand-holding-usd"></i> Kasbon
+            <?php if ($pending_kasbon_count > 0): ?>
+                <span class="rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white"><?= $pending_kasbon_count ?></span>
+            <?php endif; ?>
+        </a>
         <a href="index.php?page=admin_hrd&tab=attendance" class="<?= $tab === 'attendance' ? $tab_active : $tab_idle ?>"><i class="fas fa-user-check mr-1"></i> Absensi</a>
         <a href="index.php?page=admin_hrd&tab=leaves" class="<?= $tab === 'leaves' ? $tab_active : $tab_idle ?> inline-flex items-center gap-1.5">
             <i class="fas fa-calendar-check"></i> Libur &amp; Cuti
@@ -611,7 +729,772 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
         <div class="ui-card mb-5 border-danger/40 p-4 text-sm"><span class="font-semibold text-danger">Gagal:</span> <?= htmlspecialchars($flash_err) ?></div>
     <?php endif; ?>
 
-    <?php if ($tab === 'attendance'): ?>
+    <?php if ($tab === 'employees'): ?>
+        <?php
+            $emp_status_filter = trim((string)($_GET['emp_status'] ?? ''));
+            $hrd_employees_rows = hrd_employees_list($db, $tenant_id, $emp_status_filter);
+            $hrd_jd_list = hrd_jobdesks_list($db, $tenant_id);
+            $all_emp_users = $db->query("SELECT id, name, username, role FROM users WHERE tenant_id = $tenant_id AND role IN ('teknisi', 'collector') ORDER BY name ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $site_co_emp = $db->query("SELECT company_address FROM settings WHERE tenant_id = $tenant_id LIMIT 1")->fetchColumn() ?: '';
+            $kpi_emp_active = 0; $kpi_payroll = 0.0; $kpi_kasbon_rem = 0.0; $kpi_net_est = 0.0;
+            foreach ($hrd_employees_rows as $er) {
+                if (($er['employment_status'] ?? 'Aktif') === 'Aktif') {
+                    $kpi_emp_active++;
+                    $kpi_payroll += (float)$er['total_fixed_wage'];
+                    $kpi_kasbon_rem += (float)$er['active_kasbon_remaining'];
+                    $kpi_net_est += (float)$er['net_salary_est'];
+                }
+            }
+            $hrd_rp = fn($n): string => 'Rp ' . number_format((float)$n, 0, ',', '.');
+        ?>
+        <?php if (($_GET['msg'] ?? '') === 'employee_saved'): ?>
+            <div class="ui-card mb-5 p-4 text-sm"><span class="font-semibold text-signal">Tersimpan.</span> Data karyawan &amp; rincian gaji berhasil disimpan.</div>
+        <?php elseif (($_GET['msg'] ?? '') === 'deleted'): ?>
+            <div class="ui-card mb-5 p-4 text-sm"><span class="font-semibold">Terhapus.</span> Data karyawan berhasil dihapus.</div>
+        <?php endif; ?>
+
+        <div class="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Karyawan Aktif</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-primary"><?= $kpi_emp_active ?></div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Total Gaji Tetap / Bulan</div>
+                <div class="mt-1 text-xl font-extrabold tabular-nums"><?= $hrd_rp($kpi_payroll) ?></div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Total Sisa Kasbon Aktif</div>
+                <div class="mt-1 text-xl font-extrabold tabular-nums <?= $kpi_kasbon_rem > 0 ? 'text-danger' : '' ?>"><?= $hrd_rp($kpi_kasbon_rem) ?></div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Est. Gaji Bersih Bulan Ini</div>
+                <div class="mt-1 text-xl font-extrabold tabular-nums text-signal"><?= $hrd_rp($kpi_net_est) ?></div>
+            </div>
+        </div>
+
+        <section class="ui-card overflow-hidden">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-solid border-border px-4 py-3 sm:px-5">
+                <div>
+                    <h3 class="m-0 text-[15px] font-bold">Data Master Karyawan &amp; Struktur Gaji</h3>
+                    <p class="m-0 text-xs text-muted-foreground">Akun teknisi/penagih otomatis tersinkron. Anda juga bisa menambah staf tanpa akun login (misal Finance, NOC, CS, Maintenance).</p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <form method="GET" class="flex items-center gap-1.5">
+                        <input type="hidden" name="page" value="admin_hrd">
+                        <input type="hidden" name="tab" value="employees">
+                        <select name="emp_status" class="form-control h-9 text-xs" onchange="this.form.submit()">
+                            <option value="">Semua Status</option>
+                            <option value="Aktif" <?= $emp_status_filter === 'Aktif' ? 'selected' : '' ?>>Aktif</option>
+                            <option value="Cuti/Nonaktif" <?= $emp_status_filter === 'Cuti/Nonaktif' ? 'selected' : '' ?>>Cuti/Nonaktif</option>
+                            <option value="Resign" <?= $emp_status_filter === 'Resign' ? 'selected' : '' ?>>Resign</option>
+                        </select>
+                    </form>
+                    <button type="button" onclick="openEmployeeModal(null)" class="ui-btn ui-btn-primary">
+                        <i class="fas fa-plus"></i> Tambah Karyawan
+                    </button>
+                </div>
+            </div>
+
+            <?php if (empty($hrd_employees_rows)): ?>
+                <div class="px-5 py-10 text-center text-sm text-muted-foreground">Belum ada data karyawan. Klik <strong>Tambah Karyawan</strong> untuk mulai mengisi profil dan gaji masing-masing karyawan.</div>
+            <?php else: ?>
+                <div class="overflow-x-auto">
+                    <table class="w-full border-collapse text-sm">
+                        <thead>
+                            <tr class="text-left text-[11px] font-semibold text-muted-foreground">
+                                <th class="px-4 py-2.5 sm:px-5">Karyawan</th>
+                                <th class="px-3 py-2.5">Jabatan &amp; Status</th>
+                                <th class="px-3 py-2.5 text-right">Struktur Gaji</th>
+                                <th class="px-3 py-2.5 text-right">Kasbon &amp; Cicilan</th>
+                                <th class="px-3 py-2.5 text-right">Est. Gaji Bersih</th>
+                                <th class="px-4 py-2.5 text-right sm:px-5">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($hrd_employees_rows as $er):
+                                $fixed = (float)$er['total_fixed_wage'];
+                                $mon_kb = (float)$er['active_kasbon_monthly'];
+                                $over_50 = ($fixed > 0 && $mon_kb > ($fixed * 0.5));
+                                $st_badge = $er['employment_status'] === 'Aktif' ? 'ui-badge-signal' : ($er['employment_status'] === 'Resign' ? 'ui-badge-danger' : 'ui-badge-muted');
+                            ?>
+                            <tr class="border-t border-solid border-border">
+                                <td class="px-4 py-3 sm:px-5">
+                                    <div class="font-semibold"><?= htmlspecialchars($er['full_name']) ?></div>
+                                    <div class="text-[11px] font-mono text-muted-foreground"><?= htmlspecialchars($er['employee_code'] ?: '-') ?><?= !empty($er['nik']) ? ' · NIK ' . htmlspecialchars($er['nik']) : '' ?></div>
+                                    <?php if (!empty($er['username'])): ?>
+                                        <div class="text-[11px] text-primary">Akun: <?= htmlspecialchars($er['username']) ?> (<?= htmlspecialchars($er['user_role']) ?>)</div>
+                                    <?php endif; ?>
+                                    <?php if (!empty($er['bank_name']) || !empty($er['bank_account'])): ?>
+                                        <div class="text-[11px] text-muted-foreground"><?= htmlspecialchars(trim(($er['bank_name'] ?? '') . ' ' . ($er['bank_account'] ?? ''))) ?></div>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="px-3 py-3 text-xs">
+                                    <div class="font-semibold text-foreground"><?= htmlspecialchars($er['job_title']) ?></div>
+                                    <?php if (!empty($er['department'])): ?><div class="text-muted-foreground"><?= htmlspecialchars($er['department']) ?></div><?php endif; ?>
+                                    <div class="mt-1 flex flex-wrap gap-1">
+                                        <span class="ui-badge <?= $st_badge ?>"><?= htmlspecialchars($er['employment_status']) ?></span>
+                                        <span class="ui-badge ui-badge-muted"><?= (int)$er['work_days_system'] === 5 ? '5 hr (÷21)' : '6 hr (÷25)' ?></span>
+                                    </div>
+                                </td>
+                                <td class="px-3 py-3 text-right text-xs tabular-nums whitespace-nowrap">
+                                    <div class="font-bold text-foreground"><?= $hrd_rp($fixed) ?>/bln</div>
+                                    <div class="text-muted-foreground">Pokok <?= $hrd_rp($er['base_salary']) ?><?= (float)$er['fixed_allowances'] > 0 ? ' + Tunj ' . $hrd_rp($er['fixed_allowances']) : '' ?></div>
+                                    <?php if ((float)$er['meal_allowance_daily'] > 0 || (float)$er['transport_allowance_daily'] > 0): ?>
+                                        <div class="text-[10.5px] text-muted-foreground">Harian: Mkn <?= $hrd_rp($er['meal_allowance_daily']) ?> · Tr <?= $hrd_rp($er['transport_allowance_daily']) ?></div>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="px-3 py-3 text-right text-xs tabular-nums whitespace-nowrap">
+                                    <?php if ((float)$er['active_kasbon_remaining'] > 0): ?>
+                                        <div class="font-bold text-danger">Sisa <?= $hrd_rp($er['active_kasbon_remaining']) ?></div>
+                                        <div class="text-muted-foreground">Cicilan <?= $hrd_rp($mon_kb) ?>/bln</div>
+                                        <?php if ($over_50): ?>
+                                            <span class="mt-0.5 inline-block ui-badge ui-badge-danger" title="Melebihi batas 50% upah Pasal 65 PP 36/2021">&gt; 50% Upah!</span>
+                                        <?php endif; ?>
+                                    <?php else: ?>
+                                        <span class="text-muted-foreground">—</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="px-3 py-3 text-right font-extrabold tabular-nums whitespace-nowrap text-signal">
+                                    <?= $hrd_rp($er['net_salary_est']) ?>
+                                </td>
+                                <td class="px-4 py-3 sm:px-5">
+                                    <div class="flex flex-wrap justify-end gap-1.5">
+                                        <button type="button" onclick='openEmployeeModal(<?= json_encode($er, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline" title="Edit Data &amp; Gaji"><i class="fas fa-edit"></i> Edit</button>
+                                        <a href="index.php?page=admin_hrd&tab=kasbon&new_emp=<?= (int)$er['id'] ?>" class="ui-btn ui-btn-sm ui-btn-outline" title="Catat Kasbon"><i class="fas fa-hand-holding-usd"></i></a>
+                                        <a href="index.php?page=admin_hrd&tab=contracts&emp_id=<?= (int)$er['id'] ?>" class="ui-btn ui-btn-sm ui-btn-primary" title="Buat Kontrak PKWT/PKWTT"><i class="fas fa-file-signature"></i> Kontrak</a>
+                                        <?php if ($is_super_hrd): ?>
+                                            <form action="index.php?page=admin_hrd&tab=employees&action=delete_employee" method="POST" onsubmit="return confirm('Hapus data karyawan ini?')">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="id" value="<?= (int)$er['id'] ?>">
+                                                <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus"><i class="fas fa-trash"></i></button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </div>
+                                </td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+        </section>
+
+        <!-- Employee Add/Edit Modal -->
+        <div id="employeeModal" class="fixed inset-0 z-[1050] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+            <div class="ui-card max-h-[92vh] w-full max-w-3xl overflow-y-auto p-5 sm:p-6">
+                <div class="mb-4 flex items-start justify-between gap-3">
+                    <div>
+                        <h3 id="empModalTitle" class="m-0 text-lg font-bold">Tambah Data Karyawan &amp; Gaji</h3>
+                        <p class="m-0 mt-0.5 text-xs text-muted-foreground">Data ini langsung terhubung ke pembuatan kontrak PKWT/PKWTT, absensi, dan kasbon.</p>
+                    </div>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="document.getElementById('employeeModal').style.display='none'">&times;</button>
+                </div>
+                <form action="index.php?page=admin_hrd&tab=employees&action=save_employee" method="POST" class="grid gap-3.5">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="id" id="emId" value="0">
+
+                    <div class="rounded-md border border-solid border-primary/30 bg-primary-soft/40 p-3">
+                        <span class="mb-1 block text-xs font-bold text-primary">Isi Cepat Jabatan dari Template Jobdesk (opsional)</span>
+                        <select id="emJobdeskPicker" class="form-control" onchange="applyEmpJobdesk(this.value)">
+                            <option value="">-- Pilih template (Finance, Kolektor, Teknisi, NOC, Maintenance, CS) --</option>
+                            <?php foreach ($hrd_jd_list as $jd): ?>
+                                <option value="<?= (int)$jd['id'] ?>"><?= htmlspecialchars($jd['name']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Kode Karyawan (auto)</span>
+                            <input type="text" name="employee_code" id="emCode" class="form-control font-mono" placeholder="Otomatis EMP-XXX">
+                        </label>
+                        <label class="block sm:col-span-2">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Tautkan Akun Login (opsional)</span>
+                            <select name="user_id" id="emUserId" class="form-control">
+                                <option value="">-- Tanpa akun login --</option>
+                                <?php foreach ($all_emp_users as $eu): ?>
+                                    <option value="<?= (int)$eu['id'] ?>"><?= htmlspecialchars($eu['name']) ?> (<?= htmlspecialchars($eu['username']) ?> · <?= htmlspecialchars($eu['role']) ?>)</option>
+                                <?php endforeach; ?>
+                            </select>
+                        </label>
+                    </div>
+
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Nama Lengkap (sesuai KTP) *</span>
+                            <input type="text" name="full_name" id="emName" class="form-control" required>
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">NIK KTP</span>
+                            <input type="text" name="nik" id="emNik" class="form-control font-mono" maxlength="32">
+                        </label>
+                    </div>
+
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Tempat Lahir</span>
+                            <input type="text" name="birth_place" id="emBirthPlace" class="form-control">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal Lahir</span>
+                            <input type="date" name="birth_date" id="emBirthDate" class="form-control">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Jenis Kelamin</span>
+                            <select name="gender" id="emGender" class="form-control">
+                                <option value="Laki-laki">Laki-laki</option>
+                                <option value="Perempuan">Perempuan</option>
+                            </select>
+                        </label>
+                    </div>
+
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">No. HP / WhatsApp</span>
+                            <input type="text" name="phone" id="emPhone" class="form-control">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Alamat Sesuai KTP</span>
+                            <input type="text" name="address" id="emAddress" class="form-control">
+                        </label>
+                    </div>
+
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Jabatan *</span>
+                            <input type="text" name="job_title" id="emJobTitle" class="form-control" required placeholder="Finance / Teknisi / NOC">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Divisi / Departemen</span>
+                            <input type="text" name="department" id="emDept" class="form-control">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Lokasi Penempatan</span>
+                            <input type="text" name="work_location" id="emLocation" class="form-control" value="<?= htmlspecialchars($site_co_emp) ?>">
+                        </label>
+                    </div>
+
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal Bergabung</span>
+                            <input type="date" name="join_date" id="emJoinDate" class="form-control" value="<?= date('Y-m-d') ?>">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Status Kerja</span>
+                            <select name="employment_status" id="emStatus" class="form-control">
+                                <option value="Aktif">Aktif</option>
+                                <option value="Cuti/Nonaktif">Cuti/Nonaktif</option>
+                                <option value="Resign">Resign</option>
+                            </select>
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Sistem Hari Kerja</span>
+                            <select name="work_days_system" id="emWorkDays" class="form-control">
+                                <option value="6">6 hari (Senin–Sabtu, ÷ 25)</option>
+                                <option value="5">5 hari (Senin–Jumat, ÷ 21)</option>
+                            </select>
+                        </label>
+                    </div>
+
+                    <div class="rounded-md border border-solid border-border bg-muted/30 p-3.5">
+                        <div class="mb-2 text-xs font-bold text-foreground">Struktur Gaji &amp; Tunjangan</div>
+                        <div class="grid gap-3 sm:grid-cols-3">
+                            <label class="block">
+                                <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Gaji Pokok / Bulan (Rp)</span>
+                                <input type="number" name="base_salary" id="emBase" class="form-control font-bold tabular-nums" min="0" step="1000" value="0">
+                            </label>
+                            <label class="block">
+                                <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Tunjangan Tetap / Bulan (Rp)</span>
+                                <input type="number" name="fixed_allowances" id="emAllow" class="form-control tabular-nums" min="0" step="1000" value="0">
+                            </label>
+                            <label class="block">
+                                <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Rincian Tunjangan Tetap</span>
+                                <input type="text" name="allowance_detail" id="emAllowDetail" class="form-control" placeholder="Tunjangan jabatan, pulsa">
+                            </label>
+                        </div>
+                        <div class="mt-3 grid gap-3 sm:grid-cols-3">
+                            <label class="block">
+                                <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Uang Makan / Hari Hadir (Rp)</span>
+                                <input type="number" name="meal_allowance_daily" id="emMeal" class="form-control tabular-nums" min="0" step="500" value="0">
+                            </label>
+                            <label class="block">
+                                <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Uang Transport / Hari Hadir (Rp)</span>
+                                <input type="number" name="transport_allowance_daily" id="emTrans" class="form-control tabular-nums" min="0" step="500" value="0">
+                            </label>
+                            <label class="block">
+                                <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Tanggal Pembayaran Gaji</span>
+                                <select name="pay_day" id="emPayDay" class="form-control">
+                                    <?php foreach ([1, 5, 10, 15, 20, 25, 26, 27, 28, 30] as $pd): ?>
+                                        <option value="<?= $pd ?>" <?= $pd === 25 ? 'selected' : '' ?>>Tanggal <?= $pd ?></option>
+                                    <?php endforeach; ?>
+                                    <option value="31">Akhir bulan</option>
+                                </select>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Nama Bank Gaji</span>
+                            <input type="text" name="bank_name" id="emBank" class="form-control" placeholder="BCA / BRI / Mandiri">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Nomor Rekening</span>
+                            <input type="text" name="bank_account" id="emBankAcc" class="form-control font-mono">
+                        </label>
+                    </div>
+
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Catatan</span>
+                        <textarea name="notes" id="emNotes" rows="2" class="form-control"></textarea>
+                    </label>
+
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('employeeModal').style.display='none'">Batal</button>
+                        <button type="submit" class="ui-btn ui-btn-primary"><i class="fas fa-save"></i> Simpan Data Karyawan</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        <script>
+        const HRD_EMP_JDS = <?= json_encode($hrd_jd_list, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
+        function applyEmpJobdesk(jid) {
+            const jd = HRD_EMP_JDS.find(i => String(i.id) === String(jid));
+            if (!jd) return;
+            document.getElementById('emJobTitle').value = jd.job_title || '';
+            document.getElementById('emDept').value = jd.department || '';
+            document.getElementById('emWorkDays').value = String(jd.work_days_system) === '5' ? '5' : '6';
+        }
+        function openEmployeeModal(data) {
+            const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+            set('emJobdeskPicker', '');
+            if (data) {
+                document.getElementById('empModalTitle').textContent = 'Edit Data Karyawan — ' + (data.full_name || '');
+                set('emId', data.id || 0);
+                set('emCode', data.employee_code || '');
+                set('emUserId', data.user_id || '');
+                set('emName', data.full_name || '');
+                set('emNik', data.nik || '');
+                set('emBirthPlace', data.birth_place || '');
+                set('emBirthDate', data.birth_date || '');
+                set('emGender', data.gender || 'Laki-laki');
+                set('emPhone', data.phone || '');
+                set('emAddress', data.address || '');
+                set('emJobTitle', data.job_title || '');
+                set('emDept', data.department || '');
+                set('emLocation', data.work_location || '');
+                set('emJoinDate', data.join_date || '<?= date('Y-m-d') ?>');
+                set('emStatus', data.employment_status || 'Aktif');
+                set('emWorkDays', String(data.work_days_system || 6) === '5' ? '5' : '6');
+                set('emBase', data.base_salary ?? 0);
+                set('emAllow', data.fixed_allowances ?? 0);
+                set('emAllowDetail', data.allowance_detail || '');
+                set('emMeal', data.meal_allowance_daily ?? 0);
+                set('emTrans', data.transport_allowance_daily ?? 0);
+                set('emPayDay', data.pay_day || 25);
+                set('emBank', data.bank_name || '');
+                set('emBankAcc', data.bank_account || '');
+                set('emNotes', data.notes || '');
+            } else {
+                document.getElementById('empModalTitle').textContent = 'Tambah Data Karyawan & Gaji';
+                set('emId', 0); set('emCode', ''); set('emUserId', ''); set('emName', '');
+                set('emNik', ''); set('emBirthPlace', ''); set('emBirthDate', ''); set('emGender', 'Laki-laki');
+                set('emPhone', ''); set('emAddress', ''); set('emJobTitle', ''); set('emDept', '');
+                set('emLocation', <?= json_encode($site_co_emp) ?>); set('emJoinDate', '<?= date('Y-m-d') ?>');
+                set('emStatus', 'Aktif'); set('emWorkDays', '6'); set('emBase', 0); set('emAllow', 0);
+                set('emAllowDetail', ''); set('emMeal', 0); set('emTrans', 0); set('emPayDay', 25);
+                set('emBank', ''); set('emBankAcc', ''); set('emNotes', '');
+            }
+            document.getElementById('employeeModal').style.display = 'flex';
+        }
+        </script>
+
+    <?php elseif ($tab === 'kasbon'): ?>
+        <?php
+            $kb_employees = hrd_employees_list($db, $tenant_id);
+            $kb_filter = trim((string)($_GET['status'] ?? ''));
+            $cash_accs_kb = [];
+            try {
+                if (function_exists('cash_accounts_ensure')) cash_accounts_ensure($db, $tenant_id);
+                $cash_accs_kb = $db->query("SELECT id, name, type FROM cash_accounts WHERE tenant_id = $tenant_id AND is_active = 1 ORDER BY is_default DESC, name ASC")->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Exception $e) {}
+
+            $kb_sql = "
+                SELECT k.*, e.job_title, e.base_salary, e.fixed_allowances, ca.name AS account_name
+                FROM hrd_cash_advances k
+                LEFT JOIN hrd_employees e ON e.id = k.employee_id
+                LEFT JOIN cash_accounts ca ON ca.id = k.payment_account_id
+                WHERE k.tenant_id = ?
+            ";
+            $kb_params = [$tenant_id];
+            if (in_array($kb_filter, ['Menunggu', 'Disetujui', 'Dicairkan', 'Lunas', 'Ditolak'], true)) {
+                $kb_sql .= " AND k.status = ?";
+                $kb_params[] = $kb_filter;
+            }
+            $kb_sql .= " ORDER BY CASE k.status WHEN 'Menunggu' THEN 0 WHEN 'Disetujui' THEN 1 WHEN 'Dicairkan' THEN 2 WHEN 'Lunas' THEN 3 ELSE 4 END, k.request_date DESC, k.id DESC LIMIT 200";
+            $st_kbl = $db->prepare($kb_sql);
+            $st_kbl->execute($kb_params);
+            $kasbon_rows = $st_kbl->fetchAll(PDO::FETCH_ASSOC);
+
+            $kb_reps = [];
+            if (!empty($kasbon_rows)) {
+                $kids = array_map('intval', array_column($kasbon_rows, 'id'));
+                $kph = implode(',', array_fill(0, count($kids), '?'));
+                $st_kr = $db->prepare("SELECT * FROM hrd_cash_advance_repayments WHERE tenant_id = ? AND cash_advance_id IN ($kph) ORDER BY payment_date DESC, id DESC");
+                $st_kr->execute(array_merge([$tenant_id], $kids));
+                foreach ($st_kr->fetchAll(PDO::FETCH_ASSOC) as $kr) {
+                    $kb_reps[(int)$kr['cash_advance_id']][] = $kr;
+                }
+            }
+
+            $m_like_kb = date('Y-m') . '%';
+            $kb_kpi_rem = (float)$db->query("SELECT COALESCE(SUM(remaining_amount), 0) FROM hrd_cash_advances WHERE tenant_id = $tenant_id AND status = 'Dicairkan'")->fetchColumn();
+            $kb_kpi_wait = (int)$db->query("SELECT COUNT(*) FROM hrd_cash_advances WHERE tenant_id = $tenant_id AND status = 'Menunggu'")->fetchColumn();
+            $kb_kpi_disb_m = (float)$db->query("SELECT COALESCE(SUM(amount), 0) FROM hrd_cash_advances WHERE tenant_id = $tenant_id AND status IN ('Dicairkan','Lunas') AND disbursed_at LIKE '$m_like_kb'")->fetchColumn();
+            $kb_kpi_rep_m = (float)$db->query("SELECT COALESCE(SUM(amount), 0) FROM hrd_cash_advance_repayments WHERE tenant_id = $tenant_id AND payment_date LIKE '$m_like_kb'")->fetchColumn();
+            $kb_rp = fn($n): string => 'Rp ' . number_format((float)$n, 0, ',', '.');
+            $auto_new_emp = intval($_GET['new_emp'] ?? 0);
+        ?>
+        <?php if (in_array($_GET['msg'] ?? '', ['kasbon_created','kasbon_approved','kasbon_disbursed','kasbon_repaid','kasbon_paid_off','kasbon_rejected','deleted'], true)):
+            $kmsgs = [
+                'kasbon_created' => 'Pengajuan kasbon berhasil dicatat.',
+                'kasbon_approved' => 'Kasbon disetujui, siap dicairkan.',
+                'kasbon_disbursed' => 'Kasbon berhasil dicairkan dan status aktif berjalan.',
+                'kasbon_repaid' => 'Cicilan kasbon berhasil dicatat.',
+                'kasbon_paid_off' => 'Cicilan terakhir dicatat — kasbon dinyatakan LUNAS.',
+                'kasbon_rejected' => 'Pengajuan kasbon ditolak.',
+                'deleted' => 'Data kasbon berhasil dihapus.',
+            ];
+        ?>
+            <div class="ui-card mb-5 p-4 text-sm"><span class="font-semibold text-signal">Berhasil.</span> <?= htmlspecialchars($kmsgs[$_GET['msg']]) ?></div>
+        <?php endif; ?>
+
+        <div class="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Total Sisa Kasbon Aktif</div>
+                <div class="mt-1 text-xl font-extrabold tabular-nums text-danger"><?= $kb_rp($kb_kpi_rem) ?></div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Menunggu Persetujuan</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-accent-ink"><?= $kb_kpi_wait ?></div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Dicairkan Bulan Ini</div>
+                <div class="mt-1 text-xl font-extrabold tabular-nums"><?= $kb_rp($kb_kpi_disb_m) ?></div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Cicilan Masuk Bulan Ini</div>
+                <div class="mt-1 text-xl font-extrabold tabular-nums text-signal"><?= $kb_rp($kb_kpi_rep_m) ?></div>
+            </div>
+        </div>
+
+        <section class="ui-card overflow-hidden">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-solid border-border px-4 py-3 sm:px-5">
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <?php foreach (['' => 'Semua', 'Menunggu' => 'Menunggu', 'Disetujui' => 'Disetujui', 'Dicairkan' => 'Aktif', 'Lunas' => 'Lunas', 'Ditolak' => 'Ditolak'] as $fk => $fl): ?>
+                        <a href="index.php?page=admin_hrd&tab=kasbon<?= $fk !== '' ? '&status=' . urlencode($fk) : '' ?>" class="ui-btn ui-btn-sm <?= $kb_filter === $fk ? 'ui-btn-primary' : 'ui-btn-outline' ?>"><?= $fl ?></a>
+                    <?php endforeach; ?>
+                </div>
+                <button type="button" onclick="openKasbonModal(0)" class="ui-btn ui-btn-primary"><i class="fas fa-plus"></i> Catat Kasbon Baru</button>
+            </div>
+
+            <?php if (empty($kasbon_rows)): ?>
+                <div class="px-5 py-10 text-center text-sm text-muted-foreground">Belum ada catatan kasbon karyawan.</div>
+            <?php else: ?>
+                <div class="overflow-x-auto">
+                    <table class="w-full border-collapse text-sm">
+                        <thead>
+                            <tr class="text-left text-[11px] font-semibold text-muted-foreground">
+                                <th class="px-4 py-2.5 sm:px-5">Tanggal &amp; Karyawan</th>
+                                <th class="px-3 py-2.5 text-right">Nominal &amp; Cicilan</th>
+                                <th class="px-3 py-2.5">Terbayar &amp; Sisa</th>
+                                <th class="px-3 py-2.5">Keperluan &amp; Sumber Kas</th>
+                                <th class="px-3 py-2.5">Status</th>
+                                <th class="px-4 py-2.5 text-right sm:px-5">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($kasbon_rows as $kb):
+                                $km = hrd_kasbon_status_meta((string)$kb['status']);
+                                $emp_fixed = (float)($kb['base_salary'] ?? 0) + (float)($kb['fixed_allowances'] ?? 0);
+                                $over_50 = ($emp_fixed > 0 && (float)$kb['monthly_deduction'] > ($emp_fixed * 0.5));
+                                $pct_paid = (float)$kb['amount'] > 0 ? min(100, round(((float)$kb['paid_amount'] / (float)$kb['amount']) * 100)) : 0;
+                                $reps = $kb_reps[(int)$kb['id']] ?? [];
+                            ?>
+                            <tr class="border-t border-solid border-border">
+                                <td class="px-4 py-3 sm:px-5">
+                                    <div class="font-semibold"><?= htmlspecialchars($kb['employee_name']) ?></div>
+                                    <div class="text-xs text-muted-foreground"><?= htmlspecialchars($kb['job_title'] ?: 'Karyawan') ?> · <?= date('d/m/Y', strtotime($kb['request_date'])) ?></div>
+                                </td>
+                                <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap">
+                                    <div class="font-extrabold"><?= $kb_rp($kb['amount']) ?></div>
+                                    <div class="text-xs text-muted-foreground"><?= (int)$kb['installment_months'] ?> bln × <?= $kb_rp($kb['monthly_deduction']) ?></div>
+                                    <?php if ($over_50): ?>
+                                        <span class="mt-0.5 inline-block ui-badge ui-badge-danger" title="Melebihi batas 50% upah Pasal 65 PP 36/2021">&gt; 50% Upah</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="px-3 py-3 min-w-[160px] text-xs">
+                                    <div class="flex justify-between tabular-nums">
+                                        <span class="text-signal">Lunas <?= $kb_rp($kb['paid_amount']) ?></span>
+                                        <span class="font-bold <?= (float)$kb['remaining_amount'] > 0 ? 'text-danger' : 'text-muted-foreground' ?>">Sisa <?= $kb_rp($kb['remaining_amount']) ?></span>
+                                    </div>
+                                    <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                        <div class="h-full rounded-full bg-signal" style="width: <?= $pct_paid ?>%;"></div>
+                                    </div>
+                                    <?php if (!empty($reps)): ?>
+                                        <div class="mt-1 text-[10.5px] text-muted-foreground">Terakhir: <?= date('d/m/Y', strtotime($reps[0]['payment_date'])) ?> (<?= htmlspecialchars($reps[0]['method']) ?>)</div>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="px-3 py-3 text-xs max-w-xs">
+                                    <div><?= htmlspecialchars($kb['reason']) ?></div>
+                                    <?php if (!empty($kb['account_name'])): ?>
+                                        <div class="mt-0.5 text-muted-foreground">Kas: <?= htmlspecialchars($kb['account_name']) ?></div>
+                                    <?php endif; ?>
+                                    <?php if ($kb['status'] === 'Ditolak' && !empty($kb['reject_reason'])): ?>
+                                        <div class="mt-0.5 text-danger">Tolak: <?= htmlspecialchars($kb['reject_reason']) ?></div>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="px-3 py-3 whitespace-nowrap">
+                                    <span class="ui-badge <?= $km['badge'] ?>"><?= htmlspecialchars($km['label']) ?></span>
+                                </td>
+                                <td class="px-4 py-3 sm:px-5">
+                                    <div class="flex flex-wrap justify-end gap-1">
+                                        <?php if ($kb['status'] === 'Menunggu'): ?>
+                                            <form action="index.php?page=admin_hrd&tab=kasbon&action=approve_kasbon" method="POST">
+                                                <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$kb['id'] ?>">
+                                                <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline">Setujui</button>
+                                            </form>
+                                        <?php endif; ?>
+                                        <?php if (in_array($kb['status'], ['Menunggu', 'Disetujui'], true)): ?>
+                                            <button type="button" onclick='openDisburseKasbonModal(<?= json_encode(["id" => (int)$kb["id"], "name" => $kb["employee_name"], "amount" => (float)$kb["amount"]], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-primary">Cairkan</button>
+                                            <button type="button" onclick='openRejectKasbonModal(<?= json_encode(["id" => (int)$kb["id"], "name" => $kb["employee_name"]], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline text-danger">Tolak</button>
+                                        <?php elseif ($kb['status'] === 'Dicairkan'): ?>
+                                            <button type="button" onclick='openRepayKasbonModal(<?= json_encode(["id" => (int)$kb["id"], "name" => $kb["employee_name"], "remaining" => (float)$kb["remaining_amount"], "suggested" => min((float)$kb["monthly_deduction"], (float)$kb["remaining_amount"])], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-primary">Catat Cicilan</button>
+                                        <?php endif; ?>
+                                        <?php if ($is_super_hrd): ?>
+                                            <form action="index.php?page=admin_hrd&tab=kasbon&action=delete_kasbon" method="POST" onsubmit="return confirm('Hapus catatan kasbon ini?')">
+                                                <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$kb['id'] ?>">
+                                                <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus"><i class="fas fa-trash"></i></button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </div>
+                                </td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+        </section>
+
+        <!-- Create Kasbon Modal -->
+        <div id="kasbonModal" class="fixed inset-0 z-[1050] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+            <div class="ui-card w-full max-w-lg p-5 sm:p-6">
+                <div class="mb-4 flex items-start justify-between">
+                    <h3 class="m-0 text-lg font-bold">Catat Kasbon Karyawan</h3>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="document.getElementById('kasbonModal').style.display='none'">&times;</button>
+                </div>
+                <form action="index.php?page=admin_hrd&tab=kasbon&action=create_kasbon" method="POST" class="grid gap-3">
+                    <?= csrf_field() ?>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Karyawan *</span>
+                        <select name="employee_id" id="kbEmpId" class="form-control" required onchange="updateKasbonPreview()">
+                            <option value="">-- Pilih Karyawan --</option>
+                            <?php foreach ($kb_employees as $ke): ?>
+                                <option value="<?= (int)$ke['id'] ?>" data-wage="<?= (float)$ke['total_fixed_wage'] ?>"><?= htmlspecialchars($ke['full_name']) ?> (<?= htmlspecialchars($ke['job_title']) ?> · Upah Rp <?= number_format((float)$ke['total_fixed_wage'], 0, ',', '.') ?>)</option>
+                            <?php endforeach; ?>
+                        </select>
+                    </label>
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal</span>
+                            <input type="date" name="request_date" class="form-control" value="<?= date('Y-m-d') ?>" required>
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Nominal (Rp) *</span>
+                            <input type="number" name="amount" id="kbAmount" class="form-control font-bold tabular-nums" min="1000" step="1000" required oninput="updateKasbonPreview()">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Tenor (Bulan)</span>
+                            <input type="number" name="installment_months" id="kbTenor" class="form-control tabular-nums" min="1" max="24" value="1" oninput="updateKasbonPreview()">
+                        </label>
+                    </div>
+                    <div id="kbPreviewBox" class="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">Pilih karyawan dan nominal untuk melihat simulasi cicilan per bulan.</div>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Keperluan *</span>
+                        <textarea name="reason" rows="2" class="form-control" required placeholder="Alasan / keperluan kasbon"></textarea>
+                    </label>
+                    <div class="rounded-md border border-solid border-border bg-muted/30 p-3">
+                        <label class="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                            <input type="checkbox" name="disburse_now" id="kbDisbNow" value="1" checked onchange="document.getElementById('kbDisbOpts').style.display = this.checked ? 'grid' : 'none'">
+                            <span>Langsung cairkan sekarang</span>
+                        </label>
+                        <div id="kbDisbOpts" class="mt-2 grid gap-2 sm:grid-cols-2">
+                            <select name="payment_account_id" class="form-control text-xs">
+                                <?php foreach ($cash_accs_kb as $ca): ?>
+                                    <option value="<?= (int)$ca['id'] ?>"><?= htmlspecialchars($ca['name']) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <label class="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+                                <input type="checkbox" name="record_expense" value="1" checked> Catat ke Pengeluaran
+                            </label>
+                        </div>
+                    </div>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('kasbonModal').style.display='none'">Batal</button>
+                        <button type="submit" class="ui-btn ui-btn-primary"><i class="fas fa-save"></i> Simpan Kasbon</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Disburse Kasbon Modal -->
+        <div id="disburseKasbonModal" class="fixed inset-0 z-[1050] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+            <div class="ui-card w-full max-w-md p-5">
+                <h3 class="m-0 mb-1 text-lg font-bold">Cairkan Kasbon</h3>
+                <p id="disbKbInfo" class="m-0 mb-3 text-xs text-muted-foreground"></p>
+                <form action="index.php?page=admin_hrd&tab=kasbon&action=disburse_kasbon" method="POST" class="grid gap-3">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="id" id="disbKbId" value="0">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal Pencairan</span>
+                        <input type="date" name="disburse_date" class="form-control" value="<?= date('Y-m-d') ?>" required>
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Sumber Akun Kas / Bank</span>
+                        <select name="account_id" class="form-control">
+                            <?php foreach ($cash_accs_kb as $ca): ?>
+                                <option value="<?= (int)$ca['id'] ?>"><?= htmlspecialchars($ca['name']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </label>
+                    <label class="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                        <input type="checkbox" name="record_expense" value="1" checked> Catat kas keluar otomatis di Pengeluaran (Kasbon Karyawan)
+                    </label>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('disburseKasbonModal').style.display='none'">Batal</button>
+                        <button type="submit" class="ui-btn ui-btn-primary">Konfirmasi Pencairan</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Repay Kasbon Modal -->
+        <div id="repayKasbonModal" class="fixed inset-0 z-[1050] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+            <div class="ui-card w-full max-w-md p-5">
+                <h3 class="m-0 mb-1 text-lg font-bold">Catat Cicilan / Potong Gaji</h3>
+                <p id="repKbInfo" class="m-0 mb-3 text-xs text-muted-foreground"></p>
+                <form action="index.php?page=admin_hrd&tab=kasbon&action=repay_kasbon" method="POST" class="grid gap-3">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="id" id="repKbId" value="0">
+                    <div class="grid grid-cols-2 gap-3">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal Bayar</span>
+                            <input type="date" name="payment_date" class="form-control" value="<?= date('Y-m-d') ?>" required>
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Periode Gaji</span>
+                            <input type="month" name="period_ym" class="form-control" value="<?= date('Y-m') ?>">
+                        </label>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Nominal Cicilan (Rp)</span>
+                            <input type="number" name="amount" id="repKbAmount" class="form-control font-bold tabular-nums" min="1" step="1000" required>
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Metode</span>
+                            <select name="method" class="form-control">
+                                <option value="Potong Gaji">Potong Gaji</option>
+                                <option value="Bayar Tunai">Bayar Tunai</option>
+                                <option value="Transfer">Transfer</option>
+                            </select>
+                        </label>
+                    </div>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Catatan (opsional)</span>
+                        <input type="text" name="notes" class="form-control" placeholder="Contoh: Potong gaji bulan ini">
+                    </label>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('repayKasbonModal').style.display='none'">Batal</button>
+                        <button type="submit" class="ui-btn ui-btn-primary">Simpan Cicilan</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Reject Kasbon Modal -->
+        <div id="rejectKasbonModal" class="fixed inset-0 z-[1050] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+            <div class="ui-card w-full max-w-md p-5">
+                <h3 class="m-0 mb-1 text-lg font-bold text-danger">Tolak Pengajuan Kasbon</h3>
+                <p id="rejKbInfo" class="m-0 mb-3 text-xs text-muted-foreground"></p>
+                <form action="index.php?page=admin_hrd&tab=kasbon&action=reject_kasbon" method="POST" class="grid gap-3">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="id" id="rejKbId" value="0">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Alasan Penolakan *</span>
+                        <textarea name="reject_reason" rows="3" class="form-control" required></textarea>
+                    </label>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('rejectKasbonModal').style.display='none'">Batal</button>
+                        <button type="submit" class="ui-btn ui-btn-primary">Konfirmasi Tolak</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <script>
+        function openKasbonModal(empId) {
+            document.getElementById('kbEmpId').value = empId > 0 ? String(empId) : '';
+            document.getElementById('kbAmount').value = '';
+            document.getElementById('kbTenor').value = '1';
+            updateKasbonPreview();
+            document.getElementById('kasbonModal').style.display = 'flex';
+        }
+        function updateKasbonPreview() {
+            const sel = document.getElementById('kbEmpId');
+            const opt = sel && sel.options[sel.selectedIndex];
+            const wage = parseFloat(opt && opt.dataset ? opt.dataset.wage : 0) || 0;
+            const amt = parseFloat(document.getElementById('kbAmount').value) || 0;
+            const tenor = Math.max(1, parseInt(document.getElementById('kbTenor').value, 10) || 1);
+            const box = document.getElementById('kbPreviewBox');
+            if (!amt || !box) { if (box) box.textContent = 'Pilih karyawan dan nominal untuk melihat simulasi cicilan per bulan.'; return; }
+            const cicil = Math.ceil(amt / tenor);
+            let txt = 'Estimasi cicilan: <strong>Rp ' + new Intl.NumberFormat('id-ID').format(cicil) + ' / bulan</strong> (' + tenor + 'x).';
+            if (wage > 0) {
+                const max50 = Math.round(wage * 0.5);
+                if (cicil > max50) {
+                    txt += ' <span class="text-danger font-bold">Melebihi batas 50% upah Pasal 65 PP 36/2021 (maks Rp ' + new Intl.NumberFormat('id-ID').format(max50) + '/bln)!</span>';
+                } else {
+                    txt += ' <span class="text-signal font-semibold">Aman (&le; 50% upah tetap).</span>';
+                }
+            }
+            box.innerHTML = txt;
+        }
+        function openDisburseKasbonModal(info) {
+            document.getElementById('disbKbId').value = info.id;
+            document.getElementById('disbKbInfo').textContent = info.name + ' · Rp ' + new Intl.NumberFormat('id-ID').format(info.amount);
+            document.getElementById('disburseKasbonModal').style.display = 'flex';
+        }
+        function openRepayKasbonModal(info) {
+            document.getElementById('repKbId').value = info.id;
+            document.getElementById('repKbAmount').value = Math.round(info.suggested);
+            document.getElementById('repKbAmount').max = Math.round(info.remaining);
+            document.getElementById('repKbInfo').textContent = info.name + ' · Sisa kasbon: Rp ' + new Intl.NumberFormat('id-ID').format(info.remaining);
+            document.getElementById('repayKasbonModal').style.display = 'flex';
+        }
+        function openRejectKasbonModal(info) {
+            document.getElementById('rejKbId').value = info.id;
+            document.getElementById('rejKbInfo').textContent = 'Atas nama: ' + info.name;
+            document.getElementById('rejectKasbonModal').style.display = 'flex';
+        }
+        (function () {
+            const ne = <?= (int)$auto_new_emp ?>;
+            if (ne > 0) openKasbonModal(ne);
+        })();
+        </script>
+
+    <?php elseif ($tab === 'attendance'): ?>
         <?php
             $att_from = preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['date_from'] ?? '') ? $_GET['date_from'] : date('Y-m-01');
             $att_to = preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['date_to'] ?? '') ? $_GET['date_to'] : date('Y-m-d');
@@ -1111,8 +1994,10 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             }
             $site_co = $db->query("SELECT company_address FROM settings WHERE tenant_id = $tenant_id LIMIT 1")->fetchColumn() ?: '';
             $jobdesks = hrd_jobdesks_list($db, $tenant_id);
+            $contract_emp_list = hrd_employees_list($db, $tenant_id);
             $auto_edit_id = intval($_GET['edit_id'] ?? 0);
             $auto_jobdesk_id = intval($_GET['jobdesk_id'] ?? 0);
+            $auto_emp_id = intval($_GET['emp_id'] ?? 0);
         ?>
         <div class="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div class="ui-card p-4">
@@ -1746,9 +2631,36 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
         (function () {
             const editId = <?= (int)$auto_edit_id ?>;
             const jobdeskId = <?= (int)$auto_jobdesk_id ?>;
+            const empId = <?= (int)$auto_emp_id ?>;
+            const empRows = <?= json_encode($contract_emp_list, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
             if (editId > 0) {
                 const found = HRD_CONTRACTS.find(c => parseInt(c.id, 10) === editId);
                 if (found) openContractModal(found);
+            } else if (empId > 0) {
+                const emp = empRows.find(e => parseInt(e.id, 10) === empId);
+                if (emp) {
+                    openContractModal(null);
+                    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+                    set('ctUserId', emp.user_id || '');
+                    set('ctEmpName', emp.full_name || '');
+                    set('ctEmpNik', emp.nik || '');
+                    set('ctBirthPlace', emp.birth_place || '');
+                    set('ctBirthDate', emp.birth_date || '');
+                    set('ctGender', emp.gender || 'Laki-laki');
+                    set('ctPhone', emp.phone || '');
+                    set('ctAddress', emp.address || '');
+                    set('ctJobTitle', emp.job_title || '');
+                    set('ctDept', emp.department || '');
+                    set('ctLocation', emp.work_location || <?= json_encode($site_co) ?>);
+                    set('ctBaseSalary', emp.base_salary ?? 0);
+                    set('ctAllowances', emp.fixed_allowances ?? 0);
+                    set('ctAllowanceDetail', emp.allowance_detail || '');
+                    set('ctMealDaily', emp.meal_allowance_daily ?? 0);
+                    set('ctTransportDaily', emp.transport_allowance_daily ?? 0);
+                    set('ctPayDay', emp.pay_day || 25);
+                    set('ctWorkDaysSys', String(emp.work_days_system || 6) === '5' ? '5' : '6');
+                    onWorkDaysSystemChange();
+                }
             } else if (jobdeskId > 0) {
                 openContractModal(null);
                 document.getElementById('ctJobdeskId').value = String(jobdeskId);

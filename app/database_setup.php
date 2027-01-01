@@ -442,6 +442,80 @@ function run_database_setup($db) {
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT
         );
+
+        CREATE TABLE IF NOT EXISTS hrd_employees (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER DEFAULT 1,
+            user_id INTEGER,
+            employee_code TEXT,
+            full_name TEXT NOT NULL,
+            nik TEXT,
+            birth_place TEXT,
+            birth_date TEXT,
+            gender TEXT DEFAULT 'Laki-laki',
+            phone TEXT,
+            address TEXT,
+            job_title TEXT NOT NULL,
+            department TEXT,
+            work_location TEXT,
+            join_date TEXT,
+            employment_status TEXT DEFAULT 'Aktif',
+            work_days_system INTEGER DEFAULT 6,
+            base_salary REAL DEFAULT 0,
+            fixed_allowances REAL DEFAULT 0,
+            allowance_detail TEXT,
+            meal_allowance_daily REAL DEFAULT 0,
+            transport_allowance_daily REAL DEFAULT 0,
+            pay_day INTEGER DEFAULT 25,
+            bank_name TEXT,
+            bank_account TEXT,
+            notes TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT,
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE SET NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS hrd_cash_advances (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER DEFAULT 1,
+            employee_id INTEGER,
+            user_id INTEGER,
+            employee_name TEXT NOT NULL,
+            request_date TEXT NOT NULL,
+            amount REAL NOT NULL,
+            installment_months INTEGER DEFAULT 1,
+            monthly_deduction REAL NOT NULL,
+            paid_amount REAL DEFAULT 0,
+            remaining_amount REAL NOT NULL,
+            reason TEXT NOT NULL,
+            status TEXT DEFAULT 'Menunggu',
+            disbursed_at TEXT,
+            payment_account_id INTEGER,
+            expense_id INTEGER,
+            approved_by INTEGER,
+            approved_at TEXT,
+            reject_reason TEXT,
+            notes TEXT,
+            created_by INTEGER,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT,
+            FOREIGN KEY(employee_id) REFERENCES hrd_employees(id) ON DELETE SET NULL,
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE SET NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS hrd_cash_advance_repayments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER DEFAULT 1,
+            cash_advance_id INTEGER NOT NULL,
+            payment_date TEXT NOT NULL,
+            amount REAL NOT NULL,
+            method TEXT DEFAULT 'Potong Gaji',
+            period_ym TEXT,
+            notes TEXT,
+            recorded_by INTEGER,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(cash_advance_id) REFERENCES hrd_cash_advances(id) ON DELETE CASCADE
+        );
     ");
 
     // Partner PKS Contracts (Komdigi Salam T3 Compliance)
@@ -660,6 +734,11 @@ function run_database_setup($db) {
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_reimb_user ON hrd_reimbursements(user_id, created_at)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_leave_tenant_status ON hrd_leave_requests(tenant_id, status, start_date)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_leave_user ON hrd_leave_requests(user_id, start_date)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_emp_tenant_status ON hrd_employees(tenant_id, employment_status)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_emp_tenant_user ON hrd_employees(tenant_id, user_id)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_ca_tenant_status ON hrd_cash_advances(tenant_id, status, request_date)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_ca_emp ON hrd_cash_advances(employee_id, status)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_carep_ca ON hrd_cash_advance_repayments(cash_advance_id, payment_date)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_partner_pks_tenant_partner ON partner_pks_contracts(tenant_id, partner_customer_id)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_partner_pks_tenant_status ON partner_pks_contracts(tenant_id, status, end_date)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_fin_capex_tenant_area ON fin_capex_items(tenant_id, area, purchase_date)");
@@ -681,9 +760,9 @@ function run_database_setup($db) {
     $check_settings = $db->query("SELECT COUNT(*) FROM settings")->fetchColumn();
     if ($check_settings == 0) {
         $db->exec("INSERT INTO settings (id, company_name, company_tagline, company_address, wa_template, landing_hero_title, landing_hero_text, db_version) 
-                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 45)");
+                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 46)");
     } else {
-        $db->exec("UPDATE settings SET db_version = 45 WHERE id = 1");
+        $db->exec("UPDATE settings SET db_version = 46 WHERE id = 1");
     }
 
     // Default Users

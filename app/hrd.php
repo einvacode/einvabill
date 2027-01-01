@@ -774,3 +774,471 @@ function hrd_jobdesk_delete(PDO $db, int $tenant_id, int $id): void {
         $db->prepare("DELETE FROM hrd_contract_jobdesks WHERE id = ? AND tenant_id = ?")->execute([$id, $tenant_id]);
     } catch (Exception $e) {}
 }
+
+// =====================================================================
+// MASTER DATA KARYAWAN & GAJI (v46)
+// =====================================================================
+
+/** Generate sequential employee code: EMP-001, EMP-002, ... */
+function hrd_employee_next_code(PDO $db, int $tenant_id): string {
+    $max = 0;
+    try {
+        $st = $db->prepare("SELECT employee_code FROM hrd_employees WHERE tenant_id = ? AND employee_code LIKE 'EMP-%'");
+        $st->execute([$tenant_id]);
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $code) {
+            if (preg_match('/^EMP-(\d+)$/i', (string)$code, $m)) {
+                $n = (int)$m[1];
+                if ($n > $max) $max = $n;
+            }
+        }
+    } catch (Exception $e) {}
+    return 'EMP-' . str_pad((string)($max + 1), 3, '0', STR_PAD_LEFT);
+}
+
+/**
+ * Automatically ensure every teknisi/collector user has a linked hrd_employees record,
+ * pulling initial profile and wage values from their latest contract if present.
+ */
+function hrd_employees_sync_from_users(PDO $db, int $tenant_id): void {
+    try {
+        $st = $db->prepare("
+            SELECT u.id, u.name, u.username, u.role, u.area
+            FROM users u
+            WHERE u.tenant_id = ? AND u.role IN ('teknisi', 'collector')
+              AND NOT EXISTS (
+                  SELECT 1 FROM hrd_employees e WHERE e.tenant_id = ? AND e.user_id = u.id
+              )
+            ORDER BY u.id ASC
+        ");
+        $st->execute([$tenant_id, $tenant_id]);
+        $missing = $st->fetchAll(PDO::FETCH_ASSOC);
+        if (empty($missing)) return;
+
+        $ins = $db->prepare("
+            INSERT INTO hrd_employees (
+                tenant_id, user_id, employee_code, full_name, nik, birth_place, birth_date,
+                gender, phone, address, job_title, department, work_location, join_date,
+                employment_status, work_days_system, base_salary, fixed_allowances,
+                allowance_detail, meal_allowance_daily, transport_allowance_daily,
+                pay_day, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Aktif', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ");
+        $now = date('Y-m-d H:i:s');
+        foreach ($missing as $u) {
+            $ct = hrd_employee_active_contract($db, $tenant_id, (int)$u['id']);
+            $role_lbl = $u['role'] === 'collector' ? 'Kolektor / Penagih Lapangan' : 'Teknisi Jaringan & PSB';
+            $dept_lbl = $u['role'] === 'collector' ? 'Penagihan & Keuangan' : 'Operasional Lapangan';
+            $code = hrd_employee_next_code($db, $tenant_id);
+            $ins->execute([
+                $tenant_id,
+                (int)$u['id'],
+                $code,
+                $ct['employee_name'] ?? $u['name'],
+                $ct['employee_nik'] ?? null,
+                $ct['employee_birth_place'] ?? null,
+                $ct['employee_birth_date'] ?? null,
+                $ct['employee_gender'] ?? 'Laki-laki',
+                $ct['employee_phone'] ?? null,
+                $ct['employee_address'] ?? null,
+                ($ct['job_title'] ?? '') !== '' ? $ct['job_title'] : $role_lbl,
+                ($ct['department'] ?? '') !== '' ? $ct['department'] : $dept_lbl,
+                ($ct['work_location'] ?? '') !== '' ? $ct['work_location'] : ($u['area'] ?? ''),
+                ($ct['start_date'] ?? '') !== '' ? $ct['start_date'] : date('Y-m-d'),
+                (int)($ct['work_days_system'] ?? 6) === 5 ? 5 : 6,
+                (float)($ct['base_salary'] ?? 0),
+                (float)($ct['allowances'] ?? 0),
+                $ct['allowance_detail'] ?? '',
+                (float)($ct['meal_allowance_daily'] ?? 0),
+                (float)($ct['transport_allowance_daily'] ?? 0),
+                (int)($ct['pay_day'] ?? 25) ?: 25,
+                $now,
+                $now,
+            ]);
+        }
+    } catch (Exception $e) {}
+}
+
+/** Find linked employee record by login user_id. */
+function hrd_employee_find_by_user(PDO $db, int $tenant_id, int $user_id): ?array {
+    if ($user_id <= 0) return null;
+    try {
+        hrd_employees_sync_from_users($db, $tenant_id);
+        $st = $db->prepare("SELECT * FROM hrd_employees WHERE tenant_id = ? AND user_id = ? LIMIT 1");
+        $st->execute([$tenant_id, $user_id]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        return $row ?: null;
+    } catch (Exception $e) {
+        return null;
+    }
+}
+
+/** List all employees for a tenant with live kasbon & active contract summaries. */
+function hrd_employees_list(PDO $db, int $tenant_id, string $status_filter = ''): array {
+    hrd_employees_sync_from_users($db, $tenant_id);
+    try {
+        $sql = "
+            SELECT e.*, u.username, u.role AS user_role
+            FROM hrd_employees e
+            LEFT JOIN users u ON u.id = e.user_id
+            WHERE e.tenant_id = ?
+        ";
+        $params = [$tenant_id];
+        if (in_array($status_filter, ['Aktif', 'Cuti/Nonaktif', 'Resign'], true)) {
+            $sql .= " AND e.employment_status = ?";
+            $params[] = $status_filter;
+        }
+        $sql .= " ORDER BY CASE e.employment_status WHEN 'Aktif' THEN 0 WHEN 'Cuti/Nonaktif' THEN 1 ELSE 2 END, e.full_name ASC";
+        $st = $db->prepare($sql);
+        $st->execute($params);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+
+        foreach ($rows as &$r) {
+            $ks = hrd_kasbon_employee_summary($db, $tenant_id, (int)$r['id'], !empty($r['user_id']) ? (int)$r['user_id'] : null);
+            $r['active_kasbon_count'] = $ks['active_count'];
+            $r['active_kasbon_remaining'] = $ks['total_remaining'];
+            $r['active_kasbon_monthly'] = $ks['monthly_deduction'];
+            $r['pending_kasbon_count'] = $ks['pending_count'];
+            $r['total_fixed_wage'] = (float)$r['base_salary'] + (float)$r['fixed_allowances'];
+            $r['net_salary_est'] = max(0.0, $r['total_fixed_wage'] - $ks['monthly_deduction']);
+            $r['active_contract'] = !empty($r['user_id']) ? hrd_employee_active_contract($db, $tenant_id, (int)$r['user_id']) : null;
+        }
+        unset($r);
+        return $rows;
+    } catch (Exception $e) {
+        return [];
+    }
+}
+
+/** Save (create or update) an employee record in hrd_employees. */
+function hrd_employee_save(PDO $db, int $tenant_id, array $post): array {
+    $id = max(0, intval($post['id'] ?? 0));
+    $full_name = mb_substr(trim((string)($post['full_name'] ?? '')), 0, 120);
+    $job_title = mb_substr(trim((string)($post['job_title'] ?? '')), 0, 120);
+    if ($full_name === '' || $job_title === '') {
+        return ['ok' => false, 'error' => 'Nama lengkap dan jabatan karyawan wajib diisi.'];
+    }
+
+    $user_id = !empty($post['user_id']) ? max(0, intval($post['user_id'])) : null;
+    if ($user_id) {
+        $st_u = $db->prepare("SELECT id FROM users WHERE id = ? AND tenant_id = ? LIMIT 1");
+        $st_u->execute([$user_id, $tenant_id]);
+        if (!$st_u->fetchColumn()) $user_id = null;
+        if ($user_id) {
+            $st_dup = $db->prepare("SELECT id FROM hrd_employees WHERE tenant_id = ? AND user_id = ? AND id <> ? LIMIT 1");
+            $st_dup->execute([$tenant_id, $user_id, $id]);
+            if ($st_dup->fetchColumn()) {
+                return ['ok' => false, 'error' => 'Akun login tersebut sudah tertaut ke data karyawan lain.'];
+            }
+        }
+    }
+
+    $emp_code = mb_substr(trim((string)($post['employee_code'] ?? '')), 0, 32);
+    if ($emp_code === '') $emp_code = hrd_employee_next_code($db, $tenant_id);
+
+    $nik = mb_substr(trim((string)($post['nik'] ?? '')), 0, 32);
+    $birth_place = mb_substr(trim((string)($post['birth_place'] ?? '')), 0, 80);
+    $birth_date = trim((string)($post['birth_date'] ?? ''));
+    if ($birth_date !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $birth_date)) $birth_date = '';
+    $gender = in_array($post['gender'] ?? '', ['Laki-laki', 'Perempuan'], true) ? $post['gender'] : 'Laki-laki';
+    $phone = mb_substr(trim((string)($post['phone'] ?? '')), 0, 40);
+    $address = trim((string)($post['address'] ?? ''));
+    $department = mb_substr(trim((string)($post['department'] ?? '')), 0, 100);
+    $work_location = mb_substr(trim((string)($post['work_location'] ?? '')), 0, 150);
+    $join_date = trim((string)($post['join_date'] ?? ''));
+    if ($join_date !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $join_date)) $join_date = date('Y-m-d');
+    $emp_status = in_array($post['employment_status'] ?? '', ['Aktif', 'Cuti/Nonaktif', 'Resign'], true) ? $post['employment_status'] : 'Aktif';
+    $work_days = (intval($post['work_days_system'] ?? 6) === 5) ? 5 : 6;
+    $num = fn($v) => max(0.0, (float)preg_replace('/[^0-9.]/', '', str_replace(',', '.', (string)$v)));
+    $base_salary = $num($post['base_salary'] ?? 0);
+    $fixed_allow = $num($post['fixed_allowances'] ?? 0);
+    $allow_detail = mb_substr(trim((string)($post['allowance_detail'] ?? '')), 0, 200);
+    $meal_daily = $num($post['meal_allowance_daily'] ?? 0);
+    $trans_daily = $num($post['transport_allowance_daily'] ?? 0);
+    $pay_day = max(1, min(31, intval($post['pay_day'] ?? 25)));
+    $bank_name = mb_substr(trim((string)($post['bank_name'] ?? '')), 0, 60);
+    $bank_acc = mb_substr(trim((string)($post['bank_account'] ?? '')), 0, 60);
+    $notes = trim((string)($post['notes'] ?? ''));
+    $now = date('Y-m-d H:i:s');
+
+    try {
+        if ($id > 0) {
+            $chk = $db->prepare("SELECT id FROM hrd_employees WHERE id = ? AND tenant_id = ? LIMIT 1");
+            $chk->execute([$id, $tenant_id]);
+            if (!$chk->fetchColumn()) return ['ok' => false, 'error' => 'Data karyawan tidak ditemukan.'];
+            $db->prepare("
+                UPDATE hrd_employees SET
+                    user_id=?, employee_code=?, full_name=?, nik=?, birth_place=?, birth_date=?,
+                    gender=?, phone=?, address=?, job_title=?, department=?, work_location=?,
+                    join_date=?, employment_status=?, work_days_system=?, base_salary=?,
+                    fixed_allowances=?, allowance_detail=?, meal_allowance_daily=?,
+                    transport_allowance_daily=?, pay_day=?, bank_name=?, bank_account=?,
+                    notes=?, updated_at=?
+                WHERE id=? AND tenant_id=?
+            ")->execute([
+                $user_id, $emp_code, $full_name, $nik, $birth_place, $birth_date ?: null,
+                $gender, $phone, $address, $job_title, $department, $work_location,
+                $join_date ?: null, $emp_status, $work_days, $base_salary,
+                $fixed_allow, $allow_detail, $meal_daily, $trans_daily,
+                $pay_day, $bank_name, $bank_acc, $notes, $now, $id, $tenant_id,
+            ]);
+            return ['ok' => true, 'id' => $id, 'mode' => 'updated'];
+        }
+        $db->prepare("
+            INSERT INTO hrd_employees (
+                tenant_id, user_id, employee_code, full_name, nik, birth_place, birth_date,
+                gender, phone, address, job_title, department, work_location, join_date,
+                employment_status, work_days_system, base_salary, fixed_allowances,
+                allowance_detail, meal_allowance_daily, transport_allowance_daily,
+                pay_day, bank_name, bank_account, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ")->execute([
+            $tenant_id, $user_id, $emp_code, $full_name, $nik, $birth_place, $birth_date ?: null,
+            $gender, $phone, $address, $job_title, $department, $work_location, $join_date ?: date('Y-m-d'),
+            $emp_status, $work_days, $base_salary, $fixed_allow, $allow_detail,
+            $meal_daily, $trans_daily, $pay_day, $bank_name, $bank_acc, $notes, $now, $now,
+        ]);
+        return ['ok' => true, 'id' => (int)$db->lastInsertId(), 'mode' => 'created'];
+    } catch (Exception $e) {
+        return ['ok' => false, 'error' => 'Gagal menyimpan data karyawan: ' . $e->getMessage()];
+    }
+}
+
+/** Delete an employee record. */
+function hrd_employee_delete(PDO $db, int $tenant_id, int $id): void {
+    try {
+        $db->prepare("DELETE FROM hrd_employees WHERE id = ? AND tenant_id = ?")->execute([$id, $tenant_id]);
+    } catch (Exception $e) {}
+}
+
+// =====================================================================
+// KASBON KARYAWAN & CICILAN POTONG GAJI (v46)
+// =====================================================================
+
+/** Badge label & CSS class for kasbon statuses. */
+function hrd_kasbon_status_meta(string $status): array {
+    return [
+        'Menunggu'  => ['label' => 'Menunggu',  'badge' => 'ui-badge-accent'],
+        'Disetujui' => ['label' => 'Disetujui', 'badge' => 'ui-badge-muted'],
+        'Dicairkan' => ['label' => 'Aktif / Dicairkan', 'badge' => 'ui-badge-danger'],
+        'Lunas'     => ['label' => 'Lunas',     'badge' => 'ui-badge-signal'],
+        'Ditolak'   => ['label' => 'Ditolak',   'badge' => 'ui-badge-muted'],
+    ][$status] ?? ['label' => $status, 'badge' => 'ui-badge-muted'];
+}
+
+/** Count pending kasbon requests for sidebar/tab badges. */
+function hrd_pending_kasbon_count(PDO $db, int $tenant_id): int {
+    try {
+        $st = $db->prepare("SELECT COUNT(*) FROM hrd_cash_advances WHERE tenant_id = ? AND status = 'Menunggu'");
+        $st->execute([$tenant_id]);
+        return (int)$st->fetchColumn();
+    } catch (Exception $e) {
+        return 0;
+    }
+}
+
+/** Aggregate active/pending kasbon totals for an employee. */
+function hrd_kasbon_employee_summary(PDO $db, int $tenant_id, ?int $employee_id, ?int $user_id = null): array {
+    $out = ['active_count' => 0, 'total_remaining' => 0.0, 'monthly_deduction' => 0.0, 'pending_count' => 0];
+    $conds = [];
+    $params = [$tenant_id];
+    if ($employee_id && $employee_id > 0) { $conds[] = 'employee_id = ?'; $params[] = $employee_id; }
+    if ($user_id && $user_id > 0) { $conds[] = 'user_id = ?'; $params[] = $user_id; }
+    if (empty($conds)) return $out;
+    try {
+        $st = $db->prepare("
+            SELECT
+                SUM(CASE WHEN status = 'Dicairkan' AND remaining_amount > 0 THEN 1 ELSE 0 END) AS active_cnt,
+                COALESCE(SUM(CASE WHEN status = 'Dicairkan' AND remaining_amount > 0 THEN remaining_amount ELSE 0 END), 0) AS rem_sum,
+                COALESCE(SUM(CASE WHEN status = 'Dicairkan' AND remaining_amount > 0 THEN CASE WHEN monthly_deduction < remaining_amount THEN monthly_deduction ELSE remaining_amount END ELSE 0 END), 0) AS mon_sum,
+                SUM(CASE WHEN status = 'Menunggu' THEN 1 ELSE 0 END) AS pend_cnt
+            FROM hrd_cash_advances
+            WHERE tenant_id = ? AND (" . implode(' OR ', $conds) . ")
+        ");
+        $st->execute($params);
+        $row = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+        $out['active_count'] = (int)($row['active_cnt'] ?? 0);
+        $out['total_remaining'] = (float)($row['rem_sum'] ?? 0);
+        $out['monthly_deduction'] = (float)($row['mon_sum'] ?? 0);
+        $out['pending_count'] = (int)($row['pend_cnt'] ?? 0);
+    } catch (Exception $e) {}
+    return $out;
+}
+
+/** Create a kasbon record; optionally disburse immediately into expenses/cash account. */
+function hrd_kasbon_create(PDO $db, int $tenant_id, array $data, int $actor_id, bool $auto_disburse = false): array {
+    $emp_id = !empty($data['employee_id']) ? max(0, intval($data['employee_id'])) : null;
+    $user_id = !empty($data['user_id']) ? max(0, intval($data['user_id'])) : null;
+    $emp_name = trim((string)($data['employee_name'] ?? ''));
+
+    if ($emp_id) {
+        $st_e = $db->prepare("SELECT id, user_id, full_name FROM hrd_employees WHERE id = ? AND tenant_id = ? LIMIT 1");
+        $st_e->execute([$emp_id, $tenant_id]);
+        $emp = $st_e->fetch(PDO::FETCH_ASSOC);
+        if (!$emp) return ['ok' => false, 'error' => 'Karyawan tidak ditemukan.'];
+        $emp_name = $emp['full_name'];
+        if (!$user_id && !empty($emp['user_id'])) $user_id = (int)$emp['user_id'];
+    } elseif ($user_id) {
+        $emp = hrd_employee_find_by_user($db, $tenant_id, $user_id);
+        if ($emp) {
+            $emp_id = (int)$emp['id'];
+            $emp_name = $emp['full_name'];
+        } else {
+            $st_u = $db->prepare("SELECT name FROM users WHERE id = ? AND tenant_id = ? LIMIT 1");
+            $st_u->execute([$user_id, $tenant_id]);
+            $emp_name = (string)($st_u->fetchColumn() ?: 'Karyawan');
+        }
+    }
+    if ($emp_name === '') return ['ok' => false, 'error' => 'Pilih karyawan terlebih dahulu.'];
+
+    $amount = max(0.0, (float)preg_replace('/[^0-9.]/', '', str_replace(',', '.', (string)($data['amount'] ?? 0))));
+    if ($amount <= 0) return ['ok' => false, 'error' => 'Nominal kasbon wajib lebih dari Rp 0.'];
+
+    $tenor = max(1, min(24, intval($data['installment_months'] ?? 1)));
+    $monthly_deduction = !empty($data['monthly_deduction'])
+        ? max(1.0, min($amount, (float)preg_replace('/[^0-9.]/', '', str_replace(',', '.', (string)$data['monthly_deduction']))))
+        : (float)ceil($amount / $tenor);
+
+    $req_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($data['request_date'] ?? ''))) ? trim((string)$data['request_date']) : date('Y-m-d');
+    $reason = mb_substr(trim((string)($data['reason'] ?? '')), 0, 500);
+    if ($reason === '') return ['ok' => false, 'error' => 'Keperluan / alasan kasbon wajib diisi.'];
+    $notes = mb_substr(trim((string)($data['notes'] ?? '')), 0, 500);
+    $now = date('Y-m-d H:i:s');
+
+    try {
+        $db->prepare("
+            INSERT INTO hrd_cash_advances (
+                tenant_id, employee_id, user_id, employee_name, request_date,
+                amount, installment_months, monthly_deduction, paid_amount, remaining_amount,
+                reason, status, notes, created_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'Menunggu', ?, ?, ?, ?)
+        ")->execute([
+            $tenant_id, $emp_id, $user_id, $emp_name, $req_date,
+            $amount, $tenor, $monthly_deduction, $amount,
+            $reason, $notes, $actor_id, $now, $now,
+        ]);
+        $kasbon_id = (int)$db->lastInsertId();
+
+        if ($auto_disburse) {
+            $dres = hrd_kasbon_disburse($db, $tenant_id, $kasbon_id, $actor_id, [
+                'disburse_date' => $req_date,
+                'account_id' => $data['payment_account_id'] ?? 0,
+                'record_expense' => !empty($data['record_expense']) ? 1 : 0,
+            ]);
+            if (empty($dres['ok'])) return $dres;
+        }
+        return ['ok' => true, 'id' => $kasbon_id];
+    } catch (Exception $e) {
+        return ['ok' => false, 'error' => 'Gagal mencatat kasbon: ' . $e->getMessage()];
+    }
+}
+
+/** Disburse a kasbon (status -> Dicairkan) and optionally record cash outflow in expenses. */
+function hrd_kasbon_disburse(PDO $db, int $tenant_id, int $kasbon_id, int $actor_id, array $post): array {
+    $disburse_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($post['disburse_date'] ?? ''))) ? trim((string)$post['disburse_date']) : date('Y-m-d');
+    $account_id = intval($post['account_id'] ?? 0);
+    $record_expense = !empty($post['record_expense']);
+
+    if (function_exists('cash_accounts_ensure')) cash_accounts_ensure($db, $tenant_id);
+    if ($account_id > 0) {
+        $chk = $db->prepare("SELECT id FROM cash_accounts WHERE id = ? AND tenant_id = ? LIMIT 1");
+        $chk->execute([$account_id, $tenant_id]);
+        if (!$chk->fetchColumn()) $account_id = 0;
+    }
+    if ($account_id <= 0 && function_exists('cash_default_account_id')) {
+        $account_id = cash_default_account_id($db, $tenant_id);
+    }
+
+    $in_tx = !$db->inTransaction();
+    if ($in_tx) $db->beginTransaction();
+    try {
+        $st = $db->prepare("SELECT * FROM hrd_cash_advances WHERE id = ? AND tenant_id = ? LIMIT 1");
+        $st->execute([$kasbon_id, $tenant_id]);
+        $k = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$k || !in_array($k['status'], ['Menunggu', 'Disetujui'], true)) {
+            if ($in_tx) $db->rollBack();
+            return ['ok' => false, 'error' => 'Kasbon tidak ditemukan atau sudah diproses.'];
+        }
+
+        $expense_id = null;
+        if ($record_expense) {
+            $desc = '[Kasbon #' . $kasbon_id . ' - ' . $k['employee_name'] . '] ' . $k['reason'];
+            $db->prepare("INSERT INTO expenses (category, amount, description, date, created_by, tenant_id, account_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
+               ->execute(['Kasbon Karyawan', (float)$k['amount'], $desc, $disburse_date, $actor_id, $tenant_id, $account_id ?: null]);
+            $expense_id = (int)$db->lastInsertId();
+        }
+
+        $now = date('Y-m-d H:i:s');
+        $db->prepare("
+            UPDATE hrd_cash_advances
+            SET status = 'Dicairkan',
+                approved_by = COALESCE(approved_by, ?),
+                approved_at = COALESCE(approved_at, ?),
+                disbursed_at = ?,
+                payment_account_id = ?,
+                expense_id = COALESCE(?, expense_id),
+                updated_at = ?
+            WHERE id = ? AND tenant_id = ?
+        ")->execute([
+            $actor_id, $now, $disburse_date . ' ' . date('H:i:s'),
+            $account_id ?: null, $expense_id, $now, $kasbon_id, $tenant_id,
+        ]);
+
+        if ($in_tx) $db->commit();
+        if (function_exists('cash_balances_flush')) cash_balances_flush();
+        return ['ok' => true, 'expense_id' => $expense_id];
+    } catch (Exception $e) {
+        if ($in_tx && $db->inTransaction()) $db->rollBack();
+        return ['ok' => false, 'error' => 'Gagal mencairkan kasbon: ' . $e->getMessage()];
+    }
+}
+
+/** Record a repayment / salary deduction installment against an active kasbon. */
+function hrd_kasbon_repay(PDO $db, int $tenant_id, int $kasbon_id, int $actor_id, array $post): array {
+    $pay_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($post['payment_date'] ?? ''))) ? trim((string)$post['payment_date']) : date('Y-m-d');
+    $amount = max(0.0, (float)preg_replace('/[^0-9.]/', '', str_replace(',', '.', (string)($post['amount'] ?? 0))));
+    $method = in_array($post['method'] ?? '', ['Potong Gaji', 'Bayar Tunai', 'Transfer'], true) ? $post['method'] : 'Potong Gaji';
+    $period_ym = preg_match('/^\d{4}-\d{2}$/', trim((string)($post['period_ym'] ?? ''))) ? trim((string)$post['period_ym']) : substr($pay_date, 0, 7);
+    $notes = mb_substr(trim((string)($post['notes'] ?? '')), 0, 250);
+
+    if ($amount <= 0) return ['ok' => false, 'error' => 'Nominal cicilan harus lebih dari Rp 0.'];
+
+    $db->beginTransaction();
+    try {
+        $st = $db->prepare("SELECT * FROM hrd_cash_advances WHERE id = ? AND tenant_id = ? LIMIT 1");
+        $st->execute([$kasbon_id, $tenant_id]);
+        $k = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$k || $k['status'] !== 'Dicairkan') {
+            $db->rollBack();
+            return ['ok' => false, 'error' => 'Kasbon belum dicairkan atau sudah lunas.'];
+        }
+        $rem = (float)$k['remaining_amount'];
+        if ($amount > $rem + 0.01) {
+            $db->rollBack();
+            return ['ok' => false, 'error' => 'Nominal cicilan melebihi sisa kasbon (Rp ' . number_format($rem, 0, ',', '.') . ').'];
+        }
+        if ($amount > $rem) $amount = $rem;
+
+        $now = date('Y-m-d H:i:s');
+        $db->prepare("
+            INSERT INTO hrd_cash_advance_repayments (tenant_id, cash_advance_id, payment_date, amount, method, period_ym, notes, recorded_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ")->execute([$tenant_id, $kasbon_id, $pay_date, $amount, $method, $period_ym, $notes, $actor_id, $now]);
+
+        $new_paid = round((float)$k['paid_amount'] + $amount, 2);
+        $new_rem = max(0.0, round((float)$k['amount'] - $new_paid, 2));
+        $new_status = ($new_rem <= 0.01) ? 'Lunas' : 'Dicairkan';
+        if ($new_status === 'Lunas') $new_rem = 0.0;
+
+        $db->prepare("
+            UPDATE hrd_cash_advances
+            SET paid_amount = ?, remaining_amount = ?, status = ?, updated_at = ?
+            WHERE id = ? AND tenant_id = ?
+        ")->execute([$new_paid, $new_rem, $new_status, $now, $kasbon_id, $tenant_id]);
+
+        $db->commit();
+        return ['ok' => true, 'paid_amount' => $new_paid, 'remaining_amount' => $new_rem, 'status' => $new_status];
+    } catch (Exception $e) {
+        if ($db->inTransaction()) $db->rollBack();
+        return ['ok' => false, 'error' => 'Gagal mencatat cicilan kasbon: ' . $e->getMessage()];
+    }
+}

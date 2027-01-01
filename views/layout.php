@@ -250,11 +250,17 @@ function nav_heading(string $text): string {
                 $hrd_pending_leave = in_array($role, ['admin', 'bendahara'], true) && function_exists('hrd_pending_leave_count')
                     ? hrd_pending_leave_count($db, (int)($_SESSION['tenant_id'] ?? 1))
                     : 0;
+                $hrd_pending_kasbon = in_array($role, ['admin', 'bendahara'], true) && function_exists('hrd_pending_kasbon_count')
+                    ? hrd_pending_kasbon_count($db, (int)($_SESSION['tenant_id'] ?? 1))
+                    : 0;
                 $hrd_reimb_badge = $hrd_pending_reimb > 0
                     ? '<span class="ml-auto rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">' . $hrd_pending_reimb . '</span>'
                     : '';
                 $hrd_leave_badge = $hrd_pending_leave > 0
                     ? '<span class="ml-auto rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">' . $hrd_pending_leave . '</span>'
+                    : '';
+                $hrd_kasbon_badge = $hrd_pending_kasbon > 0
+                    ? '<span class="ml-auto rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">' . $hrd_pending_kasbon . '</span>'
                     : '';
                 $hrd_tab_nav = $_GET['tab'] ?? 'attendance';
                 $staff_tab_nav = $_GET['tab'] ?? 'attendance';
@@ -293,6 +299,8 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=admin_users', 'fas fa-user-shield', 'Akses Pengguna', $page == 'admin_users') ?>
 
                 <?= nav_heading('HRD & Karyawan') ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=employees', 'fas fa-id-card', 'Data Karyawan &amp; Gaji', $page == 'admin_hrd' && $hrd_tab_nav == 'employees') ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=kasbon', 'fas fa-hand-holding-usd', 'Kasbon Karyawan', $page == 'admin_hrd' && $hrd_tab_nav == 'kasbon', $hrd_kasbon_badge) ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=attendance', 'fas fa-user-check', 'Absensi Karyawan', $page == 'admin_hrd' && $hrd_tab_nav == 'attendance') ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=leaves', 'fas fa-calendar-check', 'Libur &amp; Cuti', $page == 'admin_hrd' && $hrd_tab_nav == 'leaves', $hrd_leave_badge) ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=contracts', 'fas fa-file-signature', 'Kontrak PKWT / PKWTT', $page == 'admin_hrd' && $hrd_tab_nav == 'contracts') ?>
@@ -335,6 +343,8 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=admin_packages', 'fas fa-box', 'Manajemen Paket', $page == 'admin_packages') ?>
 
                 <?= nav_heading('HRD & Karyawan') ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=employees', 'fas fa-id-card', 'Data Karyawan &amp; Gaji', $page == 'admin_hrd' && $hrd_tab_nav == 'employees') ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=kasbon', 'fas fa-hand-holding-usd', 'Kasbon Karyawan', $page == 'admin_hrd' && $hrd_tab_nav == 'kasbon', $hrd_kasbon_badge) ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=reimbursements', 'fas fa-receipt', 'Reimbursement', $page == 'admin_hrd' && $hrd_tab_nav == 'reimbursements', $hrd_reimb_badge) ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=leaves', 'fas fa-calendar-check', 'Libur &amp; Cuti', $page == 'admin_hrd' && $hrd_tab_nav == 'leaves', $hrd_leave_badge) ?>
 
@@ -378,6 +388,7 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=staff_portal&tab=attendance', 'fas fa-camera', 'Absensi Wajah', $page == 'staff_portal' && $staff_tab_nav == 'attendance') ?>
                 <?= nav_item('index.php?page=staff_portal&tab=leave', 'fas fa-calendar-check', 'Libur &amp; Cuti', $page == 'staff_portal' && $staff_tab_nav == 'leave') ?>
                 <?= nav_item('index.php?page=staff_portal&tab=wage', 'fas fa-money-bill-wave', 'Upah &amp; Rincian', $page == 'staff_portal' && $staff_tab_nav == 'wage') ?>
+                <?= nav_item('index.php?page=staff_portal&tab=kasbon', 'fas fa-hand-holding-usd', 'Kasbon', $page == 'staff_portal' && $staff_tab_nav == 'kasbon') ?>
                 <?= nav_item('index.php?page=staff_portal&tab=reimbursement', 'fas fa-receipt', 'Reimbursement', $page == 'staff_portal' && $staff_tab_nav == 'reimbursement') ?>
                 <?= nav_item('index.php?page=staff_portal&tab=contract', 'fas fa-file-contract', 'Kontrak Kerja', $page == 'staff_portal' && $staff_tab_nav == 'contract') ?>
             <?php endif; ?>
