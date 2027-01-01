@@ -947,6 +947,10 @@ function hrd_employees_list(PDO $db, int $tenant_id, string $status_filter = '')
         foreach ($rows as &$r) {
             $ks = hrd_kasbon_employee_summary($db, $tenant_id, (int)$r['id'], !empty($r['user_id']) ? (int)$r['user_id'] : null);
             $ot = hrd_overtime_month_summary($db, $tenant_id, (int)$r['id'], !empty($r['user_id']) ? (int)$r['user_id'] : null);
+            $active_ct = !empty($r['user_id']) ? hrd_employee_active_contract($db, $tenant_id, (int)$r['user_id']) : null;
+            $r['active_contract'] = $active_ct;
+            $ps = hrd_employee_monthly_payslip_estimate($db, $tenant_id, (int)$r['id'], !empty($r['user_id']) ? (int)$r['user_id'] : null, date('Y-m'), $r, $active_ct);
+            $r['payslip_est'] = $ps;
             $r['active_kasbon_count'] = $ks['active_count'];
             $r['active_kasbon_remaining'] = $ks['total_remaining'];
             $r['active_kasbon_monthly'] = $ks['monthly_deduction'];
@@ -954,9 +958,8 @@ function hrd_employees_list(PDO $db, int $tenant_id, string $status_filter = '')
             $r['month_overtime_hours'] = $ot['approved_hours'];
             $r['month_overtime_pay'] = $ot['approved_pay'];
             $r['month_overtime_count'] = $ot['approved_count'];
-            $r['total_fixed_wage'] = (float)$r['base_salary'] + (float)$r['fixed_allowances'];
-            $r['net_salary_est'] = max(0.0, $r['total_fixed_wage'] + $ot['approved_pay'] - $ks['monthly_deduction']);
-            $r['active_contract'] = !empty($r['user_id']) ? hrd_employee_active_contract($db, $tenant_id, (int)$r['user_id']) : null;
+            $r['total_fixed_wage'] = $ps['total_fixed_wage'];
+            $r['net_salary_est'] = $ps['net_take_home'];
         }
         unset($r);
         return $rows;
@@ -1519,6 +1522,226 @@ function hrd_overtime_create(PDO $db, int $tenant_id, array $data, int $actor_id
     } catch (Exception $e) {
         return ['ok' => false, 'error' => 'Gagal menyimpan data lembur: ' . $e->getMessage()];
     }
+}
+
+/**
+ * Single-source-of-truth monthly payslip & deduction estimator for an employee.
+ * Combines fixed wage, attendance-based daily meal/transport, approved overtime,
+ * Alpha (No Work, No Pay), lateness penalty & meal-cut, active kasbon (with
+ * Pasal 65 PP 36/2021 50% cap), and statutory employee BPJS contributions.
+ */
+function hrd_employee_monthly_payslip_estimate(
+    PDO $db,
+    int $tenant_id,
+    ?int $employee_id,
+    ?int $user_id = null,
+    ?string $ym = null,
+    ?array $employee = null,
+    ?array $contract = null
+): array {
+    $ym = ($ym && preg_match('/^\d{4}-\d{2}$/', $ym)) ? $ym : date('Y-m');
+    $like = $ym . '%';
+
+    if ($employee === null) {
+        if ($employee_id && $employee_id > 0) {
+            try {
+                $st = $db->prepare("SELECT * FROM hrd_employees WHERE tenant_id = ? AND id = ? LIMIT 1");
+                $st->execute([$tenant_id, $employee_id]);
+                $employee = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+            } catch (Exception $e) {}
+        } elseif ($user_id && $user_id > 0) {
+            $employee = hrd_employee_find_by_user($db, $tenant_id, $user_id);
+        }
+    }
+    if ($employee_id === null && $employee && !empty($employee['id'])) {
+        $employee_id = (int)$employee['id'];
+    }
+    if ($user_id === null && $employee && !empty($employee['user_id'])) {
+        $user_id = (int)$employee['user_id'];
+    }
+    if ($contract === null && $user_id && $user_id > 0) {
+        $contract = hrd_employee_active_contract($db, $tenant_id, $user_id);
+    }
+
+    $hrd_cfg = hrd_settings_get($db, $tenant_id);
+    $ct_has_wage = $contract !== null && ((float)($contract['base_salary'] ?? 0) > 0 || (float)($contract['allowances'] ?? 0) > 0);
+    $emp_has_wage = $employee !== null && ((float)($employee['base_salary'] ?? 0) > 0 || (float)($employee['fixed_allowances'] ?? 0) > 0);
+
+    if ($ct_has_wage) {
+        $source = 'contract';
+        $base_salary = (float)($contract['base_salary'] ?? 0);
+        $fixed_allowances = (float)($contract['allowances'] ?? 0);
+    } elseif ($emp_has_wage) {
+        $source = 'employee';
+        $base_salary = (float)($employee['base_salary'] ?? 0);
+        $fixed_allowances = (float)($employee['fixed_allowances'] ?? 0);
+    } else {
+        $source = $contract !== null ? 'contract' : ($employee !== null ? 'employee' : 'none');
+        $base_salary = 0.0;
+        $fixed_allowances = 0.0;
+    }
+
+    $total_fixed_wage = round($base_salary + $fixed_allowances);
+
+    $ct_meal = $contract !== null ? (float)($contract['meal_allowance_daily'] ?? 0) : 0.0;
+    $emp_meal = $employee !== null ? (float)($employee['meal_allowance_daily'] ?? 0) : 0.0;
+    $meal_daily = $ct_meal > 0 ? $ct_meal : $emp_meal;
+
+    $ct_trans = $contract !== null ? (float)($contract['transport_allowance_daily'] ?? 0) : 0.0;
+    $emp_trans = $employee !== null ? (float)($employee['transport_allowance_daily'] ?? 0) : 0.0;
+    $transport_daily = $ct_trans > 0 ? $ct_trans : $emp_trans;
+
+    $wds_raw = $contract !== null && isset($contract['work_days_system'])
+        ? (int)$contract['work_days_system']
+        : ($employee !== null && isset($employee['work_days_system']) ? (int)$employee['work_days_system'] : 6);
+    $work_days_system = ($wds_raw === 5) ? 5 : 6;
+    $absent_divisor = ($work_days_system === 5) ? 21 : 25;
+
+    $late_tolerance_minutes = ($contract !== null && isset($contract['late_tolerance_minutes']) && $contract['late_tolerance_minutes'] !== null && $contract['late_tolerance_minutes'] !== '')
+        ? (int)$contract['late_tolerance_minutes']
+        : (int)($hrd_cfg['late_tolerance_minutes'] ?? 15);
+    $late_penalty_amount = ($contract !== null && isset($contract['late_penalty_amount']) && $contract['late_penalty_amount'] !== null && $contract['late_penalty_amount'] !== '')
+        ? max(0.0, (float)$contract['late_penalty_amount'])
+        : 15000.0;
+    $late_cut_meal = ($contract !== null && isset($contract['late_cut_meal']) && $contract['late_cut_meal'] !== null && $contract['late_cut_meal'] !== '')
+        ? ((int)$contract['late_cut_meal'] !== 0)
+        : true;
+
+    $bpjs_kesehatan = $contract !== null && !empty($contract['bpjs_kesehatan']);
+    $bpjs_ketenagakerjaan = $contract !== null && !empty($contract['bpjs_ketenagakerjaan']);
+
+    // Monthly attendance breakdown
+    $hadir_days = 0;
+    $late_days = 0;
+    $late_minutes_total = 0;
+    $alpha_days = 0;
+    $libur_days = 0;
+    $cuti_days = 0;
+    $izin_sakit_days = 0;
+    $field_pending_days = 0;
+
+    if ($user_id && $user_id > 0) {
+        try {
+            $st_a = $db->prepare("
+                SELECT
+                    SUM(CASE WHEN status = 'Hadir' THEN 1 ELSE 0 END) AS hadir_n,
+                    SUM(CASE WHEN status = 'Terlambat' THEN 1 ELSE 0 END) AS late_n,
+                    COALESCE(SUM(late_minutes), 0) AS late_min,
+                    SUM(CASE WHEN status = 'Alpha' THEN 1 ELSE 0 END) AS alpha_n,
+                    SUM(CASE WHEN status = 'Libur' THEN 1 ELSE 0 END) AS libur_n,
+                    SUM(CASE WHEN status = 'Cuti' THEN 1 ELSE 0 END) AS cuti_n,
+                    SUM(CASE WHEN status IN ('Izin','Sakit') THEN 1 ELSE 0 END) AS izin_n,
+                    SUM(CASE WHEN is_field_duty = 1 AND field_verify_status = 'Menunggu' THEN 1 ELSE 0 END) AS field_pend_n
+                FROM hrd_attendances
+                WHERE tenant_id = ? AND user_id = ? AND work_date LIKE ?
+            ");
+            $st_a->execute([$tenant_id, $user_id, $like]);
+            $arow = $st_a->fetch(PDO::FETCH_ASSOC) ?: [];
+            $hadir_days = (int)($arow['hadir_n'] ?? 0);
+            $late_days = (int)($arow['late_n'] ?? 0);
+            $late_minutes_total = (int)($arow['late_min'] ?? 0);
+            $alpha_days = (int)($arow['alpha_n'] ?? 0);
+            $libur_days = (int)($arow['libur_n'] ?? 0);
+            $cuti_days = (int)($arow['cuti_n'] ?? 0);
+            $izin_sakit_days = (int)($arow['izin_n'] ?? 0);
+            $field_pending_days = (int)($arow['field_pend_n'] ?? 0);
+        } catch (Exception $e) {}
+    }
+
+    $present_days = $hadir_days + $late_days;
+
+    // 1. Earnings
+    $meal_eligible_days = $late_cut_meal ? $hadir_days : $present_days;
+    $meal_cut_days = $late_cut_meal ? $late_days : 0;
+    $meal_total = round($meal_daily * $meal_eligible_days);
+    $meal_cut_value = round($meal_daily * $meal_cut_days);
+    $transport_total = round($transport_daily * $present_days);
+
+    $ot_sum = hrd_overtime_month_summary($db, $tenant_id, $employee_id, $user_id, $ym);
+    $overtime_hours = (float)$ot_sum['approved_hours'];
+    $overtime_pay = round((float)$ot_sum['approved_pay']);
+    $overtime_count = (int)$ot_sum['approved_count'];
+    $overtime_pending_count = (int)$ot_sum['pending_count'];
+
+    $gross_earnings = round($total_fixed_wage + $meal_total + $transport_total + $overtime_pay);
+
+    // 2. Deductions
+    // 2a. No Work, No Pay (Alpha / Mangkir)
+    $absent_rate_per_day = $base_salary > 0 ? round($base_salary / $absent_divisor) : 0.0;
+    $absent_deduction = round($absent_rate_per_day * $alpha_days);
+
+    // 2b. Disiplin (late fines) & Kasbon — subject to 50% cap (Pasal 65 PP 36/2021)
+    $late_penalty_total = round($late_penalty_amount * $late_days);
+    $kb_sum = hrd_kasbon_employee_summary($db, $tenant_id, $employee_id, $user_id);
+    $kasbon_monthly = round((float)$kb_sum['monthly_deduction']);
+    $kasbon_remaining = round((float)$kb_sum['total_remaining']);
+
+    $capped_raw = round($late_penalty_total + $kasbon_monthly);
+    $cap_50_limit = round($total_fixed_wage * 0.5);
+    $cap_50_exceeded = ($cap_50_limit > 0 && $capped_raw > $cap_50_limit);
+    $capped_applied = $cap_50_exceeded ? $cap_50_limit : $capped_raw;
+    $cap_50_carryover = $cap_50_exceeded ? round($capped_raw - $cap_50_limit) : 0.0;
+
+    // 2c. Statutory employee BPJS deductions (outside Pasal 65 50% cap)
+    $bpjs_kes_emp = ($bpjs_kesehatan && $total_fixed_wage > 0) ? round(min($total_fixed_wage, 12000000.0) * 0.01) : 0.0;
+    $bpjs_jht_emp = ($bpjs_ketenagakerjaan && $total_fixed_wage > 0) ? round($total_fixed_wage * 0.02) : 0.0;
+    $bpjs_jp_emp = ($bpjs_ketenagakerjaan && $total_fixed_wage > 0) ? round(min($total_fixed_wage, 10547400.0) * 0.01) : 0.0;
+    $bpjs_total_emp = round($bpjs_kes_emp + $bpjs_jht_emp + $bpjs_jp_emp);
+
+    $total_deductions = round($absent_deduction + $capped_applied + $bpjs_total_emp);
+    $net_take_home = max(0.0, round($gross_earnings - $total_deductions));
+
+    return [
+        'month' => $ym,
+        'source' => $source,
+        'base_salary' => $base_salary,
+        'fixed_allowances' => $fixed_allowances,
+        'total_fixed_wage' => $total_fixed_wage,
+        'work_days_system' => $work_days_system,
+        'absent_divisor' => $absent_divisor,
+        'meal_daily' => $meal_daily,
+        'transport_daily' => $transport_daily,
+        'late_tolerance_minutes' => $late_tolerance_minutes,
+        'late_penalty_amount' => $late_penalty_amount,
+        'late_cut_meal' => $late_cut_meal,
+        'hadir_days' => $hadir_days,
+        'late_days' => $late_days,
+        'late_minutes_total' => $late_minutes_total,
+        'present_days' => $present_days,
+        'alpha_days' => $alpha_days,
+        'libur_days' => $libur_days,
+        'cuti_days' => $cuti_days,
+        'izin_sakit_days' => $izin_sakit_days,
+        'field_pending_days' => $field_pending_days,
+        'meal_eligible_days' => $meal_eligible_days,
+        'meal_cut_days' => $meal_cut_days,
+        'meal_cut_value' => $meal_cut_value,
+        'meal_total' => $meal_total,
+        'transport_total' => $transport_total,
+        'overtime_hours' => $overtime_hours,
+        'overtime_pay' => $overtime_pay,
+        'overtime_count' => $overtime_count,
+        'overtime_pending_count' => $overtime_pending_count,
+        'gross_earnings' => $gross_earnings,
+        'absent_rate_per_day' => $absent_rate_per_day,
+        'absent_deduction' => $absent_deduction,
+        'late_penalty_total' => $late_penalty_total,
+        'kasbon_monthly' => $kasbon_monthly,
+        'kasbon_remaining' => $kasbon_remaining,
+        'capped_raw' => $capped_raw,
+        'cap_50_limit' => $cap_50_limit,
+        'cap_50_exceeded' => $cap_50_exceeded,
+        'capped_applied' => $capped_applied,
+        'cap_50_carryover' => $cap_50_carryover,
+        'bpjs_kesehatan' => $bpjs_kesehatan,
+        'bpjs_ketenagakerjaan' => $bpjs_ketenagakerjaan,
+        'bpjs_kes_emp' => $bpjs_kes_emp,
+        'bpjs_jht_emp' => $bpjs_jht_emp,
+        'bpjs_jp_emp' => $bpjs_jp_emp,
+        'bpjs_total_emp' => $bpjs_total_emp,
+        'total_deductions' => $total_deductions,
+        'net_take_home' => $net_take_home,
+    ];
 }
 
 /** Count pending field-duty attendance records awaiting HRD verification. */

@@ -533,6 +533,18 @@ $st_my_leaves = $db->prepare("
 $st_my_leaves->execute([$tenant_id, $u_id]);
 $my_leaves = $st_my_leaves->fetchAll(PDO::FETCH_ASSOC);
 
+$wage_month = preg_match('/^\d{4}-\d{2}$/', $_GET['month'] ?? '') ? $_GET['month'] : date('Y-m');
+$wage_month_prefix = $wage_month . '%';
+$my_payslip = hrd_employee_monthly_payslip_estimate(
+    $db,
+    $tenant_id,
+    $my_employee ? (int)$my_employee['id'] : null,
+    $u_id,
+    $wage_month,
+    $my_employee,
+    $active_contract
+);
+
 $st_month_att = $db->prepare("
     SELECT
         SUM(CASE WHEN status = 'Hadir' THEN 1 ELSE 0 END) AS hadir_n,
@@ -545,7 +557,7 @@ $st_month_att = $db->prepare("
     FROM hrd_attendances
     WHERE tenant_id = ? AND user_id = ? AND work_date LIKE ?
 ");
-$st_month_att->execute([$tenant_id, $u_id, $month_prefix]);
+$st_month_att->execute([$tenant_id, $u_id, $wage_month_prefix]);
 $month_att_sum = $st_month_att->fetch(PDO::FETCH_ASSOC) ?: [];
 
 $st_month_reimb = $db->prepare("
@@ -553,7 +565,7 @@ $st_month_reimb = $db->prepare("
     FROM hrd_reimbursements
     WHERE tenant_id = ? AND user_id = ? AND status = 'Dibayar' AND paid_at LIKE ?
 ");
-$st_month_reimb->execute([$tenant_id, $u_id, $month_prefix]);
+$st_month_reimb->execute([$tenant_id, $u_id, $wage_month_prefix]);
 $month_reimb_paid = $st_month_reimb->fetch(PDO::FETCH_ASSOC) ?: ['cnt' => 0, 'amt' => 0];
 
 $tab_active = 'rounded-sm bg-card px-3 py-1.5 text-sm font-semibold text-foreground shadow-card no-underline';
@@ -938,6 +950,150 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
         </section>
 
     <?php elseif ($tab === 'wage'): ?>
+        <?php
+            $ps = $my_payslip;
+            $ps_rp = fn($n): string => 'Rp ' . number_format((float)$n, 0, ',', '.');
+        ?>
+        <!-- Month Filter for Payslip Estimate -->
+        <form method="GET" class="ui-card mb-4 flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+            <input type="hidden" name="page" value="staff_portal">
+            <input type="hidden" name="tab" value="wage">
+            <div>
+                <div class="text-sm font-bold">Periode Slip &amp; Rekap Upah</div>
+                <div class="text-[11px] text-muted-foreground">Transparansi kehadiran, lembur, denda keterlambatan, kasbon, dan potongan BPJS.</div>
+            </div>
+            <input type="month" name="month" class="form-control h-9 w-auto text-sm font-semibold" value="<?= htmlspecialchars($wage_month) ?>" onchange="this.form.submit()">
+        </form>
+
+        <?php if ($ps['total_fixed_wage'] > 0 || $ps['gross_earnings'] > 0 || $ps['total_deductions'] > 0): ?>
+            <!-- Estimasi Slip Gaji & Rincian Potongan Bulan Berjalan -->
+            <section class="ui-card mb-5 overflow-hidden border-primary/30">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-solid border-border bg-primary/5 px-4 py-3 sm:px-5">
+                    <div>
+                        <h3 class="m-0 text-[15px] font-bold">Estimasi Slip Gaji &amp; Rincian Potongan</h3>
+                        <div class="text-xs text-muted-foreground">Periode <?= htmlspecialchars($wage_month) ?> · Sistem <?= (int)$ps['work_days_system'] ?> hari kerja (&divide; <?= (int)$ps['absent_divisor'] ?>) · Toleransi telat <?= (int)$ps['late_tolerance_minutes'] ?> mnt</div>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-[11px] font-medium text-muted-foreground">Est. Take-Home Pay</div>
+                        <div class="text-xl font-extrabold tabular-nums text-signal"><?= $ps_rp($ps['net_take_home']) ?></div>
+                    </div>
+                </div>
+
+                <!-- A. Penghasilan & Tambahan -->
+                <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
+                    <div class="mb-2 text-xs font-bold uppercase tracking-wide text-primary">A. Penghasilan &amp; Tambahan</div>
+                    <div class="grid gap-1.5 text-sm">
+                        <div class="flex items-center justify-between gap-2">
+                            <span>Gaji Pokok</span>
+                            <span class="font-semibold tabular-nums"><?= $ps_rp($ps['base_salary']) ?></span>
+                        </div>
+                        <?php if ($ps['fixed_allowances'] > 0): ?>
+                        <div class="flex items-center justify-between gap-2">
+                            <span>Tunjangan Tetap</span>
+                            <span class="font-semibold tabular-nums"><?= $ps_rp($ps['fixed_allowances']) ?></span>
+                        </div>
+                        <?php endif; ?>
+                        <?php if ($ps['meal_daily'] > 0): ?>
+                        <div class="flex items-start justify-between gap-2">
+                            <div>
+                                <span>Uang Makan Harian <span class="text-xs text-muted-foreground">(<?= (int)$ps['meal_eligible_days'] ?> hr &times; <?= $ps_rp($ps['meal_daily']) ?>)</span></span>
+                                <?php if ((int)$ps['meal_cut_days'] > 0): ?>
+                                    <div class="text-[11px] text-danger"><?= (int)$ps['meal_cut_days'] ?> hari uang makan hangus karena terlambat (-<?= $ps_rp($ps['meal_cut_value']) ?>)</div>
+                                <?php endif; ?>
+                            </div>
+                            <span class="font-semibold tabular-nums"><?= $ps_rp($ps['meal_total']) ?></span>
+                        </div>
+                        <?php endif; ?>
+                        <?php if ($ps['transport_daily'] > 0): ?>
+                        <div class="flex items-center justify-between gap-2">
+                            <span>Uang Transport Harian <span class="text-xs text-muted-foreground">(<?= (int)$ps['present_days'] ?> hr &times; <?= $ps_rp($ps['transport_daily']) ?>)</span></span>
+                            <span class="font-semibold tabular-nums"><?= $ps_rp($ps['transport_total']) ?></span>
+                        </div>
+                        <?php endif; ?>
+                        <div class="flex items-start justify-between gap-2">
+                            <div>
+                                <span>Upah Lembur Disetujui <span class="text-xs text-muted-foreground">(<?= str_replace('.', ',', (string)$ps['overtime_hours']) ?> jam)</span></span>
+                                <?php if ((int)$ps['overtime_pending_count'] > 0): ?>
+                                    <div class="text-[11px] text-accent-ink"><?= (int)$ps['overtime_pending_count'] ?> pengajuan lembur masih menunggu persetujuan</div>
+                                <?php endif; ?>
+                            </div>
+                            <span class="font-semibold tabular-nums <?= $ps['overtime_pay'] > 0 ? 'text-signal' : 'text-muted-foreground' ?>"><?= $ps['overtime_pay'] > 0 ? '+' : '' ?><?= $ps_rp($ps['overtime_pay']) ?></span>
+                        </div>
+                        <div class="mt-1 flex items-center justify-between border-t border-solid border-border pt-2 font-bold">
+                            <span>Subtotal Penghasilan Bruto</span>
+                            <span class="tabular-nums text-foreground"><?= $ps_rp($ps['gross_earnings']) ?></span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- B. Potongan Kehadiran, Disiplin & Kasbon -->
+                <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
+                    <div class="mb-2 text-xs font-bold uppercase tracking-wide text-danger">B. Potongan Kehadiran, Disiplin &amp; Kasbon</div>
+                    <div class="grid gap-1.5 text-sm">
+                        <div class="flex items-center justify-between gap-2">
+                            <span>Mangkir / Alpha <span class="text-xs text-muted-foreground">(<?= (int)$ps['alpha_days'] ?> hr &times; <?= $ps_rp($ps['absent_rate_per_day']) ?>)</span></span>
+                            <span class="font-semibold tabular-nums <?= $ps['absent_deduction'] > 0 ? 'text-danger' : 'text-muted-foreground' ?>"><?= $ps['absent_deduction'] > 0 ? '-' : '' ?><?= $ps_rp($ps['absent_deduction']) ?></span>
+                        </div>
+                        <div class="flex items-center justify-between gap-2">
+                            <span>Denda Keterlambatan <span class="text-xs text-muted-foreground">(<?= (int)$ps['late_days'] ?>&times; telat, <?= (int)$ps['late_minutes_total'] ?> mnt &times; <?= $ps_rp($ps['late_penalty_amount']) ?>)</span></span>
+                            <span class="font-semibold tabular-nums <?= $ps['late_penalty_total'] > 0 ? 'text-danger' : 'text-muted-foreground' ?>"><?= $ps['late_penalty_total'] > 0 ? '-' : '' ?><?= $ps_rp($ps['late_penalty_total']) ?></span>
+                        </div>
+                        <div class="flex items-center justify-between gap-2">
+                            <span>Cicilan Kasbon Aktif <span class="text-xs text-muted-foreground"><?= $ps['kasbon_remaining'] > 0 ? '(sisa ' . $ps_rp($ps['kasbon_remaining']) . ')' : '(tidak ada)' ?></span></span>
+                            <span class="font-semibold tabular-nums <?= $ps['kasbon_monthly'] > 0 ? 'text-danger' : 'text-muted-foreground' ?>"><?= $ps['kasbon_monthly'] > 0 ? '-' : '' ?><?= $ps_rp($ps['kasbon_monthly']) ?></span>
+                        </div>
+                        <?php if ($ps['cap_50_exceeded']): ?>
+                        <div class="mt-1 rounded-md border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
+                            <strong>Batas 50% (Pasal 65 PP 36/2021):</strong> Total denda + cicilan kasbon (<?= $ps_rp($ps['capped_raw']) ?>) melebihi 50% upah tetap (<?= $ps_rp($ps['cap_50_limit']) ?>). Potongan bulan ini dibatasi <strong><?= $ps_rp($ps['capped_applied']) ?></strong> dan selisih <strong><?= $ps_rp($ps['cap_50_carryover']) ?></strong> dialihkan ke bulan berikutnya.
+                        </div>
+                        <?php endif; ?>
+                    </div>
+                </div>
+
+                <!-- C. Potongan Wajib BPJS -->
+                <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
+                    <div class="mb-2 text-xs font-bold uppercase tracking-wide text-muted-foreground">C. Potongan Wajib BPJS (Porsi Karyawan)</div>
+                    <?php if ($ps['bpjs_kesehatan'] || $ps['bpjs_ketenagakerjaan']): ?>
+                    <div class="grid gap-1.5 text-sm">
+                        <div class="flex items-center justify-between gap-2">
+                            <span>BPJS Kesehatan <span class="text-xs text-muted-foreground">(<?= $ps['bpjs_kesehatan'] ? '1% karyawan, 4% PT; maks. basis Rp 12 jt' : 'belum terdaftar' ?>)</span></span>
+                            <span class="font-semibold tabular-nums <?= $ps['bpjs_kes_emp'] > 0 ? 'text-danger' : 'text-muted-foreground' ?>"><?= $ps['bpjs_kes_emp'] > 0 ? '-' : '' ?><?= $ps_rp($ps['bpjs_kes_emp']) ?></span>
+                        </div>
+                        <div class="flex items-center justify-between gap-2">
+                            <span>BPJS TK &mdash; JHT <span class="text-xs text-muted-foreground">(<?= $ps['bpjs_ketenagakerjaan'] ? '2% karyawan, 3,7% PT' : 'belum terdaftar' ?>)</span></span>
+                            <span class="font-semibold tabular-nums <?= $ps['bpjs_jht_emp'] > 0 ? 'text-danger' : 'text-muted-foreground' ?>"><?= $ps['bpjs_jht_emp'] > 0 ? '-' : '' ?><?= $ps_rp($ps['bpjs_jht_emp']) ?></span>
+                        </div>
+                        <div class="flex items-center justify-between gap-2">
+                            <span>BPJS TK &mdash; JP <span class="text-xs text-muted-foreground">(<?= $ps['bpjs_ketenagakerjaan'] ? '1% karyawan, 2% PT; JKK/JKM/JKP 0%' : 'belum terdaftar' ?>)</span></span>
+                            <span class="font-semibold tabular-nums <?= $ps['bpjs_jp_emp'] > 0 ? 'text-danger' : 'text-muted-foreground' ?>"><?= $ps['bpjs_jp_emp'] > 0 ? '-' : '' ?><?= $ps_rp($ps['bpjs_jp_emp']) ?></span>
+                        </div>
+                    </div>
+                    <?php else: ?>
+                    <div class="flex items-center justify-between text-xs text-muted-foreground">
+                        <span>Belum terdaftar BPJS di kontrak kerja aktif</span>
+                        <span class="tabular-nums font-semibold">Rp 0</span>
+                    </div>
+                    <?php endif; ?>
+                </div>
+
+                <!-- Totals -->
+                <div class="bg-muted/40 px-4 py-3.5 sm:px-5">
+                    <div class="flex items-center justify-between text-sm">
+                        <span class="font-semibold text-muted-foreground">Total Potongan Bulan Ini</span>
+                        <span class="font-bold tabular-nums <?= $ps['total_deductions'] > 0 ? 'text-danger' : 'text-muted-foreground' ?>"><?= $ps['total_deductions'] > 0 ? '-' : '' ?><?= $ps_rp($ps['total_deductions']) ?></span>
+                    </div>
+                    <div class="mt-2 flex items-center justify-between border-t border-solid border-border pt-2">
+                        <span class="text-base font-bold">Estimasi Gaji Bersih (Take-Home Pay)</span>
+                        <span class="text-xl font-extrabold tabular-nums text-signal"><?= $ps_rp($ps['net_take_home']) ?></span>
+                    </div>
+                    <p class="m-0 mt-1.5 text-[11px] text-muted-foreground">Estimasi berjalan berdasarkan absensi, lembur disetujui, kasbon aktif, dan aturan kontrak (belum termasuk PPh Pasal 21 jika berlaku).</p>
+                    <?php if ((int)$ps['field_pending_days'] > 0): ?>
+                        <p class="m-0 mt-1 text-[11px] text-accent-ink">Catatan: ada <?= (int)$ps['field_pending_days'] ?> absensi tugas lapangan masih menunggu verifikasi HRD.</p>
+                    <?php endif; ?>
+                </div>
+            </section>
+        <?php endif; ?>
+
         <?php if ($active_contract):
             $w_base = (float)$active_contract['base_salary'];
             $w_allow = (float)$active_contract['allowances'];
@@ -1099,7 +1255,7 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             </section>
 
             <section class="ui-card p-4 sm:p-5">
-                <h3 class="m-0 mb-3 text-[15px] font-bold">Rekap Bulan <?= date('m/Y') ?></h3>
+                <h3 class="m-0 mb-3 text-[15px] font-bold">Rekap Bulan <?= htmlspecialchars(date('m/Y', strtotime($wage_month . '-01'))) ?></h3>
                 <div class="grid grid-cols-2 gap-2.5 text-sm">
                     <div class="rounded-md bg-muted/50 p-2.5">
                         <div class="text-xs text-muted-foreground">Hadir</div>
@@ -1110,10 +1266,14 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                         <div class="text-lg font-bold tabular-nums text-accent-ink"><?= (int)($month_att_sum['telat_n'] ?? 0) ?> <span class="text-xs font-normal text-muted-foreground">(<?= (int)($month_att_sum['telat_min'] ?? 0) ?> mnt)</span></div>
                     </div>
                     <div class="rounded-md bg-muted/50 p-2.5">
+                        <div class="text-xs text-muted-foreground">Alpha / Mangkir</div>
+                        <div class="text-lg font-bold tabular-nums <?= (int)($month_att_sum['alpha_n'] ?? 0) > 0 ? 'text-danger' : '' ?>"><?= (int)($month_att_sum['alpha_n'] ?? 0) ?> <span class="text-xs font-normal text-muted-foreground">hari</span></div>
+                    </div>
+                    <div class="rounded-md bg-muted/50 p-2.5">
                         <div class="text-xs text-muted-foreground">Libur / Cuti</div>
                         <div class="text-lg font-bold tabular-nums"><?= (int)($month_att_sum['libur_n'] ?? 0) ?> / <?= (int)($month_att_sum['cuti_n'] ?? 0) ?></div>
                     </div>
-                    <div class="rounded-md bg-muted/50 p-2.5">
+                    <div class="col-span-2 rounded-md bg-muted/50 p-2.5">
                         <div class="text-xs text-muted-foreground">Reimburse Dibayar</div>
                         <div class="text-base font-bold tabular-nums text-signal">Rp <?= number_format((float)($month_reimb_paid['amt'] ?? 0), 0, ',', '.') ?></div>
                     </div>

@@ -992,9 +992,14 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                                 </td>
                                 <td class="px-3 py-3 text-right font-extrabold tabular-nums whitespace-nowrap text-signal">
                                     <div><?= $hrd_rp($er['net_salary_est']) ?></div>
+                                    <?php $ep = $er['payslip_est'] ?? []; ?>
                                     <?php if ((float)($er['month_overtime_pay'] ?? 0) > 0): ?>
                                         <div class="text-[10.5px] font-semibold text-primary">+Lembur <?= (float)$er['month_overtime_hours'] ?>j: <?= $hrd_rp($er['month_overtime_pay']) ?></div>
                                     <?php endif; ?>
+                                    <?php if ((float)($ep['total_deductions'] ?? 0) > 0): ?>
+                                        <div class="text-[10.5px] font-semibold text-danger">-Potongan: <?= $hrd_rp($ep['total_deductions']) ?></div>
+                                    <?php endif; ?>
+                                    <button type="button" onclick='openEmpPayslipModal(<?= json_encode(["name" => $er["full_name"], "job" => $er["job_title"], "ps" => $ep], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="mt-1 inline-flex items-center gap-1 rounded border border-solid border-border bg-card px-2 py-0.5 text-[10.5px] font-semibold text-foreground hover:bg-muted cursor-pointer"><i class="fas fa-receipt text-primary"></i> Rincian</button>
                                 </td>
                                 <td class="px-4 py-3 sm:px-5">
                                     <div class="flex flex-wrap justify-end gap-1.5">
@@ -1246,7 +1251,76 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             }
             document.getElementById('employeeModal').style.display = 'flex';
         }
+        function openEmpPayslipModal(payload) {
+            const rp = v => 'Rp ' + new Intl.NumberFormat('id-ID').format(Math.round(Number(v) || 0));
+            const ps = payload.ps || {};
+            document.getElementById('epModalName').textContent = (payload.name || '') + (payload.job ? ' — ' + payload.job : '');
+            document.getElementById('epModalPeriod').textContent = 'Periode ' + (ps.month || '') + ' · Sistem ' + (ps.work_days_system || 6) + ' hari kerja (÷ ' + (ps.absent_divisor || 25) + ') · Toleransi telat ' + (ps.late_tolerance_minutes ?? 15) + ' mnt';
+            const row = (lbl, val, cls = '') => '<div class="flex items-center justify-between gap-3 py-1 text-sm"><span>' + lbl + '</span><span class="font-semibold tabular-nums ' + cls + '">' + val + '</span></div>';
+            let h = '';
+            h += '<div class="mb-3 border-b border-solid border-border pb-2.5">';
+            h += '<div class="mb-1 text-xs font-bold uppercase tracking-wide text-primary">A. Penghasilan &amp; Tambahan</div>';
+            h += row('Gaji Pokok', rp(ps.base_salary));
+            if (Number(ps.fixed_allowances) > 0) h += row('Tunjangan Tetap', rp(ps.fixed_allowances));
+            if (Number(ps.meal_daily) > 0) {
+                h += row('Uang Makan (' + (ps.meal_eligible_days || 0) + ' hr × ' + rp(ps.meal_daily) + ')', rp(ps.meal_total));
+                if (Number(ps.meal_cut_days) > 0) {
+                    h += '<div class="text-[11px] text-danger -mt-0.5 mb-1">' + ps.meal_cut_days + ' hari uang makan hangus karena terlambat (-' + rp(ps.meal_cut_value) + ')</div>';
+                }
+            }
+            if (Number(ps.transport_daily) > 0) h += row('Uang Transport (' + (ps.present_days || 0) + ' hr × ' + rp(ps.transport_daily) + ')', rp(ps.transport_total));
+            h += row('Upah Lembur Disetujui (' + (ps.overtime_hours || 0) + ' jam)', (Number(ps.overtime_pay) > 0 ? '+' : '') + rp(ps.overtime_pay), Number(ps.overtime_pay) > 0 ? 'text-signal' : 'text-muted-foreground');
+            h += '<div class="mt-1 flex items-center justify-between border-t border-solid border-border pt-1.5 text-sm font-bold"><span>Subtotal Penghasilan Bruto</span><span class="tabular-nums">' + rp(ps.gross_earnings) + '</span></div>';
+            h += '</div>';
+
+            h += '<div class="mb-3 border-b border-solid border-border pb-2.5">';
+            h += '<div class="mb-1 text-xs font-bold uppercase tracking-wide text-danger">B. Potongan Kehadiran, Disiplin &amp; Kasbon</div>';
+            h += row('Mangkir / Alpha (' + (ps.alpha_days || 0) + ' hr × ' + rp(ps.absent_rate_per_day) + ')', (Number(ps.absent_deduction) > 0 ? '-' : '') + rp(ps.absent_deduction), Number(ps.absent_deduction) > 0 ? 'text-danger' : 'text-muted-foreground');
+            h += row('Denda Telat (' + (ps.late_days || 0) + '× / ' + (ps.late_minutes_total || 0) + ' mnt)', (Number(ps.late_penalty_total) > 0 ? '-' : '') + rp(ps.late_penalty_total), Number(ps.late_penalty_total) > 0 ? 'text-danger' : 'text-muted-foreground');
+            h += row('Cicilan Kasbon Aktif', (Number(ps.kasbon_monthly) > 0 ? '-' : '') + rp(ps.kasbon_monthly), Number(ps.kasbon_monthly) > 0 ? 'text-danger' : 'text-muted-foreground');
+            if (ps.cap_50_exceeded) {
+                h += '<div class="mt-1 rounded-md border border-danger/40 bg-danger/5 px-2.5 py-1.5 text-xs text-danger"><strong>Batas 50% (Pasal 65 PP 36/2021):</strong> Denda + kasbon (' + rp(ps.capped_raw) + ') melebihi 50% upah tetap (' + rp(ps.cap_50_limit) + '). Dipotong <strong>' + rp(ps.capped_applied) + '</strong>, selisih <strong>' + rp(ps.cap_50_carryover) + '</strong> dialihkan ke bulan berikutnya.</div>';
+            }
+            h += '</div>';
+
+            h += '<div class="mb-3 border-b border-solid border-border pb-2.5">';
+            h += '<div class="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">C. Potongan Wajib BPJS (Porsi Karyawan)</div>';
+            if (ps.bpjs_kesehatan || ps.bpjs_ketenagakerjaan) {
+                h += row('BPJS Kesehatan (1% / 4% PT)', (Number(ps.bpjs_kes_emp) > 0 ? '-' : '') + rp(ps.bpjs_kes_emp), Number(ps.bpjs_kes_emp) > 0 ? 'text-danger' : 'text-muted-foreground');
+                h += row('BPJS TK — JHT (2% / 3,7% PT)', (Number(ps.bpjs_jht_emp) > 0 ? '-' : '') + rp(ps.bpjs_jht_emp), Number(ps.bpjs_jht_emp) > 0 ? 'text-danger' : 'text-muted-foreground');
+                h += row('BPJS TK — JP (1% / 2% PT)', (Number(ps.bpjs_jp_emp) > 0 ? '-' : '') + rp(ps.bpjs_jp_emp), Number(ps.bpjs_jp_emp) > 0 ? 'text-danger' : 'text-muted-foreground');
+            } else {
+                h += '<div class="text-xs text-muted-foreground">Belum terdaftar BPJS pada kontrak kerja aktif (Rp 0).</div>';
+            }
+            h += '</div>';
+
+            h += '<div class="rounded-md bg-muted/50 p-3">';
+            h += row('Total Potongan', (Number(ps.total_deductions) > 0 ? '-' : '') + rp(ps.total_deductions), Number(ps.total_deductions) > 0 ? 'text-danger' : 'text-muted-foreground');
+            h += '<div class="mt-1.5 flex items-center justify-between border-t border-solid border-border pt-2 text-base font-extrabold"><span>Estimasi Gaji Bersih</span><span class="tabular-nums text-signal">' + rp(ps.net_take_home) + '</span></div>';
+            h += '</div>';
+
+            document.getElementById('epModalBody').innerHTML = h;
+            document.getElementById('empPayslipModal').style.display = 'flex';
+        }
         </script>
+
+        <!-- Employee Payslip Breakdown Modal -->
+        <div id="empPayslipModal" class="fixed inset-0 z-[1050] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+            <div class="ui-card max-h-[90vh] w-full max-w-lg overflow-y-auto p-5 sm:p-6">
+                <div class="mb-3 flex items-start justify-between gap-3">
+                    <div>
+                        <h3 class="m-0 text-lg font-bold">Rincian Estimasi Slip Gaji</h3>
+                        <div id="epModalName" class="mt-0.5 text-sm font-semibold text-primary"></div>
+                        <div id="epModalPeriod" class="text-xs text-muted-foreground"></div>
+                    </div>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="document.getElementById('empPayslipModal').style.display='none'">&times;</button>
+                </div>
+                <div id="epModalBody"></div>
+                <div class="mt-4 flex justify-end">
+                    <button type="button" class="ui-btn ui-btn-primary" onclick="document.getElementById('empPayslipModal').style.display='none'">Tutup</button>
+                </div>
+            </div>
+        </div>
 
     <?php elseif ($tab === 'kasbon'): ?>
         <?php
