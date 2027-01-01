@@ -158,7 +158,7 @@ $permissions = [
     // Bendahara: seluruh sisi keuangan, tanpa pengaturan sistem, pengguna, dan backup.
     'bendahara' => ['admin_dashboard', 'admin_cash', 'admin_expenses', 'admin_receivables', 'admin_reports', 'admin_report_assets',
         'admin_invoices', 'admin_create_invoice', 'admin_edit_quick_invoice', 'admin_customers', 'admin_new_customers',
-        'admin_partner_dashboard', 'admin_pks', 'pks_print', 'admin_lko_report', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_audit', 'admin_hrd',
+        'admin_partner_dashboard', 'admin_pks', 'pks_print', 'admin_executive_kpi', 'api_executive_kpi', 'admin_lko_report', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_audit', 'admin_hrd',
         'hrd_contract_print',
         'invoice_print', 'admin_wa_gateway', 'change_password', 'change_password_post'],
     'collector' => ['collector', 'admin_customers', 'admin_invoices', 'invoice_print', 'router_data', 'admin_areas', 'admin_wa_gateway', 'collector_settings', 'staff_portal', 'hrd_contract_print', 'change_password', 'change_password_post'],
@@ -196,6 +196,7 @@ $role_blocked_actions = [
         'admin_hrd'       => ['delete_contract', 'delete_attendance', 'delete_reimbursement', 'delete_leave_request', 'save_settings'],
         'admin_partner_dashboard' => ['delete_partner_customer', 'bulk_delete_partner_customers', 'delete_all_partner_customers'],
         'admin_pks'               => ['delete_pks'],
+        'admin_executive_kpi'     => ['save_params', 'delete_capex', 'delete_opex', 'delete_cpe'],
     ],
 ];
 if (isset($role_blocked_actions[$user_role][$page])) {
@@ -219,6 +220,7 @@ $post_only_actions = [
     'admin_customers' => ['delete', 'bulk_delete', 'generate_partner_levy'],
     'admin_partner_dashboard' => ['save_levy_settings', 'generate_levy_invoice', 'delete_partner_customer', 'bulk_delete_partner_customers', 'delete_all_partner_customers'],
     'admin_pks'       => ['save_pks', 'delete_pks', 'update_status'],
+    'admin_executive_kpi' => ['save_params', 'save_capex', 'delete_capex', 'save_opex', 'delete_opex', 'auto_post_bhp_uso', 'save_cpe', 'delete_cpe', 'save_churn_psb'],
     'admin_expenses'  => ['delete'],
     'admin_invoices'  => ['mark_paid', 'unpay', 'delete', 'mark_paid_bulk', 'update_payment_date'],
     'admin_landing'   => ['delete_package', 'delete_logo'],
@@ -285,6 +287,12 @@ switch ($page) {
     case 'admin_pks':
         require __DIR__ . '/views/admin/pks.php';
         break;
+    case 'admin_executive_kpi':
+        require __DIR__ . '/views/admin/executive_kpi.php';
+        break;
+    case 'api_executive_kpi':
+        require __DIR__ . '/app/api_executive_kpi.php';
+        exit;
     case 'pks_print':
         require __DIR__ . '/views/pks_print.php';
         exit;

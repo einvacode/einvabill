@@ -41,6 +41,7 @@ $page_titles = [
     'admin_reports' => 'Laporan Keuangan',
     'admin_report_assets' => 'Laporan Inventaris Aset',
     'admin_lko_report' => 'Laporan LKO Komdigi',
+    'admin_executive_kpi' => 'Executive Financial & KPI',
     'admin_updater' => 'Update System',
     'admin_updater_run' => 'Update System',
     'admin_banners' => 'Manajemen Banner Informasi',
@@ -275,6 +276,7 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=admin_receivables', 'fas fa-hourglass-half', 'Umur Piutang', $page == 'admin_receivables') ?>
 
                 <?= nav_heading('Laporan') ?>
+                <?= nav_item('index.php?page=admin_executive_kpi', 'fas fa-chart-area', 'Executive KPI & BEP', $page == 'admin_executive_kpi') ?>
                 <?= nav_item('index.php?page=admin_reports', 'fas fa-chart-line', 'Laporan Keuangan', $page == 'admin_reports') ?>
                 <?= nav_item('index.php?page=admin_lko_report', 'fas fa-landmark', 'Laporan LKO Komdigi', $page == 'admin_lko_report') ?>
                 <?= nav_item('index.php?page=admin_report_assets', 'fas fa-file-contract', 'Laporan Aset', $page == 'admin_report_assets') ?>
@@ -320,6 +322,7 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=admin_pks', 'fas fa-file-signature', 'PKS Mitra (T3)', $page == 'admin_pks') ?>
 
                 <?= nav_heading('Laporan') ?>
+                <?= nav_item('index.php?page=admin_executive_kpi', 'fas fa-chart-area', 'Executive KPI & BEP', $page == 'admin_executive_kpi') ?>
                 <?= nav_item('index.php?page=admin_reports', 'fas fa-chart-line', 'Laporan Keuangan', $page == 'admin_reports') ?>
                 <?= nav_item('index.php?page=admin_lko_report', 'fas fa-landmark', 'Laporan LKO Komdigi', $page == 'admin_lko_report') ?>
                 <?= nav_item('index.php?page=admin_report_assets', 'fas fa-file-contract', 'Laporan Aset', $page == 'admin_report_assets') ?>
@@ -502,6 +505,7 @@ function nav_heading(string $text): string {
                 <a href="index.php?page=admin_new_customers" class="sheet-item <?= $page == 'admin_new_customers' ? 'active' : '' ?>"><i class="fas fa-star"></i>Pelanggan Baru</a>
                 <a href="index.php?page=admin_create_invoice" class="sheet-item <?= $page == 'admin_create_invoice' ? 'active' : '' ?>"><i class="fas fa-file-invoice"></i>Invoice Eksternal</a>
                 <a href="index.php?page=admin_assets" class="sheet-item <?= $page == 'admin_assets' ? 'active' : '' ?>"><i class="fas fa-boxes"></i>Aset</a>
+                <a href="index.php?page=admin_executive_kpi" class="sheet-item <?= $page == 'admin_executive_kpi' ? 'active' : '' ?>"><i class="fas fa-chart-area"></i>Executive KPI</a>
                 <a href="index.php?page=admin_reports" class="sheet-item <?= $page == 'admin_reports' ? 'active' : '' ?>"><i class="fas fa-chart-line"></i>Laporan Keuangan</a>
                 <a href="index.php?page=admin_lko_report" class="sheet-item <?= $page == 'admin_lko_report' ? 'active' : '' ?>"><i class="fas fa-landmark"></i>LKO Komdigi</a>
                 <a href="index.php?page=admin_report_assets" class="sheet-item <?= $page == 'admin_report_assets' ? 'active' : '' ?>"><i class="fas fa-file-contract"></i>Laporan Aset</a>

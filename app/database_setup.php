@@ -480,9 +480,66 @@ function run_database_setup($db) {
         );
     ");
 
+    // Executive Financial & KPI Tables (CAPEX, OPEX/HPP, CPE/ONT Inventory)
+    $db->exec("
+        CREATE TABLE IF NOT EXISTS fin_capex_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER DEFAULT 1,
+            item_name TEXT NOT NULL,
+            category TEXT NOT NULL,
+            area TEXT,
+            odp_id INTEGER DEFAULT 0,
+            purchase_date TEXT NOT NULL,
+            amount REAL NOT NULL DEFAULT 0,
+            useful_life_months INTEGER DEFAULT 48,
+            salvage_value REAL DEFAULT 0,
+            vendor TEXT,
+            notes TEXT,
+            created_by INTEGER,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    ");
+    $db->exec("
+        CREATE TABLE IF NOT EXISTS fin_opex_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER DEFAULT 1,
+            period_ym TEXT NOT NULL,
+            entry_date TEXT NOT NULL,
+            cost_group TEXT NOT NULL DEFAULT 'FIXED_OPEX',
+            category TEXT NOT NULL,
+            description TEXT,
+            amount REAL NOT NULL DEFAULT 0,
+            area TEXT,
+            notes TEXT,
+            created_by INTEGER,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+    ");
+    $db->exec("
+        CREATE TABLE IF NOT EXISTS fin_cpe_inventory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER DEFAULT 1,
+            serial_number TEXT,
+            model TEXT NOT NULL,
+            brand TEXT,
+            purchase_date TEXT NOT NULL,
+            unit_cost REAL NOT NULL DEFAULT 0,
+            install_material_cost REAL DEFAULT 0,
+            useful_life_months INTEGER DEFAULT 36,
+            status TEXT DEFAULT 'Stok',
+            customer_id INTEGER DEFAULT 0,
+            area TEXT,
+            installed_date TEXT,
+            notes TEXT,
+            created_by INTEGER,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE SET NULL
+        );
+    ");
+
     // 2. Incremental Schema Migrations (Safety check for existing databases)
     $cols_to_add = [
-        'customers' => ['router_id' => 'INTEGER DEFAULT 0', 'pppoe_name' => 'TEXT', 'customer_code' => 'TEXT', 'area' => 'TEXT', 'created_by' => 'INTEGER DEFAULT 0', 'lat' => 'TEXT', 'lng' => 'TEXT', 'odp_id' => 'INTEGER DEFAULT 0', 'odp_port' => 'INTEGER', 'path_json' => 'TEXT', 'collector_id' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'ppn_active' => 'INTEGER DEFAULT 0', 'bhp_active' => 'INTEGER DEFAULT 0', 'uso_active' => 'INTEGER DEFAULT 0', 'bhp_rate' => 'REAL DEFAULT 0.5', 'uso_rate' => 'REAL DEFAULT 1.25', 'omset_basis' => "TEXT DEFAULT 'billed'", 'pks_number' => 'TEXT', 'pks_start_date' => 'TEXT', 'pks_end_date' => 'TEXT', 'email' => 'TEXT', 'company_name' => 'TEXT', 'npwp' => 'TEXT'],
+        'customers' => ['router_id' => 'INTEGER DEFAULT 0', 'pppoe_name' => 'TEXT', 'customer_code' => 'TEXT', 'area' => 'TEXT', 'created_by' => 'INTEGER DEFAULT 0', 'lat' => 'TEXT', 'lng' => 'TEXT', 'odp_id' => 'INTEGER DEFAULT 0', 'odp_port' => 'INTEGER', 'path_json' => 'TEXT', 'collector_id' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'ppn_active' => 'INTEGER DEFAULT 0', 'bhp_active' => 'INTEGER DEFAULT 0', 'uso_active' => 'INTEGER DEFAULT 0', 'bhp_rate' => 'REAL DEFAULT 0.5', 'uso_rate' => 'REAL DEFAULT 1.25', 'omset_basis' => "TEXT DEFAULT 'billed'", 'pks_number' => 'TEXT', 'pks_start_date' => 'TEXT', 'pks_end_date' => 'TEXT', 'email' => 'TEXT', 'company_name' => 'TEXT', 'npwp' => 'TEXT', 'installation_fee' => 'REAL DEFAULT 0', 'service_status' => "TEXT DEFAULT 'Aktif'", 'churn_date' => 'TEXT'],
         'users' => ['area' => 'TEXT', 'customer_id' => 'INTEGER', 'brand_name' => 'TEXT', 'brand_logo' => 'TEXT', 'brand_qris' => 'TEXT', 'brand_address' => 'TEXT', 'brand_contact' => 'TEXT', 'brand_bank' => 'TEXT', 'brand_rekening' => 'TEXT', 'wa_template' => 'TEXT', 'wa_template_paid' => 'TEXT', 'tenant_id' => 'INTEGER DEFAULT 1', 'must_change_password' => 'INTEGER DEFAULT 0'],
         'invoices' => ['discount' => 'REAL DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'billing_address' => 'TEXT', 'billing_phone' => 'TEXT', 'billing_email' => 'TEXT', 'issued_by_id' => 'INTEGER', 'issued_by_name' => 'TEXT', 'payment_instructions' => 'TEXT', 'created_via' => 'TEXT', 'billing_company' => 'TEXT', 'billing_npwp' => 'TEXT'],
         'routers' => ['created_by' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'api_type' => "TEXT DEFAULT 'api'", 'verify_ssl' => 'INTEGER DEFAULT 0'],
@@ -496,7 +553,7 @@ function run_database_setup($db) {
         'landing_logos' => ['tenant_id' => 'INTEGER DEFAULT 1'],
         'hrd_settings' => ['default_weekly_off' => 'INTEGER DEFAULT 1', 'default_annual_leave' => 'INTEGER DEFAULT 12'],
         'hrd_contracts' => ['wage_items_json' => 'TEXT', 'weekly_off_days' => 'INTEGER DEFAULT 1', 'annual_leave_days' => 'INTEGER DEFAULT 12'],
-        'settings' => ['license_key' => 'TEXT', 'license_expiry' => 'TEXT', 'license_type' => 'TEXT', 'installation_date' => 'TEXT', 'site_url' => "TEXT DEFAULT 'http://fibernodeinternet.com'", 'acs_url' => 'TEXT', 'acs_user' => 'TEXT', 'acs_pass' => 'TEXT', 'landing_hero_title' => 'TEXT', 'landing_hero_text' => 'TEXT', 'landing_about_us' => 'TEXT', 'db_version' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'debug_mode' => 'INTEGER DEFAULT 0', 'company_qris' => 'TEXT', 'company_contact' => 'TEXT', 'fin_opening_date' => 'TEXT', 'fin_opening_cash' => 'REAL DEFAULT 0', 'fin_paid_capital' => 'REAL DEFAULT 0', 'fin_liabilities' => 'REAL DEFAULT 0', 'fin_asset_life_years' => 'INTEGER DEFAULT 4', 'fin_tax_rate' => 'REAL DEFAULT 0.5', 'auto_invoice_enabled' => 'INTEGER DEFAULT 1', 'auto_invoice_lead_days' => 'INTEGER DEFAULT 3', 'isp_license_number' => 'TEXT', 'kbli_61101_license' => 'TEXT', 'kbli_61102_license' => 'TEXT', 'kbli_61104_license' => 'TEXT', 't3_official_receipt' => 'INTEGER DEFAULT 1', 't3_use_isp_bank' => 'INTEGER DEFAULT 0']
+        'settings' => ['license_key' => 'TEXT', 'license_expiry' => 'TEXT', 'license_type' => 'TEXT', 'installation_date' => 'TEXT', 'site_url' => "TEXT DEFAULT 'http://fibernodeinternet.com'", 'acs_url' => 'TEXT', 'acs_user' => 'TEXT', 'acs_pass' => 'TEXT', 'landing_hero_title' => 'TEXT', 'landing_hero_text' => 'TEXT', 'landing_about_us' => 'TEXT', 'db_version' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'debug_mode' => 'INTEGER DEFAULT 0', 'company_qris' => 'TEXT', 'company_contact' => 'TEXT', 'fin_opening_date' => 'TEXT', 'fin_opening_cash' => 'REAL DEFAULT 0', 'fin_paid_capital' => 'REAL DEFAULT 0', 'fin_liabilities' => 'REAL DEFAULT 0', 'fin_asset_life_years' => 'INTEGER DEFAULT 4', 'fin_tax_rate' => 'REAL DEFAULT 0.5', 'auto_invoice_enabled' => 'INTEGER DEFAULT 1', 'auto_invoice_lead_days' => 'INTEGER DEFAULT 3', 'isp_license_number' => 'TEXT', 'kbli_61101_license' => 'TEXT', 'kbli_61102_license' => 'TEXT', 'kbli_61104_license' => 'TEXT', 't3_official_receipt' => 'INTEGER DEFAULT 1', 't3_use_isp_bank' => 'INTEGER DEFAULT 0', 'exec_extra_capex' => 'REAL DEFAULT 0', 'exec_fixed_cost_override' => 'REAL DEFAULT 0', 'exec_variable_cost_pct' => 'REAL DEFAULT 0', 'exec_profit_target' => 'REAL DEFAULT 0']
     ];
 
     foreach ($cols_to_add as $table => $cols) {
@@ -574,6 +631,9 @@ function run_database_setup($db) {
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_leave_user ON hrd_leave_requests(user_id, start_date)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_partner_pks_tenant_partner ON partner_pks_contracts(tenant_id, partner_customer_id)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_partner_pks_tenant_status ON partner_pks_contracts(tenant_id, status, end_date)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_fin_capex_tenant_area ON fin_capex_items(tenant_id, area, purchase_date)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_fin_opex_tenant_ym ON fin_opex_entries(tenant_id, period_ym, cost_group)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_fin_cpe_tenant_status ON fin_cpe_inventory(tenant_id, status, customer_id)");
 
     // 4. Seed Data
     // Default Settings
@@ -590,9 +650,9 @@ function run_database_setup($db) {
     $check_settings = $db->query("SELECT COUNT(*) FROM settings")->fetchColumn();
     if ($check_settings == 0) {
         $db->exec("INSERT INTO settings (id, company_name, company_tagline, company_address, wa_template, landing_hero_title, landing_hero_text, db_version) 
-                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 42)");
+                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 44)");
     } else {
-        $db->exec("UPDATE settings SET db_version = 42 WHERE id = 1");
+        $db->exec("UPDATE settings SET db_version = 44 WHERE id = 1");
     }
 
     // Default Users
