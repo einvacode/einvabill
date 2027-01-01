@@ -277,6 +277,19 @@ function hrd_contract_validate(array $data): array {
     $weekly_off_days = max(0, min(3, intval($data['weekly_off_days'] ?? 1)));
     $annual_leave_days = max(0, min(30, intval($data['annual_leave_days'] ?? 12)));
 
+    $pkwt_basis = (($data['pkwt_basis'] ?? 'duration') === 'project') ? 'project' : 'duration';
+    $pkwt_project_name = mb_substr(trim((string)($data['pkwt_project_name'] ?? '')), 0, 200);
+    $jobdesk_id = !empty($data['jobdesk_id']) ? max(0, intval($data['jobdesk_id'])) : null;
+    $business_field = mb_substr(trim((string)($data['business_field'] ?? '')), 0, 180);
+    $work_days_system = (intval($data['work_days_system'] ?? 6) === 5) ? 5 : 6;
+    $meal_allowance_daily = max(0.0, (float)preg_replace('/[^0-9.]/', '', (string)($data['meal_allowance_daily'] ?? 0)));
+    $transport_allowance_daily = max(0.0, (float)preg_replace('/[^0-9.]/', '', (string)($data['transport_allowance_daily'] ?? 0)));
+    $pay_day = max(1, min(31, intval($data['pay_day'] ?? 25)));
+    $late_tolerance_minutes = max(0, min(180, intval($data['late_tolerance_minutes'] ?? 15)));
+    $late_penalty_amount = max(0.0, (float)preg_replace('/[^0-9.]/', '', (string)($data['late_penalty_amount'] ?? 15000)));
+    $late_cut_meal = isset($data['late_cut_meal']) ? (!empty($data['late_cut_meal']) ? 1 : 0) : 1;
+    $nda_years = max(1, min(10, intval($data['nda_years'] ?? 3)));
+
     $start_dt = new DateTimeImmutable($start_date);
     $end_date = null;
     $duration_months = 0;
@@ -365,7 +378,19 @@ function hrd_contract_validate(array $data): array {
             'wage_items_json' => $wage_items_json,
             'weekly_off_days' => $weekly_off_days,
             'annual_leave_days' => $annual_leave_days,
-            'work_hours' => trim((string)($data['work_hours'] ?? '')) ?: 'Senin - Sabtu, 08:00 - 17:00 WIB (40 jam/minggu sesuai PP 35/2021)',
+            'pkwt_basis' => $pkwt_basis,
+            'pkwt_project_name' => $pkwt_project_name,
+            'jobdesk_id' => $jobdesk_id ?: null,
+            'business_field' => $business_field,
+            'work_days_system' => $work_days_system,
+            'meal_allowance_daily' => $meal_allowance_daily,
+            'transport_allowance_daily' => $transport_allowance_daily,
+            'pay_day' => $pay_day,
+            'late_tolerance_minutes' => $late_tolerance_minutes,
+            'late_penalty_amount' => $late_penalty_amount,
+            'late_cut_meal' => $late_cut_meal,
+            'nda_years' => $nda_years,
+            'work_hours' => trim((string)($data['work_hours'] ?? '')) ?: ($work_days_system === 5 ? 'Senin - Jumat, 08:00 - 17:00 WIB (istirahat 1 jam, 40 jam/minggu)' : 'Senin - Sabtu, 08:00 - 16:00 WIB (istirahat 1 jam, 40 jam/minggu)'),
             'job_scope' => trim((string)($data['job_scope'] ?? '')),
             'bpjs_kesehatan' => !empty($data['bpjs_kesehatan']) ? 1 : 0,
             'bpjs_ketenagakerjaan' => !empty($data['bpjs_ketenagakerjaan']) ? 1 : 0,
@@ -563,4 +588,189 @@ function hrd_attendance_status_meta(string $status): array {
         'Cuti'      => ['label' => 'Cuti',      'badge' => 'ui-badge-muted'],
         'Alpha'     => ['label' => 'Alpha',     'badge' => 'ui-badge-danger'],
     ][$status] ?? ['label' => $status, 'badge' => 'ui-badge-muted'];
+}
+
+/**
+ * Default ISP Jobdesk Kontrak templates (auto-seeded per tenant on first access).
+ */
+function hrd_default_jobdesk_templates(): array {
+    return [
+        [
+            'role_key' => 'finance',
+            'name' => 'Finance & Administrasi Keuangan',
+            'job_title' => 'Finance',
+            'department' => 'Keuangan & Administrasi',
+            'work_days_system' => 5,
+            'sort_order' => 1,
+            'job_scope' => implode("\n", [
+                'Mengelola pencatatan arus kas masuk/keluar, rekonsiliasi bank, dan pelaporan keuangan harian, mingguan, serta bulanan perusahaan.',
+                'Memverifikasi pembayaran tagihan pelanggan, setoran kolektor, tagihan mitra/POP, serta pengajuan reimbursement operasional.',
+                'Menyusun invoice, faktur, rekap piutang, dan pengarsipan bukti transaksi secara rapi, akurat, dan tepat waktu.',
+                'Membantu perhitungan pajak, kewajiban regulasi (BHP/USO), serta koordinasi pembayaran gaji/tunjangan karyawan.',
+                'Menjaga kerahasiaan penuh data keuangan, rekening perusahaan, dan basis data pelanggan.',
+            ]),
+        ],
+        [
+            'role_key' => 'collector',
+            'name' => 'Kolektor / Penagih Lapangan',
+            'job_title' => 'Kolektor / Penagih Lapangan',
+            'department' => 'Penagihan & Keuangan',
+            'work_days_system' => 6,
+            'sort_order' => 2,
+            'job_scope' => implode("\n", [
+                'Melaksanakan kunjungan penagihan tagihan internet bulanan kepada pelanggan sesuai jadwal siklus tagih dan area kerja yang ditetapkan.',
+                'Mencatat setiap penerimaan pembayaran pelanggan secara real-time melalui aplikasi billing perusahaan dan menerbitkan bukti bayar resmi.',
+                'Menyetorkan seluruh uang hasil penagihan secara penuh, jujur, dan tepat waktu kepada kasir/rekening resmi perusahaan tanpa selisih.',
+                'Melaporkan kendala pembayaran, permintaan pindah paket, keluhan pelanggan, maupun rencana pemutusan layanan kepada tim admin/operasional.',
+                'Menjaga sikap sopan, profesional, dan nama baik perusahaan di hadapan seluruh pelanggan.',
+            ]),
+        ],
+        [
+            'role_key' => 'teknisi',
+            'name' => 'Teknisi Jaringan & PSB',
+            'job_title' => 'Teknisi Jaringan & PSB',
+            'department' => 'Operasional Lapangan',
+            'work_days_system' => 6,
+            'sort_order' => 3,
+            'job_scope' => implode("\n", [
+                'Melaksanakan instalasi baru (PSB), penarikan kabel dropcore fiber optik, terminasi, pemasangan ONT/CPE, dan aktivasi layanan pelanggan.',
+                'Melakukan penanganan gangguan (troubleshooting) di lokasi pelanggan sesuai target SLA dan tiket gangguan dari tim NOC/CS.',
+                'Mencatat penggunaan material instalasi, nomor seri perangkat CPE/ONT, foto hasil kerja, dan laporan penyelesaian tiket pada sistem perusahaan.',
+                'Merawat serta menjaga kelengkapan alat kerja (splicer, OPM, tangga, toolkit, dan kendaraan dinas) sesuai standar K3.',
+                'Memberikan edukasi singkat penggunaan perangkat kepada pelanggan dan menjaga kualitas layanan serta nama baik perusahaan.',
+            ]),
+        ],
+        [
+            'role_key' => 'noc',
+            'name' => 'NOC (Network Operations Center)',
+            'job_title' => 'NOC Engineer',
+            'department' => 'Network & Infrastruktur',
+            'work_days_system' => 6,
+            'sort_order' => 4,
+            'job_scope' => implode("\n", [
+                'Memantau kinerja jaringan inti (core router, OLT, server, upstream/NAP, link distribusi, dan trafik pelanggan) secara berkala sesuai jadwal shift.',
+                'Melakukan konfigurasi, provisioning PPPoE/VLAN/ONT, isolir/aktivasi otomatis, serta penanganan awal gangguan jaringan tingkat L1–L2.',
+                'Menganalisis akar masalah gangguan (root cause analysis), membuat tiket eskalasi ke tim lapangan/vendor upstream, dan mendokumentasikan riwayat insiden.',
+                'Menjaga keamanan serta kerahasiaan kredensial perangkat jaringan, topologi, IP address, dan backup konfigurasi secara rutin.',
+                'Menyusun laporan uptime jaringan, utilisasi bandwidth, dan SLA harian/bulanan untuk manajemen.',
+            ]),
+        ],
+        [
+            'role_key' => 'maintenance',
+            'name' => 'Maintenance Infrastruktur Jaringan',
+            'job_title' => 'Teknisi Maintenance Infrastruktur',
+            'department' => 'Infrastruktur & OSP',
+            'work_days_system' => 6,
+            'sort_order' => 5,
+            'job_scope' => implode("\n", [
+                'Melaksanakan pemeliharaan preventif dan korektif pada infrastruktur jaringan backbone/distribusi (tiang, ODC, ODP, joint closure, dan kabel FO udara/tanah).',
+                'Melakukan penyambungan kabel fiber optik (splicing), pengukuran redaman menggunakan OTDR/OPM, serta penataan ulang kabel agar sesuai standar teknis.',
+                'Memetakan jalur jaringan, titik ODP, dan dokumentasi perubahan aset lapangan untuk memperbarui database infrastruktur perusahaan.',
+                'Merawat perangkat aktif di POP/BTS (OLT, switch, UPS, baterai, grounding, dan pendingin ruangan) serta merespons cepat kondisi darurat/gangguan massal.',
+                'Mematuhi prosedur keselamatan dan kesehatan kerja (K3), termasuk penggunaan APD lengkap saat bekerja di ketinggian maupun jalur listrik.',
+            ]),
+        ],
+        [
+            'role_key' => 'cs',
+            'name' => 'Customer Service & Admin Billing',
+            'job_title' => 'Customer Service & Admin Billing',
+            'department' => 'Layanan Pelanggan',
+            'work_days_system' => 6,
+            'sort_order' => 6,
+            'job_scope' => implode("\n", [
+                'Melayani pertanyaan, pendaftaran pelanggan baru, permintaan upgrade/downgrade paket, dan keluhan layanan melalui WhatsApp, telepon, maupun tatap muka.',
+                'Membuat dan mendistribusikan pengingat tagihan bulanan, memverifikasi bukti transfer pelanggan, serta mengoordinasikan tiket gangguan kepada tim NOC/Teknisi.',
+                'Memastikan data pelanggan, status layanan (aktif/isolir/putus), dan riwayat komunikasi tercatat rapi dan akurat di aplikasi billing.',
+                'Melakukan tindak lanjut kepuasan pelanggan (follow-up) setelah instalasi maupun perbaikan gangguan selesai dilakukan.',
+                'Menjaga etika komunikasi, kerahasiaan data pelanggan, dan citra profesional perusahaan.',
+            ]),
+        ],
+    ];
+}
+
+/** Auto-seed default jobdesk templates if a tenant has none yet. */
+function hrd_jobdesks_ensure_defaults(PDO $db, int $tenant_id): void {
+    try {
+        $st = $db->prepare("SELECT COUNT(*) FROM hrd_contract_jobdesks WHERE tenant_id = ?");
+        $st->execute([$tenant_id]);
+        if ((int)$st->fetchColumn() > 0) return;
+
+        $ins = $db->prepare("
+            INSERT INTO hrd_contract_jobdesks (tenant_id, role_key, name, job_title, department, work_days_system, job_scope, is_active, sort_order, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        ");
+        $now = date('Y-m-d H:i:s');
+        foreach (hrd_default_jobdesk_templates() as $tpl) {
+            $ins->execute([
+                $tenant_id,
+                $tpl['role_key'],
+                $tpl['name'],
+                $tpl['job_title'],
+                $tpl['department'],
+                (int)$tpl['work_days_system'],
+                $tpl['job_scope'],
+                (int)$tpl['sort_order'],
+                $now,
+            ]);
+        }
+    } catch (Exception $e) {}
+}
+
+/** List jobdesk templates for a tenant (auto-seeding defaults once). */
+function hrd_jobdesks_list(PDO $db, int $tenant_id): array {
+    hrd_jobdesks_ensure_defaults($db, $tenant_id);
+    try {
+        $st = $db->prepare("SELECT * FROM hrd_contract_jobdesks WHERE tenant_id = ? ORDER BY sort_order ASC, name ASC");
+        $st->execute([$tenant_id]);
+        return $st->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Exception $e) {
+        return [];
+    }
+}
+
+/** Create or update a contract jobdesk template. */
+function hrd_jobdesk_save(PDO $db, int $tenant_id, array $post): array {
+    $id = max(0, intval($post['id'] ?? 0));
+    $name = mb_substr(trim((string)($post['name'] ?? '')), 0, 120);
+    $job_title = mb_substr(trim((string)($post['job_title'] ?? '')), 0, 120);
+    $department = mb_substr(trim((string)($post['department'] ?? '')), 0, 100);
+    $work_days = (intval($post['work_days_system'] ?? 6) === 5) ? 5 : 6;
+    $job_scope = trim((string)($post['job_scope'] ?? ''));
+    $sort_order = max(0, intval($post['sort_order'] ?? 0));
+    $now = date('Y-m-d H:i:s');
+
+    if ($name === '' || $job_title === '' || $job_scope === '') {
+        return ['ok' => false, 'error' => 'Nama template, jabatan, dan uraian tugas (jobdesk) wajib diisi.'];
+    }
+
+    try {
+        if ($id > 0) {
+            $chk = $db->prepare("SELECT id FROM hrd_contract_jobdesks WHERE id = ? AND tenant_id = ? LIMIT 1");
+            $chk->execute([$id, $tenant_id]);
+            if (!$chk->fetchColumn()) {
+                return ['ok' => false, 'error' => 'Template jobdesk tidak ditemukan.'];
+            }
+            $db->prepare("
+                UPDATE hrd_contract_jobdesks
+                SET name = ?, job_title = ?, department = ?, work_days_system = ?, job_scope = ?, sort_order = ?, updated_at = ?
+                WHERE id = ? AND tenant_id = ?
+            ")->execute([$name, $job_title, $department, $work_days, $job_scope, $sort_order, $now, $id, $tenant_id]);
+            return ['ok' => true, 'id' => $id, 'mode' => 'updated'];
+        }
+        $role_key = strtolower(preg_replace('/[^a-z0-9_]+/', '_', $job_title));
+        $db->prepare("
+            INSERT INTO hrd_contract_jobdesks (tenant_id, role_key, name, job_title, department, work_days_system, job_scope, is_active, sort_order, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+        ")->execute([$tenant_id, $role_key, $name, $job_title, $department, $work_days, $job_scope, $sort_order, $now, $now]);
+        return ['ok' => true, 'id' => (int)$db->lastInsertId(), 'mode' => 'created'];
+    } catch (Exception $e) {
+        return ['ok' => false, 'error' => 'Gagal menyimpan template jobdesk.'];
+    }
+}
+
+/** Delete a contract jobdesk template. */
+function hrd_jobdesk_delete(PDO $db, int $tenant_id, int $id): void {
+    try {
+        $db->prepare("DELETE FROM hrd_contract_jobdesks WHERE id = ? AND tenant_id = ?")->execute([$id, $tenant_id]);
+    } catch (Exception $e) {}
 }

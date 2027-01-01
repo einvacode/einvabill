@@ -128,6 +128,9 @@ $pks_info = function_exists('partner_pks_status')
             <?php if (!empty($partner['customer_id'])): ?>
                 <a class="ui-btn ui-btn-outline" href="index.php?page=admin_customers&action=details&id=<?= intval($partner['customer_id']) ?>"><i class="fas fa-handshake"></i> Tagihan kolektif</a>
             <?php endif; ?>
+            <?php if (($_SESSION['user_role'] ?? '') === 'admin' && $has_account): ?>
+                <a class="ui-btn ui-btn-outline" href="index.php?page=partner_backup&partner_id=<?= $pid ?>"><i class="fas fa-shield-alt"></i> Backup &amp; Restore</a>
+            <?php endif; ?>
             <form method="get" class="block">
                 <input type="hidden" name="page" value="admin_partner_dashboard">
                 <input type="hidden" name="action" value="detail">

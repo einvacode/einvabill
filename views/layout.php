@@ -70,6 +70,7 @@ $page_titles = [
     'partner_settings' => 'Pengaturan Profil Mitra',
     'partner_isp_invoices' => 'Tagihan ke ISP',
     'partner_reports' => 'Laporan Keuangan',
+    'partner_backup' => 'Backup & Restore Mitra',
     'partner_wa_device' => 'Perangkat WhatsApp',
 ];
 $topbar_title = $page_titles[$page] ?? '';
@@ -295,6 +296,7 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=admin_hrd&tab=attendance', 'fas fa-user-check', 'Absensi Karyawan', $page == 'admin_hrd' && $hrd_tab_nav == 'attendance') ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=leaves', 'fas fa-calendar-check', 'Libur &amp; Cuti', $page == 'admin_hrd' && $hrd_tab_nav == 'leaves', $hrd_leave_badge) ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=contracts', 'fas fa-file-signature', 'Kontrak PKWT / PKWTT', $page == 'admin_hrd' && $hrd_tab_nav == 'contracts') ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=jobdesks', 'fas fa-briefcase', 'Jobdesk Kontrak', $page == 'admin_hrd' && $hrd_tab_nav == 'jobdesks') ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=reimbursements', 'fas fa-receipt', 'Reimbursement', $page == 'admin_hrd' && $hrd_tab_nav == 'reimbursements', $hrd_reimb_badge) ?>
 
                 <?= nav_heading('Pengaturan') ?>
@@ -368,6 +370,7 @@ function nav_heading(string $text): string {
                         <?= nav_item('index.php?page=admin_expenses', 'fas fa-wallet', 'Catat Pengeluaran', $page == 'admin_expenses') ?>
                     </div>
                 </div>
+                <?= nav_item('index.php?page=partner_backup', 'fas fa-shield-alt', 'Backup & Restore', $page == 'partner_backup') ?>
                 <?= nav_item('index.php?page=partner_settings', 'fas fa-cog', 'Profil & Branding', $page == 'partner_settings') ?>
                 <?= nav_item('index.php?page=partner_wa_device', 'fab fa-whatsapp', 'Perangkat WhatsApp', $page == 'partner_wa_device', '<span class="wa-status-sidebar-badge ml-auto"></span>') ?>
             <?php elseif ($role === 'teknisi'): ?>

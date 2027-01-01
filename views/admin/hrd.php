@@ -18,8 +18,8 @@ $is_super_hrd = ($raw_role === 'admin');
 
 $action = (string)($_GET['action'] ?? '');
 $allowed_tabs = $is_super_hrd
-    ? ['attendance', 'leaves', 'contracts', 'reimbursements', 'settings']
-    : ['attendance', 'leaves', 'contracts', 'reimbursements'];
+    ? ['attendance', 'leaves', 'contracts', 'jobdesks', 'reimbursements', 'settings']
+    : ['attendance', 'leaves', 'contracts', 'jobdesks', 'reimbursements'];
 $tab = in_array($_GET['tab'] ?? '', $allowed_tabs, true) ? $_GET['tab'] : 'attendance';
 
 $att_dir_fs = __DIR__ . '/../../public/uploads/hrd/attendance';
@@ -199,6 +199,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
                 job_title=?, department=?, work_location=?, start_date=?, end_date=?,
                 duration_months=?, probation_months=?, base_salary=?, allowances=?, allowance_detail=?,
                 wage_items_json=?, weekly_off_days=?, annual_leave_days=?,
+                pkwt_basis=?, pkwt_project_name=?, jobdesk_id=?, business_field=?, work_days_system=?,
+                meal_allowance_daily=?, transport_allowance_daily=?, pay_day=?,
+                late_tolerance_minutes=?, late_penalty_amount=?, late_cut_meal=?, nda_years=?,
                 work_hours=?, job_scope=?, bpjs_kesehatan=?, bpjs_ketenagakerjaan=?,
                 pkwt_compensation_note=?, custom_clauses=?, signer_name=?, signer_title=?,
                 signed_place=?, signed_date=?, status=?, updated_at=?
@@ -209,6 +212,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
             $c['job_title'], $c['department'], $c['work_location'], $c['start_date'], $c['end_date'],
             $c['duration_months'], $c['probation_months'], $c['base_salary'], $c['allowances'], $c['allowance_detail'],
             $c['wage_items_json'], $c['weekly_off_days'], $c['annual_leave_days'],
+            $c['pkwt_basis'], $c['pkwt_project_name'], $c['jobdesk_id'], $c['business_field'], $c['work_days_system'],
+            $c['meal_allowance_daily'], $c['transport_allowance_daily'], $c['pay_day'],
+            $c['late_tolerance_minutes'], $c['late_penalty_amount'], $c['late_cut_meal'], $c['nda_years'],
             $c['work_hours'], $c['job_scope'], $c['bpjs_kesehatan'], $c['bpjs_ketenagakerjaan'],
             $c['pkwt_compensation_note'], $c['custom_clauses'], $c['signer_name'], $c['signer_title'],
             $c['signed_place'], $c['signed_date'], $c['status'], $now_str,
@@ -223,16 +229,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
                 job_title, department, work_location, start_date, end_date,
                 duration_months, probation_months, base_salary, allowances, allowance_detail,
                 wage_items_json, weekly_off_days, annual_leave_days,
+                pkwt_basis, pkwt_project_name, jobdesk_id, business_field, work_days_system,
+                meal_allowance_daily, transport_allowance_daily, pay_day,
+                late_tolerance_minutes, late_penalty_amount, late_cut_meal, nda_years,
                 work_hours, job_scope, bpjs_kesehatan, bpjs_ketenagakerjaan,
                 pkwt_compensation_note, custom_clauses, signer_name, signer_title,
                 signed_place, signed_date, status, created_by, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ")->execute([
             $tenant_id, $c['user_id'], $c['contract_number'], $c['contract_type'], $c['employee_name'], $c['employee_nik'],
             $c['employee_birth_place'], $c['employee_birth_date'], $c['employee_gender'], $c['employee_address'], $c['employee_phone'],
             $c['job_title'], $c['department'], $c['work_location'], $c['start_date'], $c['end_date'],
             $c['duration_months'], $c['probation_months'], $c['base_salary'], $c['allowances'], $c['allowance_detail'],
             $c['wage_items_json'], $c['weekly_off_days'], $c['annual_leave_days'],
+            $c['pkwt_basis'], $c['pkwt_project_name'], $c['jobdesk_id'], $c['business_field'], $c['work_days_system'],
+            $c['meal_allowance_daily'], $c['transport_allowance_daily'], $c['pay_day'],
+            $c['late_tolerance_minutes'], $c['late_penalty_amount'], $c['late_cut_meal'], $c['nda_years'],
             $c['work_hours'], $c['job_scope'], $c['bpjs_kesehatan'], $c['bpjs_ketenagakerjaan'],
             $c['pkwt_compensation_note'], $c['custom_clauses'], $c['signer_name'], $c['signer_title'],
             $c['signed_place'], $c['signed_date'], $c['status'], $u_id, $now_str, $now_str,
@@ -249,7 +261,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
         ['contract_type' => $c['contract_type'], 'start_date' => $c['start_date'], 'end_date' => $c['end_date'], 'base_salary' => $c['base_salary']]
     );
 
+    if (($_POST['after_save'] ?? '') === 'review') {
+        header('Location: index.php?page=hrd_contract_print&id=' . $saved_id . '&mode=review&back=' . rawurlencode('index.php?page=admin_hrd&tab=contracts'));
+        exit;
+    }
+
     header('Location: ' . $redir . '&msg=contract_saved');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_jobdesk') {
+    $redir = 'index.php?page=admin_hrd&tab=jobdesks';
+    $res = hrd_jobdesk_save($db, $tenant_id, $_POST);
+    if (!$res['ok']) {
+        header('Location: ' . $redir . '&err=' . urlencode($res['error']));
+        exit;
+    }
+    audit_log($db, 'hrd_jobdesk_save', 'hrd_contract_jobdesks', $res['id'], 'Menyimpan template jobdesk kontrak: ' . trim((string)($_POST['name'] ?? '')), ['mode' => $res['mode']]);
+    header('Location: ' . $redir . '&msg=jobdesk_saved');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_jobdesk') {
+    $redir = 'index.php?page=admin_hrd&tab=jobdesks';
+    if (!$is_super_hrd) {
+        header('Location: ' . $redir . '&msg=forbidden_role');
+        exit;
+    }
+    $jid = intval($_POST['id'] ?? 0);
+    if ($jid > 0) {
+        hrd_jobdesk_delete($db, $tenant_id, $jid);
+        audit_log($db, 'hrd_jobdesk_delete', 'hrd_contract_jobdesks', $jid, "Menghapus template jobdesk kontrak #$jid");
+    }
+    header('Location: ' . $redir . '&msg=deleted');
     exit;
 }
 
@@ -551,6 +595,7 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             <?php endif; ?>
         </a>
         <a href="index.php?page=admin_hrd&tab=contracts" class="<?= $tab === 'contracts' ? $tab_active : $tab_idle ?>"><i class="fas fa-file-signature mr-1"></i> Kontrak PKWT / PKWTT</a>
+        <a href="index.php?page=admin_hrd&tab=jobdesks" class="<?= $tab === 'jobdesks' ? $tab_active : $tab_idle ?>"><i class="fas fa-briefcase mr-1"></i> Jobdesk Kontrak</a>
         <a href="index.php?page=admin_hrd&tab=reimbursements" class="<?= $tab === 'reimbursements' ? $tab_active : $tab_idle ?> inline-flex items-center gap-1.5">
             <i class="fas fa-receipt"></i> Reimbursement
             <?php if ($pending_reimb_count > 0): ?>
@@ -1065,6 +1110,9 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 }
             }
             $site_co = $db->query("SELECT company_address FROM settings WHERE tenant_id = $tenant_id LIMIT 1")->fetchColumn() ?: '';
+            $jobdesks = hrd_jobdesks_list($db, $tenant_id);
+            $auto_edit_id = intval($_GET['edit_id'] ?? 0);
+            $auto_jobdesk_id = intval($_GET['jobdesk_id'] ?? 0);
         ?>
         <div class="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div class="ui-card p-4">
@@ -1089,11 +1137,16 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-solid border-border px-4 py-3 sm:px-5">
                 <div>
                     <h3 class="m-0 text-[15px] font-bold">Daftar Kontrak Kerja PKWT &amp; PKWTT</h3>
-                    <p class="m-0 text-xs text-muted-foreground">Sesuai UU No. 13/2003, UU Cipta Kerja No. 6/2023, dan PP No. 35/2021.</p>
+                    <p class="m-0 text-xs text-muted-foreground">Standar 15 Pasal sesuai UU Cipta Kerja 6/2023, PP 35/2021, dan PP 36/2021 tentang Pengupahan.</p>
                 </div>
-                <button type="button" onclick="openContractModal(null)" class="ui-btn ui-btn-primary">
-                    <i class="fas fa-plus"></i> Buat Kontrak Baru
-                </button>
+                <div class="flex flex-wrap gap-2">
+                    <a href="index.php?page=admin_hrd&tab=jobdesks" class="ui-btn ui-btn-outline">
+                        <i class="fas fa-briefcase"></i> Kelola Jobdesk
+                    </a>
+                    <button type="button" onclick="openContractModal(null)" class="ui-btn ui-btn-primary">
+                        <i class="fas fa-plus"></i> Buat Kontrak Baru
+                    </button>
+                </div>
             </div>
 
             <?php if (empty($contracts)): ?>
@@ -1149,7 +1202,7 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                                 </td>
                                 <td class="px-4 py-3 sm:px-5">
                                     <div class="flex flex-wrap justify-end gap-1.5">
-                                        <a href="index.php?page=hrd_contract_print&id=<?= (int)$ct['id'] ?>&back=<?= rawurlencode('index.php?page=admin_hrd&tab=contracts') ?>" class="ui-btn ui-btn-sm ui-btn-primary" title="Cetak / Simpan PDF"><i class="fas fa-print"></i> Cetak</a>
+                                        <a href="index.php?page=hrd_contract_print&id=<?= (int)$ct['id'] ?>&mode=review&back=<?= rawurlencode('index.php?page=admin_hrd&tab=contracts') ?>" class="ui-btn ui-btn-sm ui-btn-primary" title="Review &amp; Cetak PDF"><i class="fas fa-eye"></i> Review &amp; Cetak</a>
                                         <button type="button" onclick='openContractModal(<?= json_encode($ct, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline" title="Edit"><i class="fas fa-edit"></i></button>
                                         <?php if ($is_super_hrd): ?>
                                             <form action="index.php?page=admin_hrd&tab=contracts&action=delete_contract" method="POST" onsubmit="return confirm('Hapus kontrak ini secara permanen?')">
@@ -1191,9 +1244,12 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                                 <option value="PKWTT">PKWTT (Waktu Tidak Tertentu / Tetap)</option>
                             </select>
                         </label>
-                        <label class="block">
-                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Nomor Kontrak (kosong = otomatis)</span>
-                            <input type="text" name="contract_number" id="ctNumber" class="form-control font-mono" placeholder="Otomatis jika dikosongkan">
+                        <label class="block" id="ctPkwtBasisWrap">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Dasar PKWT</span>
+                            <select name="pkwt_basis" id="ctPkwtBasis" class="form-control" onchange="toggleContractTypeFields()">
+                                <option value="duration">Berdasarkan Jangka Waktu (Bulan)</option>
+                                <option value="project">Berdasarkan Selesainya Pekerjaan</option>
+                            </select>
                         </label>
                         <label class="block">
                             <span class="mb-1 block text-xs font-medium text-muted-foreground">Status Kontrak</span>
@@ -1205,7 +1261,37 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                         </label>
                     </div>
 
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Nomor Kontrak (kosong = otomatis)</span>
+                            <input type="text" name="contract_number" id="ctNumber" class="form-control font-mono" placeholder="Otomatis jika dikosongkan">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Bidang Usaha Perusahaan</span>
+                            <input type="text" name="business_field" id="ctBusinessField" class="form-control" value="Penyelenggara Jasa Akses Internet (ISP) &amp; Jaringan Telekomunikasi">
+                        </label>
+                    </div>
+
+                    <label class="block" id="ctProjectNameWrap" style="display:none;">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Nama Proyek / Pekerjaan Tertentu (untuk PKWT Proyek)</span>
+                        <input type="text" name="pkwt_project_name" id="ctProjectName" class="form-control" placeholder="Contoh: Proyek Penarikan Backbone FO Kecamatan X">
+                    </label>
+
                     <div id="ctLawBanner" class="rounded-md border border-solid border-border bg-muted/50 px-3.5 py-2.5 text-xs text-muted-foreground"></div>
+
+                    <!-- Template Jobdesk Kontrak Picker -->
+                    <div class="rounded-md border border-solid border-primary/30 bg-primary-soft/40 p-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                            <span class="text-xs font-bold text-primary"><i class="fas fa-briefcase mr-1"></i> Pilih Template Jobdesk Kontrak (Isi Otomatis)</span>
+                            <a href="index.php?page=admin_hrd&tab=jobdesks" class="text-[11px] font-semibold text-primary no-underline hover:underline">Kelola Template &rarr;</a>
+                        </div>
+                        <select name="jobdesk_id" id="ctJobdeskId" class="form-control" onchange="applyJobdeskTemplate(this.value)">
+                            <option value="">-- Pilih posisi (Finance, Kolektor, Teknisi, NOC, Maintenance, CS) --</option>
+                            <?php foreach ($jobdesks as $jd): ?>
+                                <option value="<?= (int)$jd['id'] ?>"><?= htmlspecialchars($jd['name']) ?> (<?= (int)$jd['work_days_system'] ?> hari kerja)</option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
 
                     <div class="grid gap-3 sm:grid-cols-2">
                         <label class="block">
@@ -1307,15 +1393,42 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                         </label>
                     </div>
 
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Uang Makan Harian (Tidak Tetap)</span>
+                            <input type="number" name="meal_allowance_daily" id="ctMealDaily" class="form-control tabular-nums" min="0" step="500" value="0" placeholder="Rp / hari hadir">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Uang Transport Harian (Tidak Tetap)</span>
+                            <input type="number" name="transport_allowance_daily" id="ctTransportDaily" class="form-control tabular-nums" min="0" step="500" value="0" placeholder="Rp / hari hadir">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal Pembayaran Gaji</span>
+                            <select name="pay_day" id="ctPayDay" class="form-control">
+                                <?php foreach ([1, 5, 10, 15, 20, 25, 26, 27, 28, 30] as $pd): ?>
+                                    <option value="<?= $pd ?>" <?= $pd === 25 ? 'selected' : '' ?>>Setiap tanggal <?= $pd ?></option>
+                                <?php endforeach; ?>
+                                <option value="31">Akhir bulan</option>
+                            </select>
+                        </label>
+                    </div>
+
                     <div class="rounded-md border border-solid border-border bg-muted/30 p-3.5">
                         <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-                            <span class="text-xs font-semibold">Rincian Komponen Tunjangan Upah (opsional, otomatis dijumlah)</span>
+                            <span class="text-xs font-semibold">Rincian Komponen Tunjangan Tetap (opsional, otomatis dijumlah)</span>
                             <button type="button" onclick="addWageItemRow('', '')" class="ui-btn ui-btn-sm ui-btn-outline text-xs"><i class="fas fa-plus"></i> Tambah Komponen</button>
                         </div>
                         <div id="ctWageItemsList" class="grid gap-2"></div>
                     </div>
 
-                    <div class="grid gap-3 sm:grid-cols-2">
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Sistem Hari Kerja (Pasal 4 &amp; 6)</span>
+                            <select name="work_days_system" id="ctWorkDaysSys" class="form-control font-medium" onchange="onWorkDaysSystemChange()">
+                                <option value="6">6 hari kerja (Senin–Sabtu, ÷ 25)</option>
+                                <option value="5">5 hari kerja (Senin–Jumat, ÷ 21)</option>
+                            </select>
+                        </label>
                         <label class="block">
                             <span class="mb-1 block text-xs font-medium text-muted-foreground">Jatah Libur Mingguan (hari/minggu)</span>
                             <input type="number" name="weekly_off_days" id="ctWeeklyOff" class="form-control tabular-nums" min="0" max="3" value="<?= (int)($hrd_cfg['default_weekly_off'] ?? 1) ?>">
@@ -1324,6 +1437,32 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                             <span class="mb-1 block text-xs font-medium text-muted-foreground">Jatah Cuti Tahunan (hari/tahun)</span>
                             <input type="number" name="annual_leave_days" id="ctAnnualLeave" class="form-control tabular-nums" min="0" max="30" value="<?= (int)($hrd_cfg['default_annual_leave'] ?? 12) ?>">
                         </label>
+                    </div>
+
+                    <!-- Aturan Potongan Upah, Denda & NDA (PP 36/2021) -->
+                    <div class="rounded-md border border-solid border-border bg-muted/40 p-3.5">
+                        <div class="mb-2 text-xs font-bold text-foreground">Aturan Potongan Upah, Denda, Disiplin &amp; NDA (PP 36/2021)</div>
+                        <div class="grid gap-3 sm:grid-cols-4">
+                            <label class="block">
+                                <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Toleransi Telat (menit)</span>
+                                <input type="number" name="late_tolerance_minutes" id="ctLateTol" class="form-control tabular-nums" min="0" max="180" value="<?= (int)($hrd_cfg['late_tolerance_minutes'] ?? 15) ?>">
+                            </label>
+                            <label class="block">
+                                <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Denda Telat / Kejadian (Rp)</span>
+                                <input type="number" name="late_penalty_amount" id="ctLatePenalty" class="form-control tabular-nums" min="0" step="1000" value="15000">
+                            </label>
+                            <label class="block">
+                                <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Masa Kerahasiaan / NDA (thn)</span>
+                                <input type="number" name="nda_years" id="ctNdaYears" class="form-control tabular-nums" min="1" max="10" value="3">
+                            </label>
+                            <div class="flex items-end pb-2">
+                                <label class="inline-flex items-center gap-2 text-xs cursor-pointer">
+                                    <input type="checkbox" name="late_cut_meal" id="ctLateCutMeal" value="1" checked>
+                                    <span>Potong uang makan bila telat</span>
+                                </label>
+                            </div>
+                        </div>
+                        <div id="ctDeductionPreview" class="mt-2 text-[11px] text-muted-foreground"></div>
                     </div>
 
                     <div class="grid gap-3 sm:grid-cols-2">
@@ -1370,15 +1509,43 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                         </label>
                     </div>
 
-                    <div class="mt-2 flex justify-end gap-2">
+                    <div class="mt-2 flex flex-wrap justify-end gap-2">
                         <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('contractModal').style.display='none'">Batal</button>
-                        <button type="submit" class="ui-btn ui-btn-primary"><i class="fas fa-save"></i> Simpan Kontrak</button>
+                        <button type="submit" name="after_save" value="list" class="ui-btn ui-btn-outline"><i class="fas fa-save"></i> Simpan Saja</button>
+                        <button type="submit" name="after_save" value="review" class="ui-btn ui-btn-primary"><i class="fas fa-eye"></i> Simpan &amp; Review Sebelum Cetak</button>
                     </div>
                 </form>
             </div>
         </div>
 
         <script>
+        const HRD_JOBDESKS = <?= json_encode($jobdesks, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
+        const HRD_CONTRACTS = <?= json_encode($contracts, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>;
+
+        function applyJobdeskTemplate(jid) {
+            if (!jid) return;
+            const jd = HRD_JOBDESKS.find(item => String(item.id) === String(jid));
+            if (!jd) return;
+            document.getElementById('ctJobTitle').value = jd.job_title || '';
+            document.getElementById('ctDept').value = jd.department || '';
+            document.getElementById('ctJobScope').value = jd.job_scope || '';
+            const sys = String(jd.work_days_system) === '5' ? '5' : '6';
+            document.getElementById('ctWorkDaysSys').value = sys;
+            onWorkDaysSystemChange();
+        }
+        function onWorkDaysSystemChange() {
+            const sys = document.getElementById('ctWorkDaysSys').value;
+            const wh = document.getElementById('ctWorkHours');
+            const woff = document.getElementById('ctWeeklyOff');
+            if (sys === '5') {
+                if (wh) wh.value = 'Senin - Jumat, 08:00 - 17:00 WIB (istirahat 1 jam, 40 jam/minggu)';
+                if (woff) woff.value = '2';
+            } else {
+                if (wh) wh.value = 'Senin - Sabtu, 08:00 - 16:00 WIB (istirahat 1 jam, 40 jam/minggu)';
+                if (woff) woff.value = '1';
+            }
+            updatePkwtCalc();
+        }
         function autoFillEmployeeFromUser() {
             const sel = document.getElementById('ctUserId');
             const opt = sel && sel.options[sel.selectedIndex];
@@ -1389,34 +1556,49 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
         }
         function toggleContractTypeFields() {
             const type = document.getElementById('ctType').value;
+            const basisWrap = document.getElementById('ctPkwtBasisWrap');
+            const projWrap = document.getElementById('ctProjectNameWrap');
+            const basis = document.getElementById('ctPkwtBasis').value;
             const endWrap = document.getElementById('ctEndDateWrap');
             const endIn = document.getElementById('ctEndDate');
             const probWrap = document.getElementById('ctProbationWrap');
             const calcBox = document.getElementById('ctCalcBox');
             const banner = document.getElementById('ctLawBanner');
             if (type === 'PKWT') {
+                if (basisWrap) basisWrap.style.display = 'block';
+                if (projWrap) projWrap.style.display = (basis === 'project') ? 'block' : 'none';
                 endWrap.style.display = 'block';
                 endIn.required = true;
                 probWrap.style.display = 'none';
                 calcBox.style.display = 'flex';
-                banner.innerHTML = '<strong>Aturan PKWT (PP No. 35/2021):</strong> Maksimal total durasi 5 tahun (60 bulan), <u>tidak boleh</u> mensyaratkan masa percobaan (Pasal 12), dan wajib diberikan uang kompensasi saat berakhirnya kontrak (Pasal 15).';
+                banner.innerHTML = '<strong>Aturan PKWT (PP 35/2021 &amp; PP 36/2021):</strong> Maksimal total durasi 5 tahun (60 bulan), <u>tidak boleh</u> mensyaratkan masa percobaan (Pasal 12), wajib uang kompensasi saat berakhir (Pasal 15–17), dan batas total potongan upah maksimal 50% (Pasal 65 PP 36/2021).';
             } else {
+                if (basisWrap) basisWrap.style.display = 'none';
+                if (projWrap) projWrap.style.display = 'none';
                 endWrap.style.display = 'none';
                 endIn.required = false;
                 probWrap.style.display = 'block';
                 calcBox.style.display = 'none';
-                banner.innerHTML = '<strong>Aturan PKWTT (UU No. 13/2003 &amp; UU 6/2023):</strong> Karyawan tetap tanpa batas tanggal akhir; dapat mensyaratkan masa percobaan maksimal 3 bulan (Pasal 60) dengan upah tidak di bawah upah minimum.';
+                banner.innerHTML = '<strong>Aturan PKWTT (UU 13/2003, UU 6/2023 &amp; PP 36/2021):</strong> Karyawan tetap tanpa batas tanggal akhir; dapat mensyaratkan masa percobaan maksimal 3 bulan (Pasal 60) dan batas total potongan upah maksimal 50% (Pasal 65 PP 36/2021).';
             }
             updatePkwtCalc();
         }
         function updatePkwtCalc() {
             const type = document.getElementById('ctType').value;
             const out = document.getElementById('ctEstComp');
+            const base = parseFloat(document.getElementById('ctBaseSalary').value) || 0;
+            const allow = parseFloat(document.getElementById('ctAllowances').value) || 0;
+            const sys = document.getElementById('ctWorkDaysSys') ? document.getElementById('ctWorkDaysSys').value : '6';
+            const div = (sys === '5') ? 21 : 25;
+            const dedEl = document.getElementById('ctDeductionPreview');
+            if (dedEl) {
+                const perDay = base > 0 ? Math.round(base / div) : 0;
+                const maxDed = Math.round((base + allow) * 0.5);
+                dedEl.innerHTML = 'Potongan mangkir (No Work No Pay): <strong>Gaji Pokok &divide; ' + div + ' = Rp ' + new Intl.NumberFormat('id-ID').format(perDay) + '/hari</strong> + hangus tunjangan harian. Batas total potongan (Pasal 65 PP 36/2021): <strong>maks. 50% (Rp ' + new Intl.NumberFormat('id-ID').format(maxDed) + '/bln)</strong>.';
+            }
             if (!out || type !== 'PKWT') return;
             const s = document.getElementById('ctStartDate').value;
             const e = document.getElementById('ctEndDate').value;
-            const base = parseFloat(document.getElementById('ctBaseSalary').value) || 0;
-            const allow = parseFloat(document.getElementById('ctAllowances').value) || 0;
             if (!s || !e || e <= s) { out.textContent = 'Rp 0'; return; }
             const sd = new Date(s), ed = new Date(e);
             let months = (ed.getFullYear() - sd.getFullYear()) * 12 + (ed.getMonth() - sd.getMonth());
@@ -1465,6 +1647,10 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 document.getElementById('contractModalTitle').textContent = 'Edit Kontrak ' + (data.contract_number || '');
                 set('ctId', data.id || 0);
                 set('ctType', data.contract_type || 'PKWT');
+                set('ctPkwtBasis', data.pkwt_basis || 'duration');
+                set('ctProjectName', data.pkwt_project_name || '');
+                set('ctBusinessField', data.business_field || 'Penyelenggara Jasa Akses Internet (ISP) & Jaringan Telekomunikasi');
+                set('ctJobdeskId', data.jobdesk_id || '');
                 set('ctNumber', data.contract_number || '');
                 set('ctStatus', data.status || 'Aktif');
                 set('ctUserId', data.user_id || '');
@@ -1484,6 +1670,14 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 set('ctBaseSalary', data.base_salary ?? 0);
                 set('ctAllowances', data.allowances ?? 0);
                 set('ctAllowanceDetail', data.allowance_detail || '');
+                set('ctMealDaily', data.meal_allowance_daily ?? 0);
+                set('ctTransportDaily', data.transport_allowance_daily ?? 0);
+                set('ctPayDay', data.pay_day || 25);
+                set('ctWorkDaysSys', String(data.work_days_system || 6) === '5' ? '5' : '6');
+                set('ctLateTol', data.late_tolerance_minutes ?? <?= (int)($hrd_cfg['late_tolerance_minutes'] ?? 15) ?>);
+                set('ctLatePenalty', data.late_penalty_amount ?? 15000);
+                set('ctNdaYears', data.nda_years ?? 3);
+                document.getElementById('ctLateCutMeal').checked = parseInt(data.late_cut_meal ?? 1, 10) !== 0;
                 set('ctWeeklyOff', data.weekly_off_days ?? <?= (int)($hrd_cfg['default_weekly_off'] ?? 1) ?>);
                 set('ctAnnualLeave', data.annual_leave_days ?? <?= (int)($hrd_cfg['default_annual_leave'] ?? 12) ?>);
                 try {
@@ -1503,6 +1697,10 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 document.getElementById('contractModalTitle').textContent = 'Buat Kontrak Kerja PKWT / PKWTT';
                 set('ctId', 0);
                 set('ctType', 'PKWT');
+                set('ctPkwtBasis', 'duration');
+                set('ctProjectName', '');
+                set('ctBusinessField', 'Penyelenggara Jasa Akses Internet (ISP) & Jaringan Telekomunikasi');
+                set('ctJobdeskId', '');
                 set('ctNumber', '');
                 set('ctStatus', 'Aktif');
                 set('ctUserId', '');
@@ -1522,9 +1720,17 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 set('ctBaseSalary', 0);
                 set('ctAllowances', 0);
                 set('ctAllowanceDetail', '');
+                set('ctMealDaily', 0);
+                set('ctTransportDaily', 0);
+                set('ctPayDay', 25);
+                set('ctWorkDaysSys', '6');
+                set('ctLateTol', <?= (int)($hrd_cfg['late_tolerance_minutes'] ?? 15) ?>);
+                set('ctLatePenalty', 15000);
+                set('ctNdaYears', 3);
+                document.getElementById('ctLateCutMeal').checked = true;
                 set('ctWeeklyOff', <?= (int)($hrd_cfg['default_weekly_off'] ?? 1) ?>);
                 set('ctAnnualLeave', <?= (int)($hrd_cfg['default_annual_leave'] ?? 12) ?>);
-                set('ctWorkHours', 'Senin - Sabtu, 08:00 - 17:00 WIB (40 jam/minggu sesuai PP 35/2021)');
+                set('ctWorkHours', 'Senin - Sabtu, 08:00 - 16:00 WIB (istirahat 1 jam, 40 jam/minggu)');
                 document.getElementById('ctBpjsKes').checked = true;
                 document.getElementById('ctBpjsTk').checked = true;
                 set('ctJobScope', '');
@@ -1536,6 +1742,143 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             }
             toggleContractTypeFields();
             document.getElementById('contractModal').style.display = 'flex';
+        }
+        (function () {
+            const editId = <?= (int)$auto_edit_id ?>;
+            const jobdeskId = <?= (int)$auto_jobdesk_id ?>;
+            if (editId > 0) {
+                const found = HRD_CONTRACTS.find(c => parseInt(c.id, 10) === editId);
+                if (found) openContractModal(found);
+            } else if (jobdeskId > 0) {
+                openContractModal(null);
+                document.getElementById('ctJobdeskId').value = String(jobdeskId);
+                applyJobdeskTemplate(jobdeskId);
+            }
+        })();
+        </script>
+
+    <?php elseif ($tab === 'jobdesks'): ?>
+        <?php $jobdesks = hrd_jobdesks_list($db, $tenant_id); ?>
+        <section class="ui-card overflow-hidden">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-solid border-border px-4 py-3 sm:px-5">
+                <div>
+                    <h3 class="m-0 text-[15px] font-bold">Master Jobdesk Kontrak Kerja</h3>
+                    <p class="m-0 text-xs text-muted-foreground">Template uraian tugas untuk Finance, Kolektor, Teknisi, NOC, Maintenance Infrastruktur, CS, atau posisi lain. Dipilih 1-klik saat membuat kontrak.</p>
+                </div>
+                <button type="button" onclick="openJobdeskModal(null)" class="ui-btn ui-btn-primary">
+                    <i class="fas fa-plus"></i> Tambah Jobdesk
+                </button>
+            </div>
+
+            <div class="grid gap-4 p-4 sm:p-5 md:grid-cols-2">
+                <?php foreach ($jobdesks as $jd):
+                    $lines = array_values(array_filter(array_map('trim', preg_split('/\r?\n/', (string)$jd['job_scope']))));
+                ?>
+                <div class="flex flex-col justify-between rounded-lg border border-solid border-border bg-card p-4">
+                    <div>
+                        <div class="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                                <div class="text-sm font-bold text-foreground"><?= htmlspecialchars($jd['name']) ?></div>
+                                <div class="mt-0.5 text-xs text-muted-foreground">
+                                    Jabatan: <strong class="text-foreground"><?= htmlspecialchars($jd['job_title']) ?></strong>
+                                    <?= !empty($jd['department']) ? ' · ' . htmlspecialchars($jd['department']) : '' ?>
+                                </div>
+                            </div>
+                            <span class="ui-badge ui-badge-muted"><?= (int)$jd['work_days_system'] === 5 ? '5 hari kerja (÷21)' : '6 hari kerja (÷25)' ?></span>
+                        </div>
+                        <ul class="m-0 mt-3 space-y-1 pl-4 text-xs text-muted-foreground">
+                            <?php foreach ($lines as $ln): ?>
+                                <li><?= htmlspecialchars($ln) ?></li>
+                            <?php endforeach; ?>
+                        </ul>
+                    </div>
+                    <div class="mt-4 flex flex-wrap justify-end gap-1.5 border-t border-solid border-border pt-3">
+                        <a href="index.php?page=admin_hrd&tab=contracts&jobdesk_id=<?= (int)$jd['id'] ?>" class="ui-btn ui-btn-sm ui-btn-primary"><i class="fas fa-file-signature"></i> Pakai di Kontrak</a>
+                        <button type="button" onclick='openJobdeskModal(<?= json_encode($jd, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline"><i class="fas fa-edit"></i> Edit</button>
+                        <?php if ($is_super_hrd): ?>
+                            <form action="index.php?page=admin_hrd&tab=jobdesks&action=delete_jobdesk" method="POST" onsubmit="return confirm('Hapus template jobdesk ini?')">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="id" value="<?= (int)$jd['id'] ?>">
+                                <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus"><i class="fas fa-trash"></i></button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
+                </div>
+                <?php endforeach; ?>
+            </div>
+        </section>
+
+        <!-- Jobdesk Create / Edit Modal -->
+        <div id="jobdeskModal" class="fixed inset-0 z-[1050] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+            <div class="ui-card max-h-[90vh] w-full max-w-xl overflow-y-auto p-5 sm:p-6">
+                <div class="mb-4 flex items-start justify-between gap-3">
+                    <h3 id="jdModalTitle" class="m-0 text-lg font-bold">Tambah Template Jobdesk Kontrak</h3>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="document.getElementById('jobdeskModal').style.display='none'">&times;</button>
+                </div>
+                <form action="index.php?page=admin_hrd&tab=jobdesks&action=save_jobdesk" method="POST" class="grid gap-3.5">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="id" id="jdId" value="0">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Nama Template *</span>
+                        <input type="text" name="name" id="jdName" class="form-control" required placeholder="Contoh: Maintenance Infrastruktur Jaringan">
+                    </label>
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Jabatan Default *</span>
+                            <input type="text" name="job_title" id="jdJobTitle" class="form-control" required placeholder="Contoh: Teknisi Maintenance">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Divisi / Departemen</span>
+                            <input type="text" name="department" id="jdDept" class="form-control" placeholder="Contoh: Infrastruktur & OSP">
+                        </label>
+                    </div>
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Sistem Hari Kerja Default</span>
+                            <select name="work_days_system" id="jdWorkDays" class="form-control">
+                                <option value="6">6 hari kerja (Senin–Sabtu, ÷ 25)</option>
+                                <option value="5">5 hari kerja (Senin–Jumat, ÷ 21)</option>
+                            </select>
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Urutan Tampil</span>
+                            <input type="number" name="sort_order" id="jdSort" class="form-control tabular-nums" min="0" value="10">
+                        </label>
+                    </div>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Uraian Tugas / Job Description * (1 poin per baris)</span>
+                        <textarea name="job_scope" id="jdScope" rows="6" class="form-control" required placeholder="Tulis satu poin tugas utama per baris..."></textarea>
+                    </label>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('jobdeskModal').style.display='none'">Batal</button>
+                        <button type="submit" class="ui-btn ui-btn-primary"><i class="fas fa-save"></i> Simpan Template</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        <script>
+        function openJobdeskModal(jd) {
+            const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+            if (jd) {
+                document.getElementById('jdModalTitle').textContent = 'Edit Template Jobdesk';
+                set('jdId', jd.id || 0);
+                set('jdName', jd.name || '');
+                set('jdJobTitle', jd.job_title || '');
+                set('jdDept', jd.department || '');
+                set('jdWorkDays', String(jd.work_days_system || 6) === '5' ? '5' : '6');
+                set('jdSort', jd.sort_order ?? 10);
+                set('jdScope', jd.job_scope || '');
+            } else {
+                document.getElementById('jdModalTitle').textContent = 'Tambah Template Jobdesk Kontrak';
+                set('jdId', 0);
+                set('jdName', '');
+                set('jdJobTitle', '');
+                set('jdDept', '');
+                set('jdWorkDays', '6');
+                set('jdSort', 10);
+                set('jdScope', '');
+            }
+            document.getElementById('jobdeskModal').style.display = 'flex';
         }
         </script>
 

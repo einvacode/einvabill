@@ -162,7 +162,7 @@ $permissions = [
         'hrd_contract_print',
         'invoice_print', 'admin_wa_gateway', 'change_password', 'change_password_post'],
     'collector' => ['collector', 'admin_customers', 'admin_invoices', 'invoice_print', 'router_data', 'admin_areas', 'admin_wa_gateway', 'collector_settings', 'staff_portal', 'hrd_contract_print', 'change_password', 'change_password_post'],
-    'partner' => ['partner', 'partner_collection', 'partner_settings', 'partner_isp_invoices', 'partner_reports', 'pks_print', 'admin_expenses', 'admin_packages', 'invoice_print', 'admin_invoices', 'partner_wa_device', 'change_password', 'change_password_post'],
+    'partner' => ['partner', 'partner_collection', 'partner_settings', 'partner_isp_invoices', 'partner_reports', 'partner_backup', 'pks_print', 'admin_expenses', 'admin_packages', 'invoice_print', 'admin_invoices', 'partner_wa_device', 'change_password', 'change_password_post'],
     'teknisi' => ['staff_portal', 'hrd_contract_print', 'change_password', 'change_password_post']
 ];
 
@@ -193,7 +193,7 @@ $role_blocked_actions = [
         'admin_assets'    => ['delete', 'invoice_delete_quick'],
         'admin_packages'  => ['delete', 'bulk_delete'],
         'admin_areas'     => ['delete'],
-        'admin_hrd'       => ['delete_contract', 'delete_attendance', 'delete_reimbursement', 'delete_leave_request', 'save_settings'],
+        'admin_hrd'       => ['delete_contract', 'delete_attendance', 'delete_reimbursement', 'delete_leave_request', 'delete_jobdesk', 'save_settings'],
         'admin_partner_dashboard' => ['delete_partner_customer', 'bulk_delete_partner_customers', 'delete_all_partner_customers'],
         'admin_pks'               => ['delete_pks'],
         'admin_executive_kpi'     => ['save_params', 'delete_capex', 'delete_opex', 'delete_cpe'],
@@ -229,10 +229,11 @@ $post_only_actions = [
     'admin_router'    => ['delete_router'],
     'admin_users'     => ['delete'],
     'admin_temp_customers' => ['delete'],
-    'admin_hrd'       => ['save_settings', 'save_contract', 'delete_contract', 'update_contract_status', 'delete_attendance', 'manual_attendance', 'approve_reimbursement', 'reject_reimbursement', 'pay_reimbursement', 'delete_reimbursement', 'approve_leave_request', 'reject_leave_request', 'delete_leave_request'],
+    'admin_hrd'       => ['save_settings', 'save_contract', 'delete_contract', 'update_contract_status', 'save_jobdesk', 'delete_jobdesk', 'delete_attendance', 'manual_attendance', 'approve_reimbursement', 'reject_reimbursement', 'pay_reimbursement', 'delete_reimbursement', 'approve_leave_request', 'reject_leave_request', 'delete_leave_request'],
     'staff_portal'    => ['clock_in', 'clock_out', 'submit_reimbursement', 'cancel_reimbursement', 'submit_leave_request', 'cancel_leave_request'],
     'cleanup_orphans' => ['delete_invoices'],
     'partner'         => ['delete_customer', 'bulk_delete_customers', 'delete_all_customers'],
+    'partner_backup'  => ['download', 'save_local', 'restore_preview', 'restore_confirm', 'restore_cancel', 'restore_local', 'download_local', 'delete_local'],
 ];
 $__action = (string) ($_GET['action'] ?? '');
 if ($__action !== '' && isset($post_only_actions[$page]) && in_array($__action, $post_only_actions[$page], true)
@@ -283,6 +284,9 @@ switch ($page) {
         break;
     case 'admin_partner_dashboard':
         require __DIR__ . '/views/admin/partner_dashboard.php';
+        break;
+    case 'partner_backup':
+        require __DIR__ . '/views/partner/backup.php';
         break;
     case 'admin_pks':
         require __DIR__ . '/views/admin/pks.php';

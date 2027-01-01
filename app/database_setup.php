@@ -427,6 +427,21 @@ function run_database_setup($db) {
             updated_at TEXT,
             FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
         );
+
+        CREATE TABLE IF NOT EXISTS hrd_contract_jobdesks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER DEFAULT 1,
+            role_key TEXT,
+            name TEXT NOT NULL,
+            job_title TEXT NOT NULL,
+            department TEXT,
+            work_days_system INTEGER DEFAULT 6,
+            job_scope TEXT NOT NULL,
+            is_active INTEGER DEFAULT 1,
+            sort_order INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT
+        );
     ");
 
     // Partner PKS Contracts (Komdigi Salam T3 Compliance)
@@ -552,7 +567,23 @@ function run_database_setup($db) {
         'landing_packages' => ['tenant_id' => 'INTEGER DEFAULT 1'],
         'landing_logos' => ['tenant_id' => 'INTEGER DEFAULT 1'],
         'hrd_settings' => ['default_weekly_off' => 'INTEGER DEFAULT 1', 'default_annual_leave' => 'INTEGER DEFAULT 12'],
-        'hrd_contracts' => ['wage_items_json' => 'TEXT', 'weekly_off_days' => 'INTEGER DEFAULT 1', 'annual_leave_days' => 'INTEGER DEFAULT 12'],
+        'hrd_contracts' => [
+            'wage_items_json' => 'TEXT',
+            'weekly_off_days' => 'INTEGER DEFAULT 1',
+            'annual_leave_days' => 'INTEGER DEFAULT 12',
+            'pkwt_basis' => "TEXT DEFAULT 'duration'",
+            'pkwt_project_name' => 'TEXT',
+            'jobdesk_id' => 'INTEGER',
+            'business_field' => 'TEXT',
+            'work_days_system' => 'INTEGER DEFAULT 6',
+            'meal_allowance_daily' => 'REAL DEFAULT 0',
+            'transport_allowance_daily' => 'REAL DEFAULT 0',
+            'pay_day' => 'INTEGER DEFAULT 25',
+            'late_tolerance_minutes' => 'INTEGER DEFAULT 15',
+            'late_penalty_amount' => 'REAL DEFAULT 15000',
+            'late_cut_meal' => 'INTEGER DEFAULT 1',
+            'nda_years' => 'INTEGER DEFAULT 3',
+        ],
         'settings' => ['license_key' => 'TEXT', 'license_expiry' => 'TEXT', 'license_type' => 'TEXT', 'installation_date' => 'TEXT', 'site_url' => "TEXT DEFAULT 'http://fibernodeinternet.com'", 'acs_url' => 'TEXT', 'acs_user' => 'TEXT', 'acs_pass' => 'TEXT', 'landing_hero_title' => 'TEXT', 'landing_hero_text' => 'TEXT', 'landing_about_us' => 'TEXT', 'db_version' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'debug_mode' => 'INTEGER DEFAULT 0', 'company_qris' => 'TEXT', 'company_contact' => 'TEXT', 'fin_opening_date' => 'TEXT', 'fin_opening_cash' => 'REAL DEFAULT 0', 'fin_paid_capital' => 'REAL DEFAULT 0', 'fin_liabilities' => 'REAL DEFAULT 0', 'fin_asset_life_years' => 'INTEGER DEFAULT 4', 'fin_tax_rate' => 'REAL DEFAULT 0.5', 'auto_invoice_enabled' => 'INTEGER DEFAULT 1', 'auto_invoice_lead_days' => 'INTEGER DEFAULT 3', 'isp_license_number' => 'TEXT', 'kbli_61101_license' => 'TEXT', 'kbli_61102_license' => 'TEXT', 'kbli_61104_license' => 'TEXT', 't3_official_receipt' => 'INTEGER DEFAULT 1', 't3_use_isp_bank' => 'INTEGER DEFAULT 0', 'exec_extra_capex' => 'REAL DEFAULT 0', 'exec_fixed_cost_override' => 'REAL DEFAULT 0', 'exec_variable_cost_pct' => 'REAL DEFAULT 0', 'exec_profit_target' => 'REAL DEFAULT 0']
     ];
 
@@ -650,9 +681,9 @@ function run_database_setup($db) {
     $check_settings = $db->query("SELECT COUNT(*) FROM settings")->fetchColumn();
     if ($check_settings == 0) {
         $db->exec("INSERT INTO settings (id, company_name, company_tagline, company_address, wa_template, landing_hero_title, landing_hero_text, db_version) 
-                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 44)");
+                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 45)");
     } else {
-        $db->exec("UPDATE settings SET db_version = 44 WHERE id = 1");
+        $db->exec("UPDATE settings SET db_version = 45 WHERE id = 1");
     }
 
     // Default Users

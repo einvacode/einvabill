@@ -256,7 +256,8 @@ function formatSize($bytes) {
         <div class="text-sm text-muted-foreground leading-relaxed">
             Fitur ini menghapus <strong>seluruh</strong> data pelanggan, tagihan, pembayaran, pengeluaran, area, dan paket layanan.
             <span class="font-semibold text-danger">Tindakan ini tidak dapat dibatalkan, namun sistem membuat backup otomatis sebelum penghapusan.</span>
-            <br><strong>Yang tetap aman:</strong> akun admin, license key, profil perusahaan, dan konfigurasi router.
+            <br><strong>Yang tetap aman:</strong> akun admin, akun mitra, license key, profil perusahaan, dan konfigurasi router.
+            <br><strong>Penting untuk Mitra:</strong> sebelum melakukan reset, minta setiap mitra mengunduh file cadangan melalui menu <strong>Backup &amp; Restore</strong> di akun mitra (atau lewat <em>Detail Mitra</em>) agar seluruh pelanggan, tagihan, dan riwayat pembayaran mereka bisa dipulihkan kembali setelah reset.
         </div>
         <div>
             <form id="resetForm" action="index.php?page=admin_backup&action=reset_data" method="POST">
