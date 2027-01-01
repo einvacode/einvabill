@@ -15,7 +15,7 @@ if ($u_id <= 0 || !in_array($u_role, ['teknisi', 'collector'], true)) {
 }
 
 $action = (string)($_GET['action'] ?? '');
-$tab = in_array($_GET['tab'] ?? '', ['attendance', 'leave', 'wage', 'kasbon', 'reimbursement', 'contract'], true) ? $_GET['tab'] : 'attendance';
+$tab = in_array($_GET['tab'] ?? '', ['attendance', 'leave', 'wage', 'kasbon', 'overtime', 'reimbursement', 'contract'], true) ? $_GET['tab'] : 'attendance';
 $hrd_cfg = hrd_settings_get($db, $tenant_id);
 $today = date('Y-m-d');
 $att_dir_fs = __DIR__ . '/../../public/uploads/hrd/attendance';
@@ -34,6 +34,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'clock_in') {
         exit;
     }
 
+    $is_field_duty = (!empty($hrd_cfg['allow_field_attendance']) && !empty($_POST['is_field_duty'])) ? 1 : 0;
+    $field_location = mb_substr(trim((string)($_POST['field_location'] ?? '')), 0, 180);
+    $note = mb_substr(trim((string)($_POST['note'] ?? '')), 0, 250);
+
     $photo_rel = null;
     $face_b64 = trim((string)($_POST['face_photo_data'] ?? ''));
     if ($face_b64 !== '') {
@@ -50,8 +54,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'clock_in') {
             exit;
         }
         $photo_rel = 'public/uploads/hrd/attendance/' . $up['filename'];
-    } elseif (!empty($hrd_cfg['require_face_photo'])) {
-        header('Location: ' . $redir . '&err=' . urlencode('Foto wajah wajib diambil sebelum absen masuk.'));
+    } elseif (!empty($hrd_cfg['require_face_photo']) || $is_field_duty === 1) {
+        $msg_photo = $is_field_duty === 1
+            ? 'Absen tugas lapangan wajib mengambil foto wajah di lokasi.'
+            : 'Foto wajah wajib diambil sebelum absen masuk.';
+        header('Location: ' . $redir . '&err=' . urlencode($msg_photo));
         exit;
     }
 
@@ -60,10 +67,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'clock_in') {
     $acc = is_numeric($_POST['accuracy'] ?? null) ? (float)$_POST['accuracy'] : null;
     $has_gps = ($lat !== '' && $lng !== '' && is_numeric($lat) && is_numeric($lng));
 
-    if (!empty($hrd_cfg['require_gps']) && !$has_gps) {
+    if ((!$has_gps) && (!empty($hrd_cfg['require_gps']) || $is_field_duty === 1)) {
         hrd_unlink_upload($photo_rel, 'attendance');
-        header('Location: ' . $redir . '&err=' . urlencode('Lokasi GPS wajib aktif untuk melakukan absensi.'));
+        $msg_gps = $is_field_duty === 1
+            ? 'Absen tugas lapangan wajib mengaktifkan lokasi GPS agar titik pelanggan terekam.'
+            : 'Lokasi GPS wajib aktif untuk melakukan absensi.';
+        header('Location: ' . $redir . '&err=' . urlencode($msg_gps));
         exit;
+    }
+
+    if ($is_field_duty === 1) {
+        if (mb_strlen($field_location) < 3) {
+            hrd_unlink_upload($photo_rel, 'attendance');
+            header('Location: ' . $redir . '&err=' . urlencode('Isi nama pelanggan / lokasi tugas lapangan terlebih dahulu.'));
+            exit;
+        }
+        if (mb_strlen($note) < 5) {
+            hrd_unlink_upload($photo_rel, 'attendance');
+            header('Location: ' . $redir . '&err=' . urlencode('Isi keterangan gangguan / alasan tugas lapangan minimal 5 karakter.'));
+            exit;
+        }
     }
 
     $distance_m = null;
@@ -72,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'clock_in') {
     $office_radius = (int)($hrd_cfg['office_radius_m'] ?? 0);
     if ($has_gps && $office_lat !== '' && $office_lng !== '' && is_numeric($office_lat) && is_numeric($office_lng)) {
         $distance_m = hrd_haversine_meters((float)$lat, (float)$lng, (float)$office_lat, (float)$office_lng);
-        if ($office_radius > 0 && $distance_m > $office_radius) {
+        if (!$is_field_duty && $office_radius > 0 && $distance_m > $office_radius) {
             hrd_unlink_upload($photo_rel, 'attendance');
             header('Location: ' . $redir . '&err=' . urlencode('Jarak Anda ' . round($distance_m) . ' m dari titik kantor (batas maksimal ' . $office_radius . ' m).'));
             exit;
@@ -85,18 +108,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'clock_in') {
     $tol_sec = max(0, (int)($hrd_cfg['late_tolerance_minutes'] ?? 15)) * 60;
     $late_minutes = ($now_ts > ($sched_ts + $tol_sec)) ? (int)ceil(($now_ts - $sched_ts) / 60) : 0;
     $status = $late_minutes > 0 ? 'Terlambat' : 'Hadir';
-    $note = mb_substr(trim((string)($_POST['note'] ?? '')), 0, 250);
+    $field_verify_status = $is_field_duty ? 'Menunggu' : '';
 
     if ($existing) {
         $db->prepare("
             UPDATE hrd_attendances
             SET clock_in_at = ?, clock_in_photo = ?, clock_in_lat = ?, clock_in_lng = ?,
                 clock_in_accuracy = ?, clock_in_distance_m = ?, clock_in_note = ?,
-                status = ?, late_minutes = ?
+                status = ?, late_minutes = ?,
+                is_field_duty = ?, field_location = ?, field_verify_status = ?,
+                field_verified_by = NULL, field_verified_at = NULL, field_verify_note = NULL
             WHERE id = ? AND tenant_id = ? AND user_id = ?
         ")->execute([
             $now_str, $photo_rel, $has_gps ? $lat : null, $has_gps ? $lng : null,
             $acc, $distance_m, $note, $status, $late_minutes,
+            $is_field_duty, $is_field_duty ? $field_location : null, $field_verify_status,
             (int)$existing['id'], $tenant_id, $u_id,
         ]);
     } else {
@@ -104,16 +130,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'clock_in') {
             INSERT INTO hrd_attendances (
                 tenant_id, user_id, work_date, clock_in_at, clock_in_photo,
                 clock_in_lat, clock_in_lng, clock_in_accuracy, clock_in_distance_m,
-                clock_in_note, status, late_minutes, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                clock_in_note, status, late_minutes,
+                is_field_duty, field_location, field_verify_status,
+                field_verified_by, field_verified_at, field_verify_note,
+                created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)
         ")->execute([
             $tenant_id, $u_id, $today, $now_str, $photo_rel,
             $has_gps ? $lat : null, $has_gps ? $lng : null, $acc, $distance_m,
-            $note, $status, $late_minutes, $now_str,
+            $note, $status, $late_minutes,
+            $is_field_duty, $is_field_duty ? $field_location : null, $field_verify_status,
+            $now_str,
         ]);
     }
 
-    header('Location: ' . $redir . '&msg=clock_in_ok');
+    header('Location: ' . $redir . '&msg=' . ($is_field_duty ? 'clock_in_field_ok' : 'clock_in_ok'));
     exit;
 }
 
@@ -372,6 +403,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'cancel_kasbon') {
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'submit_overtime') {
+    $redir = 'index.php?page=staff_portal&tab=overtime';
+    $res = hrd_overtime_create($db, $tenant_id, [
+        'user_id' => $u_id,
+        'work_date' => $_POST['work_date'] ?? date('Y-m-d'),
+        'day_type' => $_POST['day_type'] ?? 'weekday',
+        'start_time' => $_POST['start_time'] ?? '',
+        'end_time' => $_POST['end_time'] ?? '',
+        'hours' => $_POST['hours'] ?? '',
+        'reason' => $_POST['reason'] ?? '',
+    ], $u_id, false);
+    if (empty($res['ok'])) {
+        header('Location: ' . $redir . '&err=' . urlencode($res['error'] ?? 'Gagal mengajukan lembur.'));
+        exit;
+    }
+    header('Location: ' . $redir . '&msg=ot_submitted');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'cancel_overtime') {
+    $redir = 'index.php?page=staff_portal&tab=overtime';
+    $oid = intval($_POST['id'] ?? 0);
+    if ($oid > 0) {
+        $st_o = $db->prepare("SELECT id, status FROM hrd_overtimes WHERE id = ? AND tenant_id = ? AND user_id = ? LIMIT 1");
+        $st_o->execute([$oid, $tenant_id, $u_id]);
+        $row_o = $st_o->fetch(PDO::FETCH_ASSOC);
+        if ($row_o && $row_o['status'] === 'Menunggu') {
+            $db->prepare("DELETE FROM hrd_overtimes WHERE id = ? AND tenant_id = ? AND user_id = ?")->execute([$oid, $tenant_id, $u_id]);
+            header('Location: ' . $redir . '&msg=ot_cancelled');
+            exit;
+        }
+    }
+    header('Location: ' . $redir . '&err=' . urlencode('Pengajuan lembur tidak dapat dibatalkan.'));
+    exit;
+}
+
 // ---------------------------------------------------------------------
 // View Data Loading
 // ---------------------------------------------------------------------
@@ -445,6 +512,16 @@ try {
     }
 } catch (Exception $e) {}
 
+$my_ot_sum = function_exists('hrd_overtime_month_summary')
+    ? hrd_overtime_month_summary($db, $tenant_id, $my_employee ? (int)$my_employee['id'] : null, $u_id)
+    : ['approved_count' => 0, 'approved_hours' => 0.0, 'approved_pay' => 0.0, 'pending_count' => 0];
+$my_overtimes = [];
+try {
+    $st_ot = $db->prepare("SELECT * FROM hrd_overtimes WHERE tenant_id = ? AND (user_id = ?" . ($my_employee ? " OR employee_id = " . (int)$my_employee['id'] : "") . ") ORDER BY work_date DESC, id DESC LIMIT 50");
+    $st_ot->execute([$tenant_id, $u_id]);
+    $my_overtimes = $st_ot->fetchAll(PDO::FETCH_ASSOC);
+} catch (Exception $e) {}
+
 $st_my_leaves = $db->prepare("
     SELECT l.*, u_rev.name AS reviewer_name
     FROM hrd_leave_requests l
@@ -501,6 +578,7 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
         <a href="index.php?page=staff_portal&tab=leave" class="flex-1 text-center sm:flex-initial <?= $tab === 'leave' ? $tab_active : $tab_idle ?>"><i class="fas fa-calendar-check mr-1"></i> Libur &amp; Cuti</a>
         <a href="index.php?page=staff_portal&tab=wage" class="flex-1 text-center sm:flex-initial <?= $tab === 'wage' ? $tab_active : $tab_idle ?>"><i class="fas fa-money-bill-wave mr-1"></i> Upah</a>
         <a href="index.php?page=staff_portal&tab=kasbon" class="flex-1 text-center sm:flex-initial <?= $tab === 'kasbon' ? $tab_active : $tab_idle ?>"><i class="fas fa-hand-holding-usd mr-1"></i> Kasbon</a>
+        <a href="index.php?page=staff_portal&tab=overtime" class="flex-1 text-center sm:flex-initial <?= $tab === 'overtime' ? $tab_active : $tab_idle ?>"><i class="fas fa-clock mr-1"></i> Lembur</a>
         <a href="index.php?page=staff_portal&tab=reimbursement" class="flex-1 text-center sm:flex-initial <?= $tab === 'reimbursement' ? $tab_active : $tab_idle ?>"><i class="fas fa-receipt mr-1"></i> Reimbursement</a>
         <a href="index.php?page=staff_portal&tab=contract" class="flex-1 text-center sm:flex-initial <?= $tab === 'contract' ? $tab_active : $tab_idle ?>"><i class="fas fa-file-contract mr-1"></i> Kontrak</a>
     </div>
@@ -556,7 +634,21 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                     <div>
                         <div class="text-[11px] text-muted-foreground">Absen masuk</div>
                         <div class="text-sm font-bold tabular-nums text-signal"><?= date('H:i', strtotime($today_att['clock_in_at'])) ?> WIB</div>
-                        <span class="mt-1 inline-block ui-badge <?= $t_meta['badge'] ?>"><?= htmlspecialchars($t_meta['label']) ?></span>
+                        <div class="mt-1 flex flex-wrap gap-1">
+                            <span class="ui-badge <?= $t_meta['badge'] ?>"><?= htmlspecialchars($t_meta['label']) ?></span>
+                            <?php if (!empty($today_att['is_field_duty'])):
+                                $fv_meta = hrd_field_verify_status_meta((string)($today_att['field_verify_status'] ?? 'Menunggu'));
+                            ?>
+                                <span class="ui-badge ui-badge-muted"><i class="fas fa-tools mr-1"></i>Tugas Lapangan</span>
+                                <span class="ui-badge <?= $fv_meta['badge'] ?>"><?= htmlspecialchars($fv_meta['label']) ?></span>
+                            <?php endif; ?>
+                        </div>
+                        <?php if (!empty($today_att['is_field_duty']) && !empty($today_att['field_location'])): ?>
+                            <div class="mt-1 text-[11px] text-muted-foreground"><i class="fas fa-map-pin mr-1"></i><?= htmlspecialchars($today_att['field_location']) ?></div>
+                        <?php endif; ?>
+                        <?php if (!empty($today_att['is_field_duty']) && ($today_att['field_verify_status'] ?? '') === 'Ditolak' && !empty($today_att['field_verify_note'])): ?>
+                            <div class="mt-0.5 text-[11px] text-danger">Catatan HRD: <?= htmlspecialchars($today_att['field_verify_note']) ?></div>
+                        <?php endif; ?>
                     </div>
                     <div>
                         <div class="text-[11px] text-muted-foreground">Absen pulang</div>
@@ -629,14 +721,36 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                         <img id="faceFallbackPreview" src="" alt="Preview foto wajah" class="mx-auto mt-3 hidden h-44 w-44 rounded-xl object-cover border border-solid border-border">
                     </div>
 
+                    <?php if ($need_clock_in && !empty($hrd_cfg['allow_field_attendance'])): ?>
+                        <div class="mt-4 rounded-lg border border-solid border-primary/30 bg-primary/5 p-3.5">
+                            <label class="flex items-start gap-2.5 cursor-pointer">
+                                <input type="checkbox" name="is_field_duty" id="chkFieldDuty" value="1" class="mt-0.5 h-4 w-4 accent-primary">
+                                <span class="text-xs leading-relaxed">
+                                    <strong class="block text-sm text-foreground">Langsung ke Lokasi User / Tugas Lapangan (Urgent)</strong>
+                                    <span class="text-muted-foreground">Centang jika tidak sempat ke kantor. Melewati batas radius kantor dengan syarat wajib: foto selfie di lokasi, GPS aktif, nama user/lokasi, dan keterangan urgent (akan diverifikasi HRD).</span>
+                                </span>
+                            </label>
+                            <div id="fieldDutyBox" class="mt-3 hidden border-t border-solid border-primary/20 pt-3">
+                                <label class="block">
+                                    <span class="mb-1 block text-xs font-semibold text-foreground">Nama Pelanggan / Lokasi Tujuan *</span>
+                                    <input type="text" name="field_location" id="fieldLocationInput" maxlength="180" class="form-control" placeholder="Misal: Rumah Pak Budi - Jl. Melati / ODP-04">
+                                </label>
+                                <p class="m-0 mt-1.5 text-[11px] text-muted-foreground"><i class="fas fa-info-circle mr-1"></i> Pastikan foto wajah di lokasi, izin GPS aktif, dan keterangan gangguan diisi lengkap sebelum mengirim.</p>
+                            </div>
+                        </div>
+                    <?php endif; ?>
+
                     <div class="mt-4 grid gap-3 sm:grid-cols-2">
                         <div class="rounded-md border border-solid border-border bg-muted/40 px-3 py-2 text-xs">
-                            <div class="font-semibold text-foreground"><i class="fas fa-map-marker-alt mr-1 text-primary"></i> Lokasi GPS<?= !empty($hrd_cfg['require_gps']) ? ' (Wajib)' : ' (Opsional)' ?></div>
+                            <div class="flex items-center justify-between gap-2">
+                                <div class="font-semibold text-foreground"><i class="fas fa-map-marker-alt mr-1 text-primary"></i> Lokasi GPS <span id="gpsLabelText"><?= !empty($hrd_cfg['require_gps']) ? '(Wajib)' : '(Opsional)' ?></span></div>
+                                <button type="button" id="btnRefreshGps" class="rounded border border-solid border-border bg-card px-2 py-0.5 text-[10.5px] font-medium text-foreground hover:bg-muted cursor-pointer"><i class="fas fa-sync-alt mr-0.5"></i> Deteksi Ulang</button>
+                            </div>
                             <div id="gpsStatusText" class="mt-0.5 text-muted-foreground">Mendeteksi lokasi...</div>
                         </div>
                         <label class="block">
-                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Catatan (opsional)</span>
-                            <input type="text" name="note" class="form-control" maxlength="250" placeholder="Misal: Tugas pemasangan area Utara">
+                            <span id="attNoteLabel" class="mb-1 block text-xs font-medium text-muted-foreground">Catatan (opsional)</span>
+                            <input type="text" name="note" id="attNoteInput" class="form-control" maxlength="250" placeholder="Misal: Tugas pemasangan area Utara">
                         </label>
                     </div>
 
@@ -676,10 +790,24 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                                         · <?= intdiv((int)$ah['work_minutes'], 60) ?>j <?= (int)$ah['work_minutes'] % 60 ?>m
                                     <?php endif; ?>
                                 </div>
+                                <?php if (!empty($ah['is_field_duty']) && !empty($ah['field_location'])): ?>
+                                    <div class="mt-0.5 text-[11px] text-muted-foreground"><i class="fas fa-map-pin mr-1"></i><?= htmlspecialchars($ah['field_location']) ?></div>
+                                <?php endif; ?>
+                                <?php if (!empty($ah['is_field_duty']) && ($ah['field_verify_status'] ?? '') === 'Ditolak' && !empty($ah['field_verify_note'])): ?>
+                                    <div class="mt-0.5 text-[11px] text-danger">Catatan HRD: <?= htmlspecialchars($ah['field_verify_note']) ?></div>
+                                <?php endif; ?>
                             </div>
                         </div>
                         <div class="text-right">
-                            <span class="ui-badge <?= $am['badge'] ?>"><?= htmlspecialchars($am['label']) ?></span>
+                            <div class="flex flex-wrap justify-end gap-1">
+                                <span class="ui-badge <?= $am['badge'] ?>"><?= htmlspecialchars($am['label']) ?></span>
+                                <?php if (!empty($ah['is_field_duty'])):
+                                    $ah_fv = hrd_field_verify_status_meta((string)($ah['field_verify_status'] ?? 'Menunggu'));
+                                ?>
+                                    <span class="ui-badge ui-badge-muted">Tugas Lapangan</span>
+                                    <span class="ui-badge <?= $ah_fv['badge'] ?>"><?= htmlspecialchars($ah_fv['label']) ?></span>
+                                <?php endif; ?>
+                            </div>
                             <?php if ((int)($ah['late_minutes'] ?? 0) > 0): ?>
                                 <div class="mt-0.5 text-[11px] text-danger">Telat <?= (int)$ah['late_minutes'] ?> mnt</div>
                             <?php endif; ?>
@@ -911,6 +1039,18 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 <p class="m-0 mt-1 text-sm text-muted-foreground">Belum ada data gaji atau kontrak kerja yang ditautkan ke akun Anda. Hubungi Admin/HRD.</p>
             </div>
             <?php endif; ?>
+        <?php endif; ?>
+
+        <?php if ($my_ot_sum['approved_pay'] > 0): ?>
+        <section class="ui-card mb-5 flex flex-wrap items-center justify-between gap-3 border-signal/40 bg-signal-soft/30 p-4">
+            <div class="text-sm">
+                <div class="font-bold text-foreground">Upah Lembur Bulan Ini (PP 35/2021)</div>
+                <div class="text-xs text-muted-foreground">
+                    <?= (float)$my_ot_sum['approved_hours'] ?> jam disetujui · Total tambahan: <strong class="text-signal">+Rp <?= number_format((float)$my_ot_sum['approved_pay'], 0, ',', '.') ?></strong>
+                </div>
+            </div>
+            <a href="index.php?page=staff_portal&tab=overtime" class="ui-btn ui-btn-sm ui-btn-outline">Lihat Lembur &rarr;</a>
+        </section>
         <?php endif; ?>
 
         <?php if ($my_kasbon_sum['total_remaining'] > 0 || $my_kasbon_sum['pending_count'] > 0): ?>
@@ -1228,6 +1368,128 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             <?php endif; ?>
         </section>
 
+    <?php elseif ($tab === 'overtime'): ?>
+        <?php
+            $my_fixed_ot = $active_contract
+                ? ((float)$active_contract['base_salary'] + (float)$active_contract['allowances'])
+                : ($my_employee ? ((float)$my_employee['base_salary'] + (float)$my_employee['fixed_allowances']) : 0.0);
+            $my_hourly_ot = $my_fixed_ot > 0 ? round($my_fixed_ot / 173.0) : 0;
+        ?>
+        <?php if (($_GET['msg'] ?? '') === 'ot_submitted'): ?>
+            <div class="ui-card mb-5 p-4 text-sm"><span class="font-semibold text-signal">Terkirim.</span> Pengajuan lembur Anda menunggu persetujuan Admin/HRD.</div>
+        <?php elseif (($_GET['msg'] ?? '') === 'ot_cancelled'): ?>
+            <div class="ui-card mb-5 p-4 text-sm">Pengajuan lembur dibatalkan.</div>
+        <?php endif; ?>
+
+        <div class="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Jam Lembur Disetujui (Bulan Ini)</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-primary"><?= str_replace('.', ',', (string)$my_ot_sum['approved_hours']) ?> jam</div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Upah Lembur (1/173 &times; Upah)</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-signal">Rp <?= number_format((float)$my_ot_sum['approved_pay'], 0, ',', '.') ?></div>
+                <div class="text-xs text-muted-foreground">Tarif dasar: Rp <?= number_format($my_hourly_ot, 0, ',', '.') ?>/jam</div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Menunggu Persetujuan</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-accent-ink"><?= (int)$my_ot_sum['pending_count'] ?></div>
+            </div>
+        </div>
+
+        <section class="ui-card mb-5 p-4 sm:p-5">
+            <h3 class="m-0 mb-1 text-base font-bold">Ajukan Lembur</h3>
+            <p class="m-0 mb-3 text-xs text-muted-foreground">Sesuai PP No. 35/2021: hari kerja biasa maks. 4 jam/hari &amp; 18 jam/minggu. Lembur &ge; 4 jam wajib konsumsi min. 1.400 kkal.</p>
+            <form action="index.php?page=staff_portal&tab=overtime&action=submit_overtime" method="POST" class="grid gap-3">
+                <?= csrf_field() ?>
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal Lembur</span>
+                        <input type="date" name="work_date" class="form-control" value="<?= $today ?>" required>
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Jenis Hari</span>
+                        <select name="day_type" class="form-control">
+                            <option value="weekday">Hari Kerja Biasa (j1=1,5×, j2+=2×)</option>
+                            <option value="holiday">Hari Libur / Istirahat Mingguan (2×/3×/4×)</option>
+                            <option value="holiday_short">Libur di Hari Terpendek / Sabtu (2×/3×/4×)</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="grid gap-3 sm:grid-cols-3">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Jam Mulai</span>
+                        <input type="time" name="start_time" class="form-control" value="17:00">
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Jam Selesai</span>
+                        <input type="time" name="end_time" class="form-control" value="20:00">
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Durasi Jam (opsional override)</span>
+                        <input type="number" name="hours" step="0.5" min="0.5" max="12" class="form-control tabular-nums" placeholder="Auto dari jam">
+                    </label>
+                </div>
+                <label class="block">
+                    <span class="mb-1 block text-xs font-medium text-muted-foreground">Uraian Pekerjaan Lembur *</span>
+                    <textarea name="reason" rows="2" class="form-control" maxlength="500" required placeholder="Contoh: Perbaikan kabel FO putus akibat pohon tumbang di ODP Blok B"></textarea>
+                </label>
+                <div class="flex justify-end">
+                    <button type="submit" class="ui-btn ui-btn-primary w-full sm:w-auto"><i class="fas fa-paper-plane"></i> Kirim Pengajuan Lembur</button>
+                </div>
+            </form>
+        </section>
+
+        <section class="ui-card overflow-hidden">
+            <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
+                <h3 class="m-0 text-[15px] font-bold">Riwayat Lembur Saya</h3>
+            </div>
+            <?php if (empty($my_overtimes)): ?>
+                <div class="px-5 py-8 text-center text-sm text-muted-foreground">Belum ada pengajuan lembur.</div>
+            <?php else: ?>
+                <div class="divide-y divide-border">
+                    <?php foreach ($my_overtimes as $ot):
+                        $om = hrd_overtime_status_meta((string)$ot['status']);
+                    ?>
+                    <div class="p-4 sm:p-5">
+                        <div class="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <span class="ui-badge <?= $om['badge'] ?>"><?= htmlspecialchars($om['label']) ?></span>
+                                    <span class="text-xs text-muted-foreground"><?= hrd_format_date_id($ot['work_date']) ?> · <?= (float)$ot['hours'] ?> jam</span>
+                                    <?php if (!empty($ot['meal_required'])): ?>
+                                        <span class="ui-badge ui-badge-accent">Hak Makan 1.400 kkal</span>
+                                    <?php endif; ?>
+                                </div>
+                                <div class="mt-1 text-sm font-semibold"><?= htmlspecialchars($ot['reason']) ?></div>
+                                <div class="mt-0.5 text-xs text-muted-foreground">
+                                    <?= $ot['day_type'] === 'weekday' ? 'Hari kerja biasa' : 'Hari libur/mingguan' ?>
+                                    <?= (!empty($ot['start_time']) && !empty($ot['end_time'])) ? ' · ' . htmlspecialchars($ot['start_time']) . '–' . htmlspecialchars($ot['end_time']) : '' ?>
+                                    · Pengali <?= str_replace('.', ',', (string)$ot['multiplier_points']) ?>×
+                                </div>
+                            </div>
+                            <div class="text-right">
+                                <div class="text-base font-extrabold tabular-nums text-signal">Rp <?= number_format((float)$ot['overtime_pay'], 0, ',', '.') ?></div>
+                                <?php if ($ot['status'] === 'Menunggu'): ?>
+                                    <form action="index.php?page=staff_portal&tab=overtime&action=cancel_overtime" method="POST" class="mt-1" onsubmit="return confirm('Batalkan pengajuan lembur ini?')">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="id" value="<?= (int)$ot['id'] ?>">
+                                        <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline text-danger">Batalkan</button>
+                                    </form>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                        <?php if ($ot['status'] === 'Ditolak' && !empty($ot['reject_reason'])): ?>
+                            <div class="mt-2 rounded-md border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
+                                <strong>Alasan Penolakan:</strong> <?= htmlspecialchars($ot['reject_reason']) ?>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </section>
+
     <?php elseif ($tab === 'contract'): ?>
         <section class="ui-card overflow-hidden">
             <div class="border-b border-solid border-border px-4 py-3 sm:px-5">
@@ -1314,9 +1576,45 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
     const fileInput = document.getElementById('faceFileFallback');
     const fallbackPrev = document.getElementById('faceFallbackPreview');
     const gpsText = document.getElementById('gpsStatusText');
+    const gpsLabelText = document.getElementById('gpsLabelText');
+    const btnRefreshGps = document.getElementById('btnRefreshGps');
     const latEl = document.getElementById('attLat');
     const lngEl = document.getElementById('attLng');
     const accEl = document.getElementById('attAccuracy');
+    const chkFieldDuty = document.getElementById('chkFieldDuty');
+    const fieldDutyBox = document.getElementById('fieldDutyBox');
+    const fieldLocationInput = document.getElementById('fieldLocationInput');
+    const attNoteLabel = document.getElementById('attNoteLabel');
+    const attNoteInput = document.getElementById('attNoteInput');
+
+    function syncFieldDutyUI() {
+        const active = !!(chkFieldDuty && chkFieldDuty.checked);
+        if (fieldDutyBox) fieldDutyBox.classList.toggle('hidden', !active);
+        if (fieldLocationInput) fieldLocationInput.required = active;
+        if (attNoteInput) {
+            attNoteInput.required = active;
+            attNoteInput.placeholder = active ? 'Misal: Urgent kabel FO putus rumah Pak Budi' : 'Misal: Tugas pemasangan area Utara';
+        }
+        if (attNoteLabel) {
+            attNoteLabel.textContent = active ? 'Keterangan Urgent / Tugas Lapangan (Wajib)' : 'Catatan (opsional)';
+            attNoteLabel.classList.toggle('font-semibold', active);
+            attNoteLabel.classList.toggle('text-foreground', active);
+            attNoteLabel.classList.toggle('text-muted-foreground', !active);
+        }
+        if (gpsLabelText) {
+            gpsLabelText.textContent = (requireGps || active) ? '(Wajib)' : '(Opsional)';
+        }
+    }
+
+    if (chkFieldDuty) {
+        chkFieldDuty.addEventListener('change', function () {
+            syncFieldDutyUI();
+            if (chkFieldDuty.checked && (!latEl.value || !lngEl.value)) {
+                detectGps();
+            }
+        });
+        syncFieldDutyUI();
+    }
 
     let stream = null;
     let detectorTimer = null;
@@ -1425,7 +1723,13 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
         });
     }
 
-    if (navigator.geolocation && gpsText) {
+    function detectGps() {
+        if (!gpsText) return;
+        if (!navigator.geolocation) {
+            gpsText.textContent = 'Browser tidak mendukung GPS.';
+            return;
+        }
+        gpsText.textContent = 'Mendeteksi lokasi...';
         navigator.geolocation.getCurrentPosition(
             function (pos) {
                 latEl.value = pos.coords.latitude.toFixed(6);
@@ -1434,25 +1738,49 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 gpsText.textContent = latEl.value + ', ' + lngEl.value + ' (akurasi ±' + accEl.value + ' m)';
             },
             function () {
-                gpsText.textContent = requireGps ? 'GPS gagal dideteksi — aktifkan izin lokasi browser.' : 'GPS tidak aktif (opsional).';
+                const needGps = requireGps || !!(chkFieldDuty && chkFieldDuty.checked);
+                gpsText.textContent = needGps ? 'GPS gagal dideteksi — aktifkan izin lokasi browser.' : 'GPS tidak aktif (opsional).';
             },
             { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
         );
-    } else if (gpsText) {
-        gpsText.textContent = 'Browser tidak mendukung GPS.';
+    }
+
+    detectGps();
+    if (btnRefreshGps) {
+        btnRefreshGps.addEventListener('click', detectGps);
     }
 
     form.addEventListener('submit', function (e) {
+        const isFieldDuty = !!(chkFieldDuty && chkFieldDuty.checked);
         const hasLivePhoto = dataInput && dataInput.value.trim() !== '';
         const hasFilePhoto = fileInput && fileInput.files && fileInput.files.length > 0;
-        if (requirePhoto && !hasLivePhoto && !hasFilePhoto) {
+        if ((requirePhoto || isFieldDuty) && !hasLivePhoto && !hasFilePhoto) {
             e.preventDefault();
-            alert('Silakan ambil foto wajah terlebih dahulu sebelum mengirim absensi.');
+            alert(isFieldDuty
+                ? 'Absen tugas lapangan wajib mengambil foto wajah di lokasi terlebih dahulu.'
+                : 'Silakan ambil foto wajah terlebih dahulu sebelum mengirim absensi.');
             return;
         }
-        if (requireGps && (!latEl.value || !lngEl.value)) {
+        if ((requireGps || isFieldDuty) && (!latEl.value || !lngEl.value)) {
             e.preventDefault();
-            alert('Lokasi GPS wajib aktif sebelum mengirim absensi.');
+            alert(isFieldDuty
+                ? 'Absen tugas lapangan wajib mengaktifkan lokasi GPS agar titik pelanggan terekam.'
+                : 'Lokasi GPS wajib aktif sebelum mengirim absensi.');
+            return;
+        }
+        if (isFieldDuty) {
+            if (!fieldLocationInput || fieldLocationInput.value.trim().length < 3) {
+                e.preventDefault();
+                alert('Isi nama pelanggan / lokasi tugas lapangan terlebih dahulu.');
+                if (fieldLocationInput) fieldLocationInput.focus();
+                return;
+            }
+            if (!attNoteInput || attNoteInput.value.trim().length < 5) {
+                e.preventDefault();
+                alert('Isi keterangan gangguan / alasan tugas lapangan minimal 5 karakter.');
+                if (attNoteInput) attNoteInput.focus();
+                return;
+            }
         }
     });
 

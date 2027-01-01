@@ -67,6 +67,8 @@ $late_tol = (int)($contract['late_tolerance_minutes'] ?? 15);
 $late_penalty = (float)($contract['late_penalty_amount'] ?? 15000);
 $late_cut_meal = isset($contract['late_cut_meal']) ? ((int)$contract['late_cut_meal'] !== 0) : true;
 $nda_years = max(1, (int)($contract['nda_years'] ?? 3));
+$overtime_eligible = !isset($contract['overtime_eligible']) || ((int)$contract['overtime_eligible'] !== 0);
+$ot_hourly = $total_fixed_wage > 0 ? round($total_fixed_wage / 173.0) : 0;
 
 $est_comp = $is_pkwt ? hrd_contract_calc_compensation($base_salary, $allowances, (int)$contract['duration_months']) : 0.0;
 $print_wage_items = hrd_parse_wage_items($contract['wage_items_json'] ?? '');
@@ -292,7 +294,7 @@ $base_wage_ratio_warn = ($total_fixed_wage > 0 && ($base_salary / $total_fixed_w
         <div class="r-box">
             <div class="lbl">Disiplin &amp; NDA (PP 36/2021)</div>
             <div class="val">Pot. Mangkir <?= $rp($absent_per_day) ?>/hr</div>
-            <div class="sub">Telat &gt; <?= $late_tol ?> mnt: <?= $rp($late_penalty) ?><?= $late_cut_meal ? ' + uang makan' : '' ?><br>Maks pot. 50% (<?= $rp($max_deduction_50) ?>) &middot; NDA <?= $nda_years ?> thn</div>
+            <div class="sub">Telat &gt; <?= $late_tol ?> mnt: <?= $rp($late_penalty) ?><?= $late_cut_meal ? ' + uang makan' : '' ?><br>Maks pot. 50% (<?= $rp($max_deduction_50) ?>) &middot; NDA <?= $nda_years ?> thn<br><?= $overtime_eligible ? 'Lembur: 1/173 (' . $rp($ot_hourly) . '/jam)' : 'Lembur: Pengecualian Pasal 27(3)' ?></div>
         </div>
     </div>
 
@@ -430,12 +432,33 @@ $base_wage_ratio_warn = ($total_fixed_wage > 0 && ($base_salary / $total_fixed_w
 
     <!-- PASAL 4 -->
     <div class="pasal">
-        <div class="pasal-title">Pasal 4<span>Hari Kerja, Jam Kerja, Istirahat, dan Cuti</span></div>
+        <div class="pasal-title">Pasal 4<span>Hari Kerja, Jam Kerja, Istirahat, Cuti, dan Kerja Lembur</span></div>
         <ol>
             <li>Sistem hari kerja yang berlaku adalah <strong><?= $work_days_sys === 5 ? '5 (lima) hari kerja per minggu (Senin s.d. Jumat, 8 jam/hari, 40 jam/minggu)' : '6 (enam) hari kerja per minggu (Senin s.d. Sabtu, 7 jam/hari dan Sabtu 5 jam, total 40 jam/minggu)' ?></strong>.</li>
             <li>Jam operasional kerja ditetapkan: <strong><?= htmlspecialchars($work_hours) ?></strong> (atau sesuai jadwal shift tertulis yang ditetapkan Perusahaan), dengan waktu istirahat selama 1 (satu) jam yang tidak dihitung sebagai jam kerja efektif.</li>
             <li>PIHAK KEDUA wajib melakukan pencatatan kehadiran (<em>clock-in</em> dan <em>clock-out</em>) melalui aplikasi absensi resmi Perusahaan setiap hari kerja.</li>
-            <li>PIHAK KEDUA berhak atas istirahat mingguan sebanyak <strong><?= $weekly_off_days ?> (<?= htmlspecialchars(hrd_terbilang($weekly_off_days)) ?>) hari per minggu</strong>, cuti tahunan sebanyak <strong><?= $annual_leave_days ?> (<?= htmlspecialchars(hrd_terbilang($annual_leave_days)) ?>) hari kerja per tahun</strong> sesuai ketentuan hukum dan kebijakan Perusahaan, serta hari libur resmi nasional. Kerja lembur/piket pada hari libur resmi wajib berdasarkan perintah tertulis dan diperhitungkan sesuai peraturan perundang-undangan.</li>
+            <li>PIHAK KEDUA berhak atas istirahat mingguan sebanyak <strong><?= $weekly_off_days ?> (<?= htmlspecialchars(hrd_terbilang($weekly_off_days)) ?>) hari per minggu</strong>, cuti tahunan sebanyak <strong><?= $annual_leave_days ?> (<?= htmlspecialchars(hrd_terbilang($annual_leave_days)) ?>) hari kerja per tahun</strong> sesuai ketentuan hukum dan kebijakan Perusahaan, serta hari libur resmi nasional.</li>
+            <?php if ($overtime_eligible): ?>
+            <li><strong>Waktu Kerja Lembur &amp; Upah Lembur (Pasal 26&ndash;32 PP Nomor 35 Tahun 2021):</strong>
+                <ol class="alpha">
+                    <li>Kerja lembur hanya sah apabila dilaksanakan berdasarkan perintah tertulis/digital dari PIHAK PERTAMA dan persetujuan PIHAK KEDUA (Pasal 28 PP 35/2021).</li>
+                    <li>Waktu kerja lembur paling lama <strong>4 (empat) jam dalam 1 (satu) hari</strong> dan <strong>18 (delapan belas) jam dalam 1 (satu) minggu</strong>, tidak termasuk kerja lembur pada hari istirahat mingguan atau hari libur resmi (Pasal 26 PP 35/2021).</li>
+                    <li>Apabila kerja lembur berlangsung selama <strong>4 (empat) jam atau lebih</strong>, PIHAK PERTAMA wajib menyediakan makanan dan minuman paling sedikit <strong>1.400 (seribu empat ratus) kilokalori</strong> yang tidak dapat digantikan dengan uang (Pasal 29 PP 35/2021).</li>
+                    <li>Perhitungan upah lembur menggunakan dasar <strong>Upah Sejam = 1/173 &times; Upah Tetap Sebulan</strong> (Gaji Pokok + Tunjangan Tetap<?= $ot_hourly > 0 ? ', yaitu <strong>' . $rp($ot_hourly) . ' / jam</strong>' : '' ?>) dengan tarif pengali Pasal 31 PP 35/2021:
+                        <ul style="margin-top:2px;">
+                            <li><strong>Hari kerja biasa:</strong> jam ke-1 = <strong>1,5&times;</strong> upah sejam; jam ke-2 dst. = <strong>2&times;</strong> upah sejam.</li>
+                            <?php if ($work_days_sys === 5): ?>
+                            <li><strong>Hari istirahat mingguan / libur resmi (5 hari kerja):</strong> jam ke-1 s.d. ke-8 = <strong>2&times;</strong>; jam ke-9 = <strong>3&times;</strong>; jam ke-10 s.d. ke-12 = <strong>4&times;</strong> upah sejam.</li>
+                            <?php else: ?>
+                            <li><strong>Hari istirahat mingguan / libur resmi (6 hari kerja):</strong> jam ke-1 s.d. ke-7 = <strong>2&times;</strong>; jam ke-8 = <strong>3&times;</strong>; jam ke-9 s.d. ke-11 = <strong>4&times;</strong> upah sejam (bila jatuh pada hari kerja terpendek/Sabtu: jam 1&ndash;5 = 2&times;, jam 6 = 3&times;, jam 7&ndash;9 = 4&times;).</li>
+                            <?php endif; ?>
+                        </ul>
+                    </li>
+                </ol>
+            </li>
+            <?php else: ?>
+            <li><strong>Ketentuan Pengecualian Upah Lembur (Pasal 27 ayat (3) PP Nomor 35 Tahun 2021):</strong> Karena posisi PIHAK KEDUA memiliki tanggung jawab manajerial/pemikir/pengendali operasional tertentu dengan waktu kerja tidak terbatas dan tingkat upah lebih tinggi, PIHAK KEDUA tidak berhak atas upah lembur sepanjang masih dalam lingkup tanggung jawab jabatannya.</li>
+            <?php endif; ?>
         </ol>
     </div>
 

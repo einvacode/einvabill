@@ -18,8 +18,8 @@ $is_super_hrd = ($raw_role === 'admin');
 
 $action = (string)($_GET['action'] ?? '');
 $allowed_tabs = $is_super_hrd
-    ? ['employees', 'kasbon', 'attendance', 'leaves', 'contracts', 'jobdesks', 'reimbursements', 'settings']
-    : ['employees', 'kasbon', 'attendance', 'leaves', 'contracts', 'jobdesks', 'reimbursements'];
+    ? ['employees', 'kasbon', 'overtime', 'attendance', 'leaves', 'contracts', 'jobdesks', 'reimbursements', 'settings']
+    : ['employees', 'kasbon', 'overtime', 'attendance', 'leaves', 'contracts', 'jobdesks', 'reimbursements'];
 $tab = in_array($_GET['tab'] ?? '', $allowed_tabs, true) ? $_GET['tab'] : 'attendance';
 
 $att_dir_fs = __DIR__ . '/../../public/uploads/hrd/attendance';
@@ -34,10 +34,12 @@ if ($action === 'export_attendance_csv') {
     $dt = preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['date_to'] ?? '') ? $_GET['date_to'] : date('Y-m-d');
     $f_uid = intval($_GET['user_id'] ?? 0);
     $f_st = trim((string)($_GET['status'] ?? ''));
+    $f_field = trim((string)($_GET['field_filter'] ?? ''));
 
     $sql = "
         SELECT a.work_date, u.name, u.role, a.status, a.clock_in_at, a.clock_out_at,
-               a.late_minutes, a.work_minutes, a.clock_in_lat, a.clock_in_lng, a.clock_in_note
+               a.late_minutes, a.work_minutes, a.clock_in_lat, a.clock_in_lng, a.clock_in_note,
+               a.is_field_duty, a.field_location, a.field_verify_status, a.field_verify_note
         FROM hrd_attendances a
         JOIN users u ON u.id = a.user_id
         WHERE a.tenant_id = ? AND a.work_date BETWEEN ? AND ?
@@ -45,6 +47,9 @@ if ($action === 'export_attendance_csv') {
     $params = [$tenant_id, $df, $dt];
     if ($f_uid > 0) { $sql .= " AND a.user_id = ?"; $params[] = $f_uid; }
     if ($f_st !== '') { $sql .= " AND a.status = ?"; $params[] = $f_st; }
+    if ($f_field === 'pending') { $sql .= " AND a.is_field_duty = 1 AND a.field_verify_status = 'Menunggu'"; }
+    elseif ($f_field === 'field') { $sql .= " AND a.is_field_duty = 1"; }
+    elseif ($f_field === 'office') { $sql .= " AND COALESCE(a.is_field_duty, 0) = 0"; }
     $sql .= " ORDER BY a.work_date DESC, u.name ASC";
     $st = $db->prepare($sql);
     $st->execute($params);
@@ -53,14 +58,22 @@ if ($action === 'export_attendance_csv') {
     header('Content-Disposition: attachment; filename="Rekap_Absensi_' . $df . '_sd_' . $dt . '.csv"');
     $out = fopen('php://output', 'w');
     fputs($out, chr(0xEF) . chr(0xBB) . chr(0xBF));
-    fputcsv($out, ['Tanggal', 'Nama Karyawan', 'Role', 'Status', 'Jam Masuk', 'Jam Pulang', 'Telat (Menit)', 'Durasi Kerja (Menit)', 'Koordinat Masuk', 'Catatan']);
+    fputcsv($out, ['Tanggal', 'Nama Karyawan', 'Role', 'Status', 'Mode Absen', 'Lokasi Lapangan', 'Verifikasi Lapangan', 'Jam Masuk', 'Jam Pulang', 'Telat (Menit)', 'Durasi Kerja (Menit)', 'Koordinat Masuk', 'Catatan']);
     while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
         $coord = ($row['clock_in_lat'] && $row['clock_in_lng']) ? ($row['clock_in_lat'] . ',' . $row['clock_in_lng']) : '-';
+        $mode_label = !empty($row['is_field_duty']) ? 'Tugas Lapangan' : 'Normal / Kantor';
+        $ver_label = !empty($row['is_field_duty']) ? ($row['field_verify_status'] ?: 'Menunggu') : '-';
+        if (!empty($row['is_field_duty']) && !empty($row['field_verify_note'])) {
+            $ver_label .= ' (' . $row['field_verify_note'] . ')';
+        }
         fputcsv($out, [
             $row['work_date'],
             $row['name'],
             $row['role'],
             $row['status'],
+            $mode_label,
+            $row['field_location'] ?: '-',
+            $ver_label,
             $row['clock_in_at'] ? date('H:i:s', strtotime($row['clock_in_at'])) : '-',
             $row['clock_out_at'] ? date('H:i:s', strtotime($row['clock_out_at'])) : '-',
             (int)$row['late_minutes'],
@@ -140,6 +153,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'manual_attendance') {
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'verify_field_attendance') {
+    $redir = 'index.php?page=admin_hrd&tab=attendance';
+    $aid = intval($_POST['id'] ?? 0);
+    $decision = trim((string)($_POST['decision'] ?? ''));
+    $verify_note = mb_substr(trim((string)($_POST['verify_note'] ?? '')), 0, 250);
+    $mark_alpha = !empty($_POST['mark_alpha']) ? 1 : 0;
+
+    $st_row = $db->prepare("SELECT * FROM hrd_attendances WHERE id = ? AND tenant_id = ? AND is_field_duty = 1 LIMIT 1");
+    $st_row->execute([$aid, $tenant_id]);
+    $att_row = $st_row->fetch(PDO::FETCH_ASSOC);
+    if (!$att_row) {
+        header('Location: ' . $redir . '&err=' . urlencode('Data absensi tugas lapangan tidak ditemukan.'));
+        exit;
+    }
+
+    $now_str = date('Y-m-d H:i:s');
+    if ($decision === 'approve') {
+        $db->prepare("
+            UPDATE hrd_attendances
+            SET field_verify_status = 'Disetujui', field_verified_by = ?, field_verified_at = ?, field_verify_note = ?
+            WHERE id = ? AND tenant_id = ?
+        ")->execute([$u_id, $now_str, $verify_note, $aid, $tenant_id]);
+        header('Location: ' . $redir . '&msg=field_att_approved');
+        exit;
+    }
+
+    if ($decision === 'reject') {
+        if ($verify_note === '') {
+            header('Location: ' . $redir . '&err=' . urlencode('Alasan penolakan absensi tugas lapangan wajib diisi.'));
+            exit;
+        }
+        if ($mark_alpha === 1) {
+            $db->prepare("
+                UPDATE hrd_attendances
+                SET field_verify_status = 'Ditolak', field_verified_by = ?, field_verified_at = ?, field_verify_note = ?,
+                    status = 'Alpha', late_minutes = 0
+                WHERE id = ? AND tenant_id = ?
+            ")->execute([$u_id, $now_str, $verify_note, $aid, $tenant_id]);
+        } else {
+            $db->prepare("
+                UPDATE hrd_attendances
+                SET field_verify_status = 'Ditolak', field_verified_by = ?, field_verified_at = ?, field_verify_note = ?
+                WHERE id = ? AND tenant_id = ?
+            ")->execute([$u_id, $now_str, $verify_note, $aid, $tenant_id]);
+        }
+        header('Location: ' . $redir . '&msg=field_att_rejected');
+        exit;
+    }
+
+    header('Location: ' . $redir . '&err=' . urlencode('Keputusan verifikasi tidak valid.'));
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_attendance') {
     $redir = 'index.php?page=admin_hrd&tab=attendance';
     if (!$is_super_hrd) {
@@ -201,7 +267,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
                 wage_items_json=?, weekly_off_days=?, annual_leave_days=?,
                 pkwt_basis=?, pkwt_project_name=?, jobdesk_id=?, business_field=?, work_days_system=?,
                 meal_allowance_daily=?, transport_allowance_daily=?, pay_day=?,
-                late_tolerance_minutes=?, late_penalty_amount=?, late_cut_meal=?, nda_years=?,
+                late_tolerance_minutes=?, late_penalty_amount=?, late_cut_meal=?, nda_years=?, overtime_eligible=?,
                 work_hours=?, job_scope=?, bpjs_kesehatan=?, bpjs_ketenagakerjaan=?,
                 pkwt_compensation_note=?, custom_clauses=?, signer_name=?, signer_title=?,
                 signed_place=?, signed_date=?, status=?, updated_at=?
@@ -214,7 +280,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
             $c['wage_items_json'], $c['weekly_off_days'], $c['annual_leave_days'],
             $c['pkwt_basis'], $c['pkwt_project_name'], $c['jobdesk_id'], $c['business_field'], $c['work_days_system'],
             $c['meal_allowance_daily'], $c['transport_allowance_daily'], $c['pay_day'],
-            $c['late_tolerance_minutes'], $c['late_penalty_amount'], $c['late_cut_meal'], $c['nda_years'],
+            $c['late_tolerance_minutes'], $c['late_penalty_amount'], $c['late_cut_meal'], $c['nda_years'], $c['overtime_eligible'],
             $c['work_hours'], $c['job_scope'], $c['bpjs_kesehatan'], $c['bpjs_ketenagakerjaan'],
             $c['pkwt_compensation_note'], $c['custom_clauses'], $c['signer_name'], $c['signer_title'],
             $c['signed_place'], $c['signed_date'], $c['status'], $now_str,
@@ -231,11 +297,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
                 wage_items_json, weekly_off_days, annual_leave_days,
                 pkwt_basis, pkwt_project_name, jobdesk_id, business_field, work_days_system,
                 meal_allowance_daily, transport_allowance_daily, pay_day,
-                late_tolerance_minutes, late_penalty_amount, late_cut_meal, nda_years,
+                late_tolerance_minutes, late_penalty_amount, late_cut_meal, nda_years, overtime_eligible,
                 work_hours, job_scope, bpjs_kesehatan, bpjs_ketenagakerjaan,
                 pkwt_compensation_note, custom_clauses, signer_name, signer_title,
                 signed_place, signed_date, status, created_by, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ")->execute([
             $tenant_id, $c['user_id'], $c['contract_number'], $c['contract_type'], $c['employee_name'], $c['employee_nik'],
             $c['employee_birth_place'], $c['employee_birth_date'], $c['employee_gender'], $c['employee_address'], $c['employee_phone'],
@@ -244,7 +310,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'save_contract') {
             $c['wage_items_json'], $c['weekly_off_days'], $c['annual_leave_days'],
             $c['pkwt_basis'], $c['pkwt_project_name'], $c['jobdesk_id'], $c['business_field'], $c['work_days_system'],
             $c['meal_allowance_daily'], $c['transport_allowance_daily'], $c['pay_day'],
-            $c['late_tolerance_minutes'], $c['late_penalty_amount'], $c['late_cut_meal'], $c['nda_years'],
+            $c['late_tolerance_minutes'], $c['late_penalty_amount'], $c['late_cut_meal'], $c['nda_years'], $c['overtime_eligible'],
             $c['work_hours'], $c['job_scope'], $c['bpjs_kesehatan'], $c['bpjs_ketenagakerjaan'],
             $c['pkwt_compensation_note'], $c['custom_clauses'], $c['signer_name'], $c['signer_title'],
             $c['signed_place'], $c['signed_date'], $c['status'], $u_id, $now_str, $now_str,
@@ -402,6 +468,63 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_kasbon') {
     if ($kid > 0) {
         $db->prepare("DELETE FROM hrd_cash_advances WHERE id = ? AND tenant_id = ?")->execute([$kid, $tenant_id]);
         audit_log($db, 'hrd_kasbon_delete', 'hrd_cash_advances', $kid, "Menghapus data kasbon #$kid");
+    }
+    header('Location: ' . $redir . '&msg=deleted');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'create_overtime') {
+    $redir = 'index.php?page=admin_hrd&tab=overtime';
+    $auto_app = !empty($_POST['approve_now']);
+    $res = hrd_overtime_create($db, $tenant_id, $_POST, $u_id, $auto_app);
+    if (empty($res['ok'])) {
+        header('Location: ' . $redir . '&err=' . urlencode($res['error'] ?? 'Gagal mencatat lembur.'));
+        exit;
+    }
+    audit_log($db, 'hrd_overtime_create', 'hrd_overtimes', $res['id'], 'Mencatat lembur ' . ($_POST['hours'] ?: ($_POST['start_time'] . '-' . $_POST['end_time'])) . ($auto_app ? ' (disetujui)' : ''));
+    header('Location: ' . $redir . '&msg=' . ($auto_app ? 'ot_approved' : 'ot_created'));
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'approve_overtime') {
+    $redir = 'index.php?page=admin_hrd&tab=overtime';
+    $oid = intval($_POST['id'] ?? 0);
+    if ($oid > 0) {
+        $now = date('Y-m-d H:i:s');
+        $db->prepare("UPDATE hrd_overtimes SET status = 'Disetujui', approved_by = ?, approved_at = ?, reject_reason = NULL, updated_at = ? WHERE id = ? AND tenant_id = ? AND status = 'Menunggu'")
+           ->execute([$u_id, $now, $now, $oid, $tenant_id]);
+        audit_log($db, 'hrd_overtime_approve', 'hrd_overtimes', $oid, "Menyetujui lembur #$oid");
+    }
+    header('Location: ' . $redir . '&msg=ot_approved');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'reject_overtime') {
+    $redir = 'index.php?page=admin_hrd&tab=overtime';
+    $oid = intval($_POST['id'] ?? 0);
+    $reason = mb_substr(trim((string)($_POST['reject_reason'] ?? '')), 0, 500);
+    if ($reason === '') {
+        header('Location: ' . $redir . '&err=' . urlencode('Alasan penolakan lembur wajib diisi.'));
+        exit;
+    }
+    $now = date('Y-m-d H:i:s');
+    $db->prepare("UPDATE hrd_overtimes SET status = 'Ditolak', approved_by = ?, approved_at = ?, reject_reason = ?, updated_at = ? WHERE id = ? AND tenant_id = ? AND status = 'Menunggu'")
+       ->execute([$u_id, $now, $reason, $now, $oid, $tenant_id]);
+    audit_log($db, 'hrd_overtime_reject', 'hrd_overtimes', $oid, "Menolak lembur #$oid: $reason");
+    header('Location: ' . $redir . '&msg=ot_rejected');
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'delete_overtime') {
+    $redir = 'index.php?page=admin_hrd&tab=overtime';
+    if (!$is_super_hrd) {
+        header('Location: ' . $redir . '&msg=forbidden_role');
+        exit;
+    }
+    $oid = intval($_POST['id'] ?? 0);
+    if ($oid > 0) {
+        $db->prepare("DELETE FROM hrd_overtimes WHERE id = ? AND tenant_id = ?")->execute([$oid, $tenant_id]);
+        audit_log($db, 'hrd_overtime_delete', 'hrd_overtimes', $oid, "Menghapus data lembur #$oid");
     }
     header('Location: ' . $redir . '&msg=deleted');
     exit;
@@ -685,6 +808,8 @@ $staff_only_count = count($employees);
 $pending_reimb_count = hrd_pending_reimbursement_count($db, $tenant_id);
 $pending_leave_count = hrd_pending_leave_count($db, $tenant_id);
 $pending_kasbon_count = hrd_pending_kasbon_count($db, $tenant_id);
+$pending_ot_count = hrd_pending_overtime_count($db, $tenant_id);
+$pending_field_att_count = hrd_pending_field_attendance_count($db, $tenant_id);
 $tab_active = 'rounded-sm bg-card px-3 py-1.5 text-sm font-semibold text-foreground shadow-card no-underline';
 $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground no-underline';
 ?>
@@ -705,7 +830,18 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 <span class="rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white"><?= $pending_kasbon_count ?></span>
             <?php endif; ?>
         </a>
-        <a href="index.php?page=admin_hrd&tab=attendance" class="<?= $tab === 'attendance' ? $tab_active : $tab_idle ?>"><i class="fas fa-user-check mr-1"></i> Absensi</a>
+        <a href="index.php?page=admin_hrd&tab=overtime" class="<?= $tab === 'overtime' ? $tab_active : $tab_idle ?> inline-flex items-center gap-1.5">
+            <i class="fas fa-clock"></i> Lembur
+            <?php if ($pending_ot_count > 0): ?>
+                <span class="rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white"><?= $pending_ot_count ?></span>
+            <?php endif; ?>
+        </a>
+        <a href="index.php?page=admin_hrd&tab=attendance" class="<?= $tab === 'attendance' ? $tab_active : $tab_idle ?> inline-flex items-center gap-1.5">
+            <i class="fas fa-user-check"></i> Absensi
+            <?php if ($pending_field_att_count > 0): ?>
+                <span class="rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white"><?= $pending_field_att_count ?></span>
+            <?php endif; ?>
+        </a>
         <a href="index.php?page=admin_hrd&tab=leaves" class="<?= $tab === 'leaves' ? $tab_active : $tab_idle ?> inline-flex items-center gap-1.5">
             <i class="fas fa-calendar-check"></i> Libur &amp; Cuti
             <?php if ($pending_leave_count > 0): ?>
@@ -855,7 +991,10 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                                     <?php endif; ?>
                                 </td>
                                 <td class="px-3 py-3 text-right font-extrabold tabular-nums whitespace-nowrap text-signal">
-                                    <?= $hrd_rp($er['net_salary_est']) ?>
+                                    <div><?= $hrd_rp($er['net_salary_est']) ?></div>
+                                    <?php if ((float)($er['month_overtime_pay'] ?? 0) > 0): ?>
+                                        <div class="text-[10.5px] font-semibold text-primary">+Lembur <?= (float)$er['month_overtime_hours'] ?>j: <?= $hrd_rp($er['month_overtime_pay']) ?></div>
+                                    <?php endif; ?>
                                 </td>
                                 <td class="px-4 py-3 sm:px-5">
                                     <div class="flex flex-wrap justify-end gap-1.5">
@@ -1494,12 +1633,306 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
         })();
         </script>
 
+    <?php elseif ($tab === 'overtime'): ?>
+        <?php
+            $ot_employees = hrd_employees_list($db, $tenant_id);
+            $ot_month = preg_match('/^\d{4}-\d{2}$/', $_GET['month'] ?? '') ? $_GET['month'] : date('Y-m');
+            $ot_filter = trim((string)($_GET['status'] ?? ''));
+            $ot_like = $ot_month . '%';
+
+            $ot_sql = "SELECT * FROM hrd_overtimes WHERE tenant_id = ? AND work_date LIKE ?";
+            $ot_params = [$tenant_id, $ot_like];
+            if (in_array($ot_filter, ['Menunggu', 'Disetujui', 'Ditolak'], true)) {
+                $ot_sql .= " AND status = ?";
+                $ot_params[] = $ot_filter;
+            }
+            $ot_sql .= " ORDER BY CASE status WHEN 'Menunggu' THEN 0 WHEN 'Disetujui' THEN 1 ELSE 2 END, work_date DESC, id DESC LIMIT 200";
+            $st_otl = $db->prepare($ot_sql);
+            $st_otl->execute($ot_params);
+            $ot_rows = $st_otl->fetchAll(PDO::FETCH_ASSOC);
+
+            $st_okpi = $db->prepare("
+                SELECT
+                    SUM(CASE WHEN status = 'Menunggu' THEN 1 ELSE 0 END) AS wait_n,
+                    COALESCE(SUM(CASE WHEN status = 'Disetujui' THEN hours ELSE 0 END), 0) AS app_hrs,
+                    COALESCE(SUM(CASE WHEN status = 'Disetujui' THEN overtime_pay ELSE 0 END), 0) AS app_pay,
+                    SUM(CASE WHEN status IN ('Menunggu','Disetujui') AND meal_required = 1 THEN 1 ELSE 0 END) AS meal_n
+                FROM hrd_overtimes
+                WHERE tenant_id = ? AND work_date LIKE ?
+            ");
+            $st_okpi->execute([$tenant_id, $ot_like]);
+            $ot_kpi = $st_okpi->fetch(PDO::FETCH_ASSOC) ?: [];
+            $ot_rp = fn($n): string => 'Rp ' . number_format((float)$n, 0, ',', '.');
+        ?>
+        <?php if (in_array($_GET['msg'] ?? '', ['ot_created','ot_approved','ot_rejected','deleted'], true)):
+            $omsgs = [
+                'ot_created' => 'Pengajuan lembur berhasil dicatat.',
+                'ot_approved' => 'Lembur disetujui dan otomatis masuk ke estimasi gaji bersih bulan berjalan.',
+                'ot_rejected' => 'Pengajuan lembur ditolak.',
+                'deleted' => 'Data lembur berhasil dihapus.',
+            ];
+        ?>
+            <div class="ui-card mb-5 p-4 text-sm"><span class="font-semibold text-signal">Berhasil.</span> <?= htmlspecialchars($omsgs[$_GET['msg']]) ?></div>
+        <?php endif; ?>
+
+        <div class="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Menunggu Persetujuan</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-accent-ink"><?= (int)($ot_kpi['wait_n'] ?? 0) ?></div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Jam Lembur Disetujui</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums text-primary"><?= str_replace('.', ',', (string)round((float)($ot_kpi['app_hrs'] ?? 0), 2)) ?> jam</div>
+                <div class="text-[11px] text-muted-foreground">Periode <?= htmlspecialchars($ot_month) ?></div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Total Upah Lembur</div>
+                <div class="mt-1 text-xl font-extrabold tabular-nums text-signal"><?= $ot_rp($ot_kpi['app_pay'] ?? 0) ?></div>
+                <div class="text-[11px] text-muted-foreground">Rumus 1/173 PP 35/2021</div>
+            </div>
+            <div class="ui-card p-4">
+                <div class="text-xs font-medium text-muted-foreground">Lembur &ge; 4 Jam</div>
+                <div class="mt-1 text-2xl font-extrabold tabular-nums"><?= (int)($ot_kpi['meal_n'] ?? 0) ?></div>
+                <div class="text-[11px] text-muted-foreground">Wajib makan 1.400 kkal</div>
+            </div>
+        </div>
+
+        <section class="ui-card overflow-hidden">
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-solid border-border px-4 py-3 sm:px-5">
+                <form method="GET" class="flex flex-wrap items-center gap-2">
+                    <input type="hidden" name="page" value="admin_hrd">
+                    <input type="hidden" name="tab" value="overtime">
+                    <input type="month" name="month" class="form-control h-9 text-xs" value="<?= htmlspecialchars($ot_month) ?>" onchange="this.form.submit()">
+                    <select name="status" class="form-control h-9 text-xs" onchange="this.form.submit()">
+                        <option value="">Semua Status</option>
+                        <option value="Menunggu" <?= $ot_filter === 'Menunggu' ? 'selected' : '' ?>>Menunggu</option>
+                        <option value="Disetujui" <?= $ot_filter === 'Disetujui' ? 'selected' : '' ?>>Disetujui</option>
+                        <option value="Ditolak" <?= $ot_filter === 'Ditolak' ? 'selected' : '' ?>>Ditolak</option>
+                    </select>
+                </form>
+                <button type="button" onclick="openOvertimeModal()" class="ui-btn ui-btn-primary"><i class="fas fa-plus"></i> Catat / Perintah Lembur</button>
+            </div>
+
+            <?php if (empty($ot_rows)): ?>
+                <div class="px-5 py-10 text-center text-sm text-muted-foreground">Belum ada catatan lembur pada periode <?= htmlspecialchars($ot_month) ?>.</div>
+            <?php else: ?>
+                <div class="overflow-x-auto">
+                    <table class="w-full border-collapse text-sm">
+                        <thead>
+                            <tr class="text-left text-[11px] font-semibold text-muted-foreground">
+                                <th class="px-4 py-2.5 sm:px-5">Tanggal &amp; Karyawan</th>
+                                <th class="px-3 py-2.5">Jenis Hari &amp; Durasi</th>
+                                <th class="px-3 py-2.5 text-right">Perhitungan (1/173)</th>
+                                <th class="px-3 py-2.5 text-right">Upah Lembur</th>
+                                <th class="px-3 py-2.5">Uraian</th>
+                                <th class="px-3 py-2.5">Status</th>
+                                <th class="px-4 py-2.5 text-right sm:px-5">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($ot_rows as $ot):
+                                $om = hrd_overtime_status_meta((string)$ot['status']);
+                            ?>
+                            <tr class="border-t border-solid border-border">
+                                <td class="px-4 py-3 sm:px-5">
+                                    <div class="font-semibold"><?= htmlspecialchars($ot['employee_name']) ?></div>
+                                    <div class="text-xs text-muted-foreground tabular-nums"><?= date('d/m/Y', strtotime($ot['work_date'])) ?><?= (!empty($ot['start_time']) && !empty($ot['end_time'])) ? ' · ' . htmlspecialchars($ot['start_time']) . '–' . htmlspecialchars($ot['end_time']) : '' ?></div>
+                                </td>
+                                <td class="px-3 py-3 text-xs">
+                                    <div class="font-semibold"><?= $ot['day_type'] === 'weekday' ? 'Hari Kerja Biasa' : ($ot['day_type'] === 'holiday_short' ? 'Libur (Sabtu/Pendek)' : 'Hari Libur / Mingguan') ?></div>
+                                    <div class="text-muted-foreground"><?= (float)$ot['hours'] ?> jam · Sistem <?= (int)$ot['work_days_system'] ?> hr</div>
+                                    <?php if (!empty($ot['meal_required'])): ?>
+                                        <span class="mt-0.5 inline-block ui-badge ui-badge-accent">Wajib Makan 1.400 kkal</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="px-3 py-3 text-right text-xs tabular-nums whitespace-nowrap text-muted-foreground">
+                                    <div><?= $ot_rp($ot['hourly_rate']) ?>/jam</div>
+                                    <div>&times; <?= str_replace('.', ',', (string)$ot['multiplier_points']) ?> poin</div>
+                                </td>
+                                <td class="px-3 py-3 text-right font-extrabold tabular-nums whitespace-nowrap text-signal">
+                                    <?= $ot_rp($ot['overtime_pay']) ?>
+                                </td>
+                                <td class="px-3 py-3 text-xs max-w-xs">
+                                    <div><?= htmlspecialchars($ot['reason']) ?></div>
+                                    <?php if ($ot['status'] === 'Ditolak' && !empty($ot['reject_reason'])): ?>
+                                        <div class="mt-0.5 text-danger">Tolak: <?= htmlspecialchars($ot['reject_reason']) ?></div>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="px-3 py-3 whitespace-nowrap">
+                                    <span class="ui-badge <?= $om['badge'] ?>"><?= htmlspecialchars($om['label']) ?></span>
+                                </td>
+                                <td class="px-4 py-3 sm:px-5">
+                                    <div class="flex flex-wrap justify-end gap-1">
+                                        <?php if ($ot['status'] === 'Menunggu'): ?>
+                                            <form action="index.php?page=admin_hrd&tab=overtime&action=approve_overtime" method="POST">
+                                                <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$ot['id'] ?>">
+                                                <button type="submit" class="ui-btn ui-btn-sm ui-btn-primary">Setujui</button>
+                                            </form>
+                                            <button type="button" onclick='openRejectOtModal(<?= json_encode(["id" => (int)$ot["id"], "name" => $ot["employee_name"]], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline text-danger">Tolak</button>
+                                        <?php endif; ?>
+                                        <?php if ($is_super_hrd): ?>
+                                            <form action="index.php?page=admin_hrd&tab=overtime&action=delete_overtime" method="POST" onsubmit="return confirm('Hapus catatan lembur ini?')">
+                                                <?= csrf_field() ?><input type="hidden" name="id" value="<?= (int)$ot['id'] ?>">
+                                                <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus"><i class="fas fa-trash"></i></button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </div>
+                                </td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+        </section>
+
+        <!-- Create Overtime Modal -->
+        <div id="overtimeModal" class="fixed inset-0 z-[1050] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+            <div class="ui-card w-full max-w-lg p-5 sm:p-6">
+                <div class="mb-4 flex items-start justify-between">
+                    <div>
+                        <h3 class="m-0 text-lg font-bold">Catat / Perintah Lembur</h3>
+                        <p class="m-0 mt-0.5 text-xs text-muted-foreground">Otomatis dihitung menggunakan rumus 1/173 PP No. 35/2021.</p>
+                    </div>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="document.getElementById('overtimeModal').style.display='none'">&times;</button>
+                </div>
+                <form action="index.php?page=admin_hrd&tab=overtime&action=create_overtime" method="POST" class="grid gap-3">
+                    <?= csrf_field() ?>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Karyawan *</span>
+                        <select name="employee_id" id="otEmpId" class="form-control" required onchange="updateOtPreview()">
+                            <option value="">-- Pilih Karyawan --</option>
+                            <?php foreach ($ot_employees as $oe): ?>
+                                <option value="<?= (int)$oe['id'] ?>" data-wage="<?= (float)$oe['total_fixed_wage'] ?>" data-sys="<?= (int)$oe['work_days_system'] ?>"><?= htmlspecialchars($oe['full_name']) ?> (<?= htmlspecialchars($oe['job_title']) ?> · Upah Rp <?= number_format((float)$oe['total_fixed_wage'], 0, ',', '.') ?>)</option>
+                            <?php endforeach; ?>
+                        </select>
+                    </label>
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal Lembur</span>
+                            <input type="date" name="work_date" class="form-control" value="<?= date('Y-m-d') ?>" required>
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Jenis Hari</span>
+                            <select name="day_type" id="otDayType" class="form-control" onchange="updateOtPreview()">
+                                <option value="weekday">Hari Kerja Biasa (j1=1,5×, j2+=2×)</option>
+                                <option value="holiday">Hari Libur / Mingguan (2×/3×/4×)</option>
+                                <option value="holiday_short">Libur Hari Terpendek / Sabtu</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Jam Mulai</span>
+                            <input type="time" name="start_time" id="otStart" class="form-control" value="17:00" oninput="updateOtPreview()">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Jam Selesai</span>
+                            <input type="time" name="end_time" id="otEnd" class="form-control" value="20:00" oninput="updateOtPreview()">
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-xs font-medium text-muted-foreground">Durasi Jam (auto/override)</span>
+                            <input type="number" name="hours" id="otHours" step="0.5" min="0.5" max="12" class="form-control tabular-nums" placeholder="Auto" oninput="updateOtPreview()">
+                        </label>
+                    </div>
+                    <div id="otPreviewBox" class="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">Pilih karyawan untuk melihat simulasi upah lembur PP 35/2021.</div>
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Uraian Pekerjaan Lembur *</span>
+                        <textarea name="reason" rows="2" class="form-control" required placeholder="Contoh: Perbaikan gangguan massal ODC Utara"></textarea>
+                    </label>
+                    <label class="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                        <input type="checkbox" name="approve_now" value="1" checked> Langsung setujui (perintah lembur resmi)
+                    </label>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('overtimeModal').style.display='none'">Batal</button>
+                        <button type="submit" class="ui-btn ui-btn-primary"><i class="fas fa-save"></i> Simpan Lembur</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Reject Overtime Modal -->
+        <div id="rejectOtModal" class="fixed inset-0 z-[1050] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+            <div class="ui-card w-full max-w-md p-5">
+                <h3 class="m-0 mb-1 text-lg font-bold text-danger">Tolak Pengajuan Lembur</h3>
+                <p id="rejOtInfo" class="m-0 mb-3 text-xs text-muted-foreground"></p>
+                <form action="index.php?page=admin_hrd&tab=overtime&action=reject_overtime" method="POST" class="grid gap-3">
+                    <?= csrf_field() ?><input type="hidden" name="id" id="rejOtId" value="0">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Alasan Penolakan *</span>
+                        <textarea name="reject_reason" rows="3" class="form-control" required></textarea>
+                    </label>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('rejectOtModal').style.display='none'">Batal</button>
+                        <button type="submit" class="ui-btn ui-btn-primary">Konfirmasi Tolak</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        <script>
+        function openOvertimeModal() {
+            document.getElementById('overtimeModal').style.display = 'flex';
+            updateOtPreview();
+        }
+        function openRejectOtModal(info) {
+            document.getElementById('rejOtId').value = info.id;
+            document.getElementById('rejOtInfo').textContent = 'Atas nama: ' + info.name;
+            document.getElementById('rejectOtModal').style.display = 'flex';
+        }
+        function updateOtPreview() {
+            const sel = document.getElementById('otEmpId');
+            const opt = sel && sel.options[sel.selectedIndex];
+            const wage = parseFloat(opt && opt.dataset ? opt.dataset.wage : 0) || 0;
+            const sys = parseInt(opt && opt.dataset ? opt.dataset.sys : 6, 10) === 5 ? 5 : 6;
+            const day = document.getElementById('otDayType').value;
+            let hrs = parseFloat(document.getElementById('otHours').value) || 0;
+            if (!hrs) {
+                const s = document.getElementById('otStart').value;
+                const e = document.getElementById('otEnd').value;
+                if (s && e) {
+                    const [sh, sm] = s.split(':').map(Number);
+                    const [eh, em] = e.split(':').map(Number);
+                    let m = (eh * 60 + em) - (sh * 60 + sm);
+                    if (m <= 0) m += 1440;
+                    hrs = Math.round((m / 60) * 100) / 100;
+                }
+            }
+            const box = document.getElementById('otPreviewBox');
+            if (!box || hrs <= 0) return;
+            let rem = hrs, pts = 0;
+            if (day === 'holiday_short') {
+                let t = Math.min(rem, 5); pts += t * 2; rem -= t;
+                t = Math.min(rem, 1); pts += t * 3; rem -= t;
+                if (rem > 0) pts += rem * 4;
+            } else if (day === 'holiday') {
+                const cap = sys === 5 ? 8 : 7;
+                let t = Math.min(rem, cap); pts += t * 2; rem -= t;
+                t = Math.min(rem, 1); pts += t * 3; rem -= t;
+                if (rem > 0) pts += rem * 4;
+            } else {
+                let t = Math.min(rem, 1); pts += t * 1.5; rem -= t;
+                if (rem > 0) pts += rem * 2;
+            }
+            pts = Math.round(pts * 100) / 100;
+            const rate = wage > 0 ? wage / 173 : 0;
+            const pay = Math.round(rate * pts);
+            let html = 'Durasi: <strong>' + hrs + ' jam</strong> · Pengali: <strong>' + pts + '×</strong>';
+            if (wage > 0) {
+                html += ' · Tarif 1/173: <strong>Rp ' + new Intl.NumberFormat('id-ID').format(Math.round(rate)) + '/jam</strong> · Estimasi: <strong class="text-signal">Rp ' + new Intl.NumberFormat('id-ID').format(pay) + '</strong>';
+            }
+            if (day === 'weekday' && hrs > 4) html += '<br><span class="text-danger font-bold">Melebihi batas 4 jam/hari (Pasal 26 PP 35/2021)!</span>';
+            if (hrs >= 4) html += '<br><span class="text-accent-ink font-semibold">Wajib makan &amp; minum minimal 1.400 kkal (Pasal 29 PP 35/2021).</span>';
+            box.innerHTML = html;
+        }
+        </script>
+
     <?php elseif ($tab === 'attendance'): ?>
         <?php
             $att_from = preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['date_from'] ?? '') ? $_GET['date_from'] : date('Y-m-01');
             $att_to = preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['date_to'] ?? '') ? $_GET['date_to'] : date('Y-m-d');
             $att_uid = intval($_GET['user_id'] ?? 0);
             $att_status = trim((string)($_GET['status'] ?? ''));
+            $att_field_filter = trim((string)($_GET['field_filter'] ?? ''));
 
             $today_str = date('Y-m-d');
             $st_kpi = $db->prepare("
@@ -1524,6 +1957,9 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             $att_params = [$tenant_id, $att_from, $att_to];
             if ($att_uid > 0) { $sql_att .= " AND a.user_id = ?"; $att_params[] = $att_uid; }
             if ($att_status !== '') { $sql_att .= " AND a.status = ?"; $att_params[] = $att_status; }
+            if ($att_field_filter === 'pending') { $sql_att .= " AND a.is_field_duty = 1 AND a.field_verify_status = 'Menunggu'"; }
+            elseif ($att_field_filter === 'field') { $sql_att .= " AND a.is_field_duty = 1"; }
+            elseif ($att_field_filter === 'office') { $sql_att .= " AND COALESCE(a.is_field_duty, 0) = 0"; }
             $sql_att .= " ORDER BY a.work_date DESC, a.clock_in_at DESC, a.id DESC LIMIT 200";
             $st_att = $db->prepare($sql_att);
             $st_att->execute($att_params);
@@ -1548,7 +1984,14 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             </div>
         </div>
 
-        <form method="GET" class="ui-card mb-5 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_180px_160px_auto] lg:items-end">
+        <?php if ($pending_field_att_count > 0): ?>
+            <div class="ui-card mb-5 flex flex-wrap items-center justify-between gap-3 border-primary/30 bg-primary/5 p-4 text-sm">
+                <div><i class="fas fa-tools mr-1.5 text-primary"></i> Ada <strong><?= $pending_field_att_count ?></strong> absensi tugas lapangan menunggu verifikasi.</div>
+                <a href="index.php?page=admin_hrd&tab=attendance&field_filter=pending&date_from=<?= urlencode($att_from) ?>&date_to=<?= urlencode($att_to) ?>" class="ui-btn ui-btn-sm ui-btn-primary">Tampilkan Menunggu Verifikasi</a>
+            </div>
+        <?php endif; ?>
+
+        <form method="GET" class="ui-card mb-5 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_160px_140px_180px_auto] lg:items-end">
             <input type="hidden" name="page" value="admin_hrd">
             <input type="hidden" name="tab" value="attendance">
             <div class="sm:col-span-2 lg:col-span-1">
@@ -1577,9 +2020,18 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                     <?php endforeach; ?>
                 </select>
             </label>
+            <label class="block">
+                <span class="mb-1 block text-xs font-medium text-muted-foreground">Mode Absen</span>
+                <select name="field_filter" class="form-control">
+                    <option value="">Semua Mode</option>
+                    <option value="pending" <?= $att_field_filter === 'pending' ? 'selected' : '' ?>>Menunggu Verifikasi Lapangan</option>
+                    <option value="field" <?= $att_field_filter === 'field' ? 'selected' : '' ?>>Tugas Lapangan Saja</option>
+                    <option value="office" <?= $att_field_filter === 'office' ? 'selected' : '' ?>>Absen Kantor / Normal</option>
+                </select>
+            </label>
             <div class="flex flex-wrap gap-2">
                 <button type="submit" class="ui-btn ui-btn-primary">Filter</button>
-                <a href="index.php?page=admin_hrd&action=export_attendance_csv&date_from=<?= urlencode($att_from) ?>&date_to=<?= urlencode($att_to) ?>&user_id=<?= $att_uid ?>&status=<?= urlencode($att_status) ?>" class="ui-btn ui-btn-outline"><i class="fas fa-file-csv"></i> CSV</a>
+                <a href="index.php?page=admin_hrd&action=export_attendance_csv&date_from=<?= urlencode($att_from) ?>&date_to=<?= urlencode($att_to) ?>&user_id=<?= $att_uid ?>&status=<?= urlencode($att_status) ?>&field_filter=<?= urlencode($att_field_filter) ?>" class="ui-btn ui-btn-outline"><i class="fas fa-file-csv"></i> CSV</a>
                 <button type="button" onclick="document.getElementById('manualAttModal').style.display='flex'" class="ui-btn ui-btn-outline"><i class="fas fa-plus"></i> Catat Manual</button>
             </div>
         </form>
@@ -1613,16 +2065,39 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                             <div>Masuk: <strong><?= !empty($ar['clock_in_at']) ? date('H:i', strtotime($ar['clock_in_at'])) : '-' ?></strong></div>
                             <div>Pulang: <strong><?= !empty($ar['clock_out_at']) ? date('H:i', strtotime($ar['clock_out_at'])) : '-' ?></strong></div>
                         </div>
+                        <?php if (!empty($ar['is_field_duty'])):
+                            $fv_m = hrd_field_verify_status_meta((string)($ar['field_verify_status'] ?? 'Menunggu'));
+                        ?>
+                            <div class="mt-2 flex flex-wrap items-center gap-1.5">
+                                <span class="ui-badge ui-badge-muted"><i class="fas fa-tools mr-1"></i>Tugas Lapangan</span>
+                                <span class="ui-badge <?= $fv_m['badge'] ?>"><?= htmlspecialchars($fv_m['label']) ?></span>
+                            </div>
+                            <?php if (!empty($ar['field_location'])): ?>
+                                <div class="mt-1 text-xs font-medium"><i class="fas fa-map-pin mr-1 text-primary"></i><?= htmlspecialchars($ar['field_location']) ?></div>
+                            <?php endif; ?>
+                            <?php if (!empty($ar['field_verify_note'])): ?>
+                                <div class="mt-0.5 text-xs <?= ($ar['field_verify_status'] ?? '') === 'Ditolak' ? 'text-danger' : 'text-muted-foreground' ?>">Verifikasi: <?= htmlspecialchars($ar['field_verify_note']) ?></div>
+                            <?php endif; ?>
+                        <?php endif; ?>
                         <?php if (!empty($ar['clock_in_note'])): ?>
                             <div class="mt-1.5 text-xs text-muted-foreground"><?= htmlspecialchars($ar['clock_in_note']) ?></div>
                         <?php endif; ?>
                         <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
-                            <div class="flex gap-2">
+                            <div class="flex flex-wrap gap-2">
                                 <?php if (!empty($ar['clock_out_photo'])): ?>
                                     <button type="button" onclick="openImagePreview('<?= htmlspecialchars($ar['clock_out_photo'], ENT_QUOTES) ?>')" class="ui-btn ui-btn-sm ui-btn-outline text-xs">Foto Pulang</button>
                                 <?php endif; ?>
                                 <?php if (!empty($ar['clock_in_lat']) && !empty($ar['clock_in_lng'])): ?>
                                     <a href="https://maps.google.com/?q=<?= urlencode($ar['clock_in_lat'] . ',' . $ar['clock_in_lng']) ?>" target="_blank" rel="noopener" class="ui-btn ui-btn-sm ui-btn-outline text-xs"><i class="fas fa-map-marker-alt"></i> Peta</a>
+                                <?php endif; ?>
+                                <?php if (!empty($ar['is_field_duty']) && ($ar['field_verify_status'] ?? '') === 'Menunggu'): ?>
+                                    <form action="index.php?page=admin_hrd&tab=attendance&action=verify_field_attendance" method="POST">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="id" value="<?= (int)$ar['id'] ?>">
+                                        <input type="hidden" name="decision" value="approve">
+                                        <button type="submit" class="ui-btn ui-btn-sm ui-btn-primary text-xs">Setujui</button>
+                                    </form>
+                                    <button type="button" onclick='openRejectFieldAttModal(<?= json_encode(["id" => (int)$ar["id"], "name" => $ar["emp_name"], "location" => $ar["field_location"] ?? ""], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline text-xs text-danger">Tolak</button>
                                 <?php endif; ?>
                             </div>
                             <?php if ($is_super_hrd): ?>
@@ -1648,7 +2123,7 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                                 <th class="px-3 py-2.5">Masuk / Pulang</th>
                                 <th class="px-3 py-2.5">Lokasi &amp; Catatan</th>
                                 <th class="px-3 py-2.5">Status</th>
-                                <?php if ($is_super_hrd): ?><th class="px-4 py-2.5 text-right sm:px-5">Aksi</th><?php endif; ?>
+                                <th class="px-4 py-2.5 text-right sm:px-5">Aksi</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -1682,6 +2157,9 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                                     </div>
                                 </td>
                                 <td class="px-3 py-3 text-xs">
+                                    <?php if (!empty($ar['is_field_duty'])): ?>
+                                        <div class="mb-0.5 font-semibold text-foreground"><i class="fas fa-tools mr-1 text-primary"></i><?= htmlspecialchars($ar['field_location'] ?: 'Tugas Lapangan') ?></div>
+                                    <?php endif; ?>
                                     <?php if (!empty($ar['clock_in_lat']) && !empty($ar['clock_in_lng'])): ?>
                                         <a href="https://maps.google.com/?q=<?= urlencode($ar['clock_in_lat'] . ',' . $ar['clock_in_lng']) ?>" target="_blank" rel="noopener" class="text-primary hover:underline">
                                             <i class="fas fa-map-marker-alt"></i> <?= htmlspecialchars($ar['clock_in_lat'] . ', ' . $ar['clock_in_lng']) ?>
@@ -1693,25 +2171,47 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                                     <?php if (!empty($ar['clock_in_note'])): ?>
                                         <div class="text-muted-foreground"><?= htmlspecialchars($ar['clock_in_note']) ?></div>
                                     <?php endif; ?>
-                                    <?php if (empty($ar['clock_in_lat']) && empty($ar['clock_in_note'])): ?>
+                                    <?php if (!empty($ar['field_verify_note'])): ?>
+                                        <div class="mt-0.5 <?= ($ar['field_verify_status'] ?? '') === 'Ditolak' ? 'text-danger' : 'text-muted-foreground' ?>">Verifikasi: <?= htmlspecialchars($ar['field_verify_note']) ?></div>
+                                    <?php endif; ?>
+                                    <?php if (empty($ar['is_field_duty']) && empty($ar['clock_in_lat']) && empty($ar['clock_in_note'])): ?>
                                         <span class="text-muted-foreground">—</span>
                                     <?php endif; ?>
                                 </td>
                                 <td class="px-3 py-3 whitespace-nowrap">
-                                    <span class="ui-badge <?= $am['badge'] ?>"><?= htmlspecialchars($am['label']) ?></span>
+                                    <div class="flex flex-col items-start gap-1">
+                                        <span class="ui-badge <?= $am['badge'] ?>"><?= htmlspecialchars($am['label']) ?></span>
+                                        <?php if (!empty($ar['is_field_duty'])):
+                                            $fv_m = hrd_field_verify_status_meta((string)($ar['field_verify_status'] ?? 'Menunggu'));
+                                        ?>
+                                            <span class="ui-badge ui-badge-muted">Tugas Lapangan</span>
+                                            <span class="ui-badge <?= $fv_m['badge'] ?>"><?= htmlspecialchars($fv_m['label']) ?></span>
+                                        <?php endif; ?>
+                                    </div>
                                     <?php if ((int)($ar['late_minutes'] ?? 0) > 0): ?>
                                         <div class="mt-0.5 text-[11px] text-danger">Telat <?= (int)$ar['late_minutes'] ?> mnt</div>
                                     <?php endif; ?>
                                 </td>
-                                <?php if ($is_super_hrd): ?>
                                 <td class="px-4 py-3 text-right sm:px-5">
-                                    <form action="index.php?page=admin_hrd&tab=attendance&action=delete_attendance" method="POST" onsubmit="return confirm('Hapus catatan absensi ini?')">
-                                        <?= csrf_field() ?>
-                                        <input type="hidden" name="id" value="<?= (int)$ar['id'] ?>">
-                                        <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus"><i class="fas fa-trash"></i></button>
-                                    </form>
+                                    <div class="flex flex-wrap justify-end gap-1">
+                                        <?php if (!empty($ar['is_field_duty']) && ($ar['field_verify_status'] ?? '') === 'Menunggu'): ?>
+                                            <form action="index.php?page=admin_hrd&tab=attendance&action=verify_field_attendance" method="POST">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="id" value="<?= (int)$ar['id'] ?>">
+                                                <input type="hidden" name="decision" value="approve">
+                                                <button type="submit" class="ui-btn ui-btn-sm ui-btn-primary">Setujui</button>
+                                            </form>
+                                            <button type="button" onclick='openRejectFieldAttModal(<?= json_encode(["id" => (int)$ar["id"], "name" => $ar["emp_name"], "location" => $ar["field_location"] ?? ""], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?>)' class="ui-btn ui-btn-sm ui-btn-outline text-danger">Tolak</button>
+                                        <?php endif; ?>
+                                        <?php if ($is_super_hrd): ?>
+                                            <form action="index.php?page=admin_hrd&tab=attendance&action=delete_attendance" method="POST" onsubmit="return confirm('Hapus catatan absensi ini?')">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="id" value="<?= (int)$ar['id'] ?>">
+                                                <button type="submit" class="ui-btn ui-btn-sm ui-btn-outline text-danger" title="Hapus"><i class="fas fa-trash"></i></button>
+                                            </form>
+                                        <?php endif; ?>
+                                    </div>
                                 </td>
-                                <?php endif; ?>
                             </tr>
                             <?php endforeach; ?>
                         </tbody>
@@ -1776,6 +2276,43 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 </form>
             </div>
         </div>
+
+        <!-- Reject Field Duty Attendance Modal -->
+        <div id="rejectFieldAttModal" class="fixed inset-0 z-[1050] items-center justify-center bg-black/50 p-4" style="display:none;" onclick="if(event.target===this)this.style.display='none'">
+            <div class="ui-card w-full max-w-md p-5 sm:p-6">
+                <div class="mb-3 flex items-start justify-between">
+                    <div>
+                        <h3 class="m-0 text-lg font-bold text-danger">Tolak Absen Tugas Lapangan</h3>
+                        <p id="rejectFieldAttInfo" class="m-0 mt-1 text-xs text-muted-foreground"></p>
+                    </div>
+                    <button type="button" class="ui-btn ui-btn-sm ui-btn-ghost" onclick="document.getElementById('rejectFieldAttModal').style.display='none'">&times;</button>
+                </div>
+                <form action="index.php?page=admin_hrd&tab=attendance&action=verify_field_attendance" method="POST" class="grid gap-3">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="id" id="rejectFieldAttId" value="0">
+                    <input type="hidden" name="decision" value="reject">
+                    <label class="block">
+                        <span class="mb-1 block text-xs font-medium text-muted-foreground">Alasan penolakan (tampil ke karyawan) *</span>
+                        <textarea name="verify_note" rows="3" class="form-control" maxlength="250" placeholder="Misal: Titik GPS tidak sesuai lokasi pelanggan / foto tidak jelas" required></textarea>
+                    </label>
+                    <label class="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
+                        <input type="checkbox" name="mark_alpha" value="1" checked>
+                        Ubah status kehadiran menjadi Alpha
+                    </label>
+                    <div class="mt-2 flex justify-end gap-2">
+                        <button type="button" class="ui-btn ui-btn-outline" onclick="document.getElementById('rejectFieldAttModal').style.display='none'">Batal</button>
+                        <button type="submit" class="ui-btn ui-btn-primary">Konfirmasi Tolak</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        <script>
+        function openRejectFieldAttModal(info) {
+            document.getElementById('rejectFieldAttId').value = info.id;
+            document.getElementById('rejectFieldAttInfo').textContent = info.name + (info.location ? ' · ' + info.location : '');
+            document.getElementById('rejectFieldAttModal').style.display = 'flex';
+        }
+        </script>
 
     <?php elseif ($tab === 'leaves'): ?>
         <?php
@@ -2347,6 +2884,15 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                                 </label>
                             </div>
                         </div>
+                        <div class="mt-3">
+                            <label class="block">
+                                <span class="mb-1 block text-[11px] font-medium text-muted-foreground">Ketentuan Upah Lembur (Pasal 26–32 PP 35/2021)</span>
+                                <select name="overtime_eligible" id="ctOvertimeEligible" class="form-control text-xs">
+                                    <option value="1">Berhak Upah Lembur (Rumus 1/173 &times; Upah Tetap, maks 4j/hr &amp; 18j/mgg)</option>
+                                    <option value="0">Pengecualian Jabatan Manajerial Tertentu (Pasal 27 ayat (3) PP 35/2021)</option>
+                                </select>
+                            </label>
+                        </div>
                         <div id="ctDeductionPreview" class="mt-2 text-[11px] text-muted-foreground"></div>
                     </div>
 
@@ -2562,6 +3108,7 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 set('ctLateTol', data.late_tolerance_minutes ?? <?= (int)($hrd_cfg['late_tolerance_minutes'] ?? 15) ?>);
                 set('ctLatePenalty', data.late_penalty_amount ?? 15000);
                 set('ctNdaYears', data.nda_years ?? 3);
+                set('ctOvertimeEligible', String(data.overtime_eligible ?? 1) === '0' ? '0' : '1');
                 document.getElementById('ctLateCutMeal').checked = parseInt(data.late_cut_meal ?? 1, 10) !== 0;
                 set('ctWeeklyOff', data.weekly_off_days ?? <?= (int)($hrd_cfg['default_weekly_off'] ?? 1) ?>);
                 set('ctAnnualLeave', data.annual_leave_days ?? <?= (int)($hrd_cfg['default_annual_leave'] ?? 12) ?>);
@@ -2612,6 +3159,7 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 set('ctLateTol', <?= (int)($hrd_cfg['late_tolerance_minutes'] ?? 15) ?>);
                 set('ctLatePenalty', 15000);
                 set('ctNdaYears', 3);
+                set('ctOvertimeEligible', '1');
                 document.getElementById('ctLateCutMeal').checked = true;
                 set('ctWeeklyOff', <?= (int)($hrd_cfg['default_weekly_off'] ?? 1) ?>);
                 set('ctAnnualLeave', <?= (int)($hrd_cfg['default_annual_leave'] ?? 12) ?>);
@@ -3099,6 +3647,10 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                     <label class="inline-flex items-center gap-2 text-sm cursor-pointer">
                         <input type="checkbox" name="require_gps" value="1" <?= !empty($hrd_cfg['require_gps']) ? 'checked' : '' ?>>
                         Wajib GPS aktif saat absen
+                    </label>
+                    <label class="inline-flex items-start gap-2 text-sm cursor-pointer sm:col-span-2">
+                        <input type="checkbox" name="allow_field_attendance" value="1" class="mt-1" <?= !empty($hrd_cfg['allow_field_attendance']) ? 'checked' : '' ?>>
+                        <span>Izinkan Absen Tugas Lapangan / Urgent Lokasi User <span class="text-xs text-muted-foreground">(bypass radius kantor dengan wajib foto wajah, GPS, lokasi &amp; verifikasi HRD)</span></span>
                     </label>
                 </div>
 

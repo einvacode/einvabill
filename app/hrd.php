@@ -24,6 +24,7 @@ function hrd_settings_get(PDO $db, int $tenant_id): array {
         'signer_title' => 'Direktur / Pimpinan',
         'default_weekly_off' => 1,
         'default_annual_leave' => 12,
+        'allow_field_attendance' => 1,
     ];
     try {
         $st = $db->prepare("SELECT * FROM hrd_settings WHERE tenant_id = ? LIMIT 1");
@@ -74,6 +75,7 @@ function hrd_settings_save(PDO $db, int $tenant_id, array $post): string {
     $signer_title = mb_substr(trim((string)($post['signer_title'] ?? 'Direktur / Pimpinan')), 0, 120) ?: 'Direktur / Pimpinan';
     $default_weekly_off = max(0, min(3, intval($post['default_weekly_off'] ?? 1)));
     $default_annual_leave = max(0, min(30, intval($post['default_annual_leave'] ?? 12)));
+    $allow_field_attendance = !empty($post['allow_field_attendance']) ? 1 : 0;
     $now = date('Y-m-d H:i:s');
 
     try {
@@ -82,8 +84,8 @@ function hrd_settings_save(PDO $db, int $tenant_id, array $post): string {
                 tenant_id, work_start, work_end, late_tolerance_minutes,
                 require_face_photo, require_gps, office_lat, office_lng,
                 office_radius_m, work_days, signer_name, signer_title,
-                default_weekly_off, default_annual_leave, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                default_weekly_off, default_annual_leave, allow_field_attendance, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(tenant_id) DO UPDATE SET
                 work_start = excluded.work_start,
                 work_end = excluded.work_end,
@@ -98,13 +100,14 @@ function hrd_settings_save(PDO $db, int $tenant_id, array $post): string {
                 signer_title = excluded.signer_title,
                 default_weekly_off = excluded.default_weekly_off,
                 default_annual_leave = excluded.default_annual_leave,
+                allow_field_attendance = excluded.allow_field_attendance,
                 updated_at = excluded.updated_at
         ");
         $st->execute([
             $tenant_id, $work_start, $work_end, $tolerance,
             $require_face, $require_gps, $office_lat, $office_lng,
             $office_radius, $work_days, $signer_name, $signer_title,
-            $default_weekly_off, $default_annual_leave, $now,
+            $default_weekly_off, $default_annual_leave, $allow_field_attendance, $now,
         ]);
         return '';
     } catch (Exception $e) {
@@ -390,6 +393,7 @@ function hrd_contract_validate(array $data): array {
             'late_penalty_amount' => $late_penalty_amount,
             'late_cut_meal' => $late_cut_meal,
             'nda_years' => $nda_years,
+            'overtime_eligible' => isset($data['overtime_eligible']) ? (!empty($data['overtime_eligible']) ? 1 : 0) : 1,
             'work_hours' => trim((string)($data['work_hours'] ?? '')) ?: ($work_days_system === 5 ? 'Senin - Jumat, 08:00 - 17:00 WIB (istirahat 1 jam, 40 jam/minggu)' : 'Senin - Sabtu, 08:00 - 16:00 WIB (istirahat 1 jam, 40 jam/minggu)'),
             'job_scope' => trim((string)($data['job_scope'] ?? '')),
             'bpjs_kesehatan' => !empty($data['bpjs_kesehatan']) ? 1 : 0,
@@ -894,12 +898,16 @@ function hrd_employees_list(PDO $db, int $tenant_id, string $status_filter = '')
 
         foreach ($rows as &$r) {
             $ks = hrd_kasbon_employee_summary($db, $tenant_id, (int)$r['id'], !empty($r['user_id']) ? (int)$r['user_id'] : null);
+            $ot = hrd_overtime_month_summary($db, $tenant_id, (int)$r['id'], !empty($r['user_id']) ? (int)$r['user_id'] : null);
             $r['active_kasbon_count'] = $ks['active_count'];
             $r['active_kasbon_remaining'] = $ks['total_remaining'];
             $r['active_kasbon_monthly'] = $ks['monthly_deduction'];
             $r['pending_kasbon_count'] = $ks['pending_count'];
+            $r['month_overtime_hours'] = $ot['approved_hours'];
+            $r['month_overtime_pay'] = $ot['approved_pay'];
+            $r['month_overtime_count'] = $ot['approved_count'];
             $r['total_fixed_wage'] = (float)$r['base_salary'] + (float)$r['fixed_allowances'];
-            $r['net_salary_est'] = max(0.0, $r['total_fixed_wage'] - $ks['monthly_deduction']);
+            $r['net_salary_est'] = max(0.0, $r['total_fixed_wage'] + $ot['approved_pay'] - $ks['monthly_deduction']);
             $r['active_contract'] = !empty($r['user_id']) ? hrd_employee_active_contract($db, $tenant_id, (int)$r['user_id']) : null;
         }
         unset($r);
@@ -1241,4 +1249,246 @@ function hrd_kasbon_repay(PDO $db, int $tenant_id, int $kasbon_id, int $actor_id
         if ($db->inTransaction()) $db->rollBack();
         return ['ok' => false, 'error' => 'Gagal mencatat cicilan kasbon: ' . $e->getMessage()];
     }
+}
+
+// =====================================================================
+// LEMBUR KARYAWAN — PP NOMOR 35 TAHUN 2021 (PASAL 26–32) (v47)
+// =====================================================================
+
+/**
+ * Calculate Indonesian statutory overtime pay per Pasal 31–32 PP 35/2021.
+ * Base hourly rate = 1/173 × (Gaji Pokok + Tunjangan Tetap).
+ * $day_type: 'weekday' | 'holiday' | 'holiday_short' (Sabtu/hari terpendek 5 jam pada sistem 6 hari kerja).
+ */
+function hrd_overtime_calc(float $monthly_fixed_wage, float $hours, string $day_type = 'weekday', int $work_days_system = 6): array {
+    $hours = max(0.0, round($hours, 2));
+    $monthly_fixed_wage = max(0.0, $monthly_fixed_wage);
+    $work_days_system = ($work_days_system === 5) ? 5 : 6;
+    $hourly_rate = $monthly_fixed_wage > 0 ? ($monthly_fixed_wage / 173.0) : 0.0;
+
+    $points = 0.0;
+    $rem = $hours;
+    if ($day_type === 'holiday_short') {
+        // Sistem 6 hari kerja, jatuh pada hari kerja terpendek (Sabtu): 5j×2, j6×3, j7-9×4
+        $t1 = min($rem, 5.0); $points += $t1 * 2.0; $rem -= $t1;
+        $t2 = min($rem, 1.0); $points += $t2 * 3.0; $rem -= $t2;
+        if ($rem > 0) $points += $rem * 4.0;
+        $day_label = 'Libur Resmi (Hari Terpendek / Sabtu)';
+    } elseif ($day_type === 'holiday') {
+        $first_cap = ($work_days_system === 5) ? 8.0 : 7.0;
+        $t1 = min($rem, $first_cap); $points += $t1 * 2.0; $rem -= $t1;
+        $t2 = min($rem, 1.0); $points += $t2 * 3.0; $rem -= $t2;
+        if ($rem > 0) $points += $rem * 4.0;
+        $day_label = 'Hari Libur / Istirahat Mingguan';
+    } else {
+        $day_type = 'weekday';
+        $t1 = min($rem, 1.0); $points += $t1 * 1.5; $rem -= $t1;
+        if ($rem > 0) $points += $rem * 2.0;
+        $day_label = 'Hari Kerja Biasa';
+    }
+
+    $points = round($points, 2);
+    $pay = round($hourly_rate * $points);
+    return [
+        'day_type' => $day_type,
+        'day_label' => $day_label,
+        'hourly_rate' => round($hourly_rate, 2),
+        'multiplier_points' => $points,
+        'overtime_pay' => $pay,
+        'meal_required' => ($hours >= 4.0) ? 1 : 0,
+    ];
+}
+
+/** Status badge metadata for overtime records. */
+function hrd_overtime_status_meta(string $status): array {
+    return [
+        'Menunggu'  => ['label' => 'Menunggu',  'badge' => 'ui-badge-accent'],
+        'Disetujui' => ['label' => 'Disetujui', 'badge' => 'ui-badge-signal'],
+        'Ditolak'   => ['label' => 'Ditolak',   'badge' => 'ui-badge-danger'],
+    ][$status] ?? ['label' => $status, 'badge' => 'ui-badge-muted'];
+}
+
+/** Count pending overtime requests for sidebar & tab badges. */
+function hrd_pending_overtime_count(PDO $db, int $tenant_id): int {
+    try {
+        $st = $db->prepare("SELECT COUNT(*) FROM hrd_overtimes WHERE tenant_id = ? AND status = 'Menunggu'");
+        $st->execute([$tenant_id]);
+        return (int)$st->fetchColumn();
+    } catch (Exception $e) {
+        return 0;
+    }
+}
+
+/** Sum weekday overtime hours in the ISO week containing $work_date (for 18h/week cap check). */
+function hrd_overtime_weekly_weekday_hours(PDO $db, int $tenant_id, ?int $employee_id, ?int $user_id, string $work_date): float {
+    $conds = [];
+    $params = [$tenant_id];
+    if ($employee_id && $employee_id > 0) { $conds[] = 'employee_id = ?'; $params[] = $employee_id; }
+    if ($user_id && $user_id > 0) { $conds[] = 'user_id = ?'; $params[] = $user_id; }
+    if (empty($conds)) return 0.0;
+    $wk = hrd_iso_week_bounds($work_date);
+    $params[] = $wk['start'];
+    $params[] = $wk['end'];
+    try {
+        $st = $db->prepare("
+            SELECT COALESCE(SUM(hours), 0) FROM hrd_overtimes
+            WHERE tenant_id = ? AND (" . implode(' OR ', $conds) . ")
+              AND day_type = 'weekday'
+              AND status IN ('Menunggu', 'Disetujui')
+              AND work_date BETWEEN ? AND ?
+        ");
+        $st->execute($params);
+        return (float)$st->fetchColumn();
+    } catch (Exception $e) {
+        return 0.0;
+    }
+}
+
+/** Monthly approved/pending overtime summary for one employee. */
+function hrd_overtime_month_summary(PDO $db, int $tenant_id, ?int $employee_id, ?int $user_id = null, ?string $ym = null): array {
+    $out = ['approved_count' => 0, 'approved_hours' => 0.0, 'approved_pay' => 0.0, 'pending_count' => 0];
+    $conds = [];
+    $params = [$tenant_id];
+    if ($employee_id && $employee_id > 0) { $conds[] = 'employee_id = ?'; $params[] = $employee_id; }
+    if ($user_id && $user_id > 0) { $conds[] = 'user_id = ?'; $params[] = $user_id; }
+    if (empty($conds)) return $out;
+    $ym = ($ym && preg_match('/^\d{4}-\d{2}$/', $ym)) ? $ym : date('Y-m');
+    $params[] = $ym . '%';
+    try {
+        $st = $db->prepare("
+            SELECT
+                SUM(CASE WHEN status = 'Disetujui' THEN 1 ELSE 0 END) AS app_cnt,
+                COALESCE(SUM(CASE WHEN status = 'Disetujui' THEN hours ELSE 0 END), 0) AS app_hrs,
+                COALESCE(SUM(CASE WHEN status = 'Disetujui' THEN overtime_pay ELSE 0 END), 0) AS app_pay,
+                SUM(CASE WHEN status = 'Menunggu' THEN 1 ELSE 0 END) AS pend_cnt
+            FROM hrd_overtimes
+            WHERE tenant_id = ? AND (" . implode(' OR ', $conds) . ") AND work_date LIKE ?
+        ");
+        $st->execute($params);
+        $row = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+        $out['approved_count'] = (int)($row['app_cnt'] ?? 0);
+        $out['approved_hours'] = round((float)($row['app_hrs'] ?? 0), 2);
+        $out['approved_pay'] = (float)($row['app_pay'] ?? 0);
+        $out['pending_count'] = (int)($row['pend_cnt'] ?? 0);
+    } catch (Exception $e) {}
+    return $out;
+}
+
+/** Create an overtime request/order validated against PP 35/2021 limits (4h/day, 18h/week). */
+function hrd_overtime_create(PDO $db, int $tenant_id, array $data, int $actor_id, bool $auto_approve = false): array {
+    $emp_id = !empty($data['employee_id']) ? max(0, intval($data['employee_id'])) : null;
+    $user_id = !empty($data['user_id']) ? max(0, intval($data['user_id'])) : null;
+    $emp_name = '';
+    $wage_base = 0.0;
+    $work_days_sys = 6;
+
+    if ($emp_id) {
+        $st = $db->prepare("SELECT * FROM hrd_employees WHERE id = ? AND tenant_id = ? LIMIT 1");
+        $st->execute([$emp_id, $tenant_id]);
+        $emp = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$emp) return ['ok' => false, 'error' => 'Karyawan tidak ditemukan.'];
+        $emp_name = (string)$emp['full_name'];
+        if (!$user_id && !empty($emp['user_id'])) $user_id = (int)$emp['user_id'];
+        $wage_base = (float)$emp['base_salary'] + (float)$emp['fixed_allowances'];
+        $work_days_sys = ((int)($emp['work_days_system'] ?? 6) === 5) ? 5 : 6;
+    } elseif ($user_id) {
+        $emp = hrd_employee_find_by_user($db, $tenant_id, $user_id);
+        if ($emp) {
+            $emp_id = (int)$emp['id'];
+            $emp_name = (string)$emp['full_name'];
+            $wage_base = (float)$emp['base_salary'] + (float)$emp['fixed_allowances'];
+            $work_days_sys = ((int)($emp['work_days_system'] ?? 6) === 5) ? 5 : 6;
+        }
+        if ($wage_base <= 0) {
+            $ct = hrd_employee_active_contract($db, $tenant_id, $user_id);
+            if ($ct) {
+                $wage_base = (float)$ct['base_salary'] + (float)$ct['allowances'];
+                $work_days_sys = ((int)($ct['work_days_system'] ?? 6) === 5) ? 5 : 6;
+                if ($emp_name === '') $emp_name = (string)$ct['employee_name'];
+            }
+        }
+    }
+    if ($emp_name === '') return ['ok' => false, 'error' => 'Pilih karyawan terlebih dahulu.'];
+
+    $work_date = preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)($data['work_date'] ?? ''))) ? trim((string)$data['work_date']) : date('Y-m-d');
+    $day_type = in_array($data['day_type'] ?? '', ['weekday', 'holiday', 'holiday_short'], true) ? $data['day_type'] : 'weekday';
+    $start_time = preg_match('/^\d{2}:\d{2}$/', trim((string)($data['start_time'] ?? ''))) ? trim((string)$data['start_time']) : '';
+    $end_time = preg_match('/^\d{2}:\d{2}$/', trim((string)($data['end_time'] ?? ''))) ? trim((string)$data['end_time']) : '';
+
+    $hours = 0.0;
+    if (!empty($data['hours']) && is_numeric($data['hours'])) {
+        $hours = round((float)$data['hours'], 2);
+    } elseif ($start_time !== '' && $end_time !== '') {
+        [$sh, $sm] = array_map('intval', explode(':', $start_time));
+        [$eh, $em] = array_map('intval', explode(':', $end_time));
+        $mins = ($eh * 60 + $em) - ($sh * 60 + $sm);
+        if ($mins <= 0) $mins += 24 * 60; // overnight shift crossing midnight
+        $hours = round($mins / 60.0, 2);
+    }
+
+    if ($hours < 0.5) return ['ok' => false, 'error' => 'Durasi lembur minimal 0,5 jam (30 menit).'];
+
+    if ($day_type === 'weekday') {
+        if ($hours > 4.0) {
+            return ['ok' => false, 'error' => 'Sesuai Pasal 26 PP No. 35/2021, lembur pada hari kerja biasa maksimal 4 jam per hari.'];
+        }
+        $wk_hrs = hrd_overtime_weekly_weekday_hours($db, $tenant_id, $emp_id, $user_id, $work_date);
+        if (($wk_hrs + $hours) > 18.0) {
+            return ['ok' => false, 'error' => 'Total lembur hari kerja minggu ini akan melebihi batas 18 jam/minggu sesuai Pasal 26 PP No. 35/2021 (tercatat ' . $wk_hrs . ' jam).'];
+        }
+    } elseif ($day_type === 'holiday_short' && $hours > 9.0) {
+        return ['ok' => false, 'error' => 'Lembur hari libur pada hari kerja terpendek maksimal 9 jam.'];
+    } elseif ($day_type === 'holiday') {
+        $max_h = ($work_days_sys === 5) ? 12.0 : 11.0;
+        if ($hours > $max_h) {
+            return ['ok' => false, 'error' => "Lembur hari libur maksimal $max_h jam sesuai sistem $work_days_sys hari kerja PP No. 35/2021."];
+        }
+    }
+
+    $reason = mb_substr(trim((string)($data['reason'] ?? '')), 0, 500);
+    if ($reason === '') return ['ok' => false, 'error' => 'Uraian pekerjaan / alasan lembur wajib diisi.'];
+    $notes = mb_substr(trim((string)($data['notes'] ?? '')), 0, 250);
+
+    $calc = hrd_overtime_calc($wage_base, $hours, $day_type, $work_days_sys);
+    $status = $auto_approve ? 'Disetujui' : 'Menunggu';
+    $now = date('Y-m-d H:i:s');
+
+    try {
+        $db->prepare("
+            INSERT INTO hrd_overtimes (
+                tenant_id, employee_id, user_id, employee_name, work_date, day_type,
+                work_days_system, start_time, end_time, hours, monthly_wage_base,
+                hourly_rate, multiplier_points, overtime_pay, meal_required,
+                reason, status, approved_by, approved_at, notes, created_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ")->execute([
+            $tenant_id, $emp_id, $user_id, $emp_name, $work_date, $calc['day_type'],
+            $work_days_sys, $start_time ?: null, $end_time ?: null, $hours, $wage_base,
+            $calc['hourly_rate'], $calc['multiplier_points'], $calc['overtime_pay'], $calc['meal_required'],
+            $reason, $status, $auto_approve ? $actor_id : null, $auto_approve ? $now : null, $notes, $actor_id, $now, $now,
+        ]);
+        return ['ok' => true, 'id' => (int)$db->lastInsertId(), 'calc' => $calc];
+    } catch (Exception $e) {
+        return ['ok' => false, 'error' => 'Gagal menyimpan data lembur: ' . $e->getMessage()];
+    }
+}
+
+/** Count pending field-duty attendance records awaiting HRD verification. */
+function hrd_pending_field_attendance_count(PDO $db, int $tenant_id): int {
+    try {
+        $st = $db->prepare("SELECT COUNT(*) FROM hrd_attendances WHERE tenant_id = ? AND is_field_duty = 1 AND field_verify_status = 'Menunggu'");
+        $st->execute([$tenant_id]);
+        return (int)$st->fetchColumn();
+    } catch (Exception $e) {
+        return 0;
+    }
+}
+
+/** Badge label and UI class for field-duty attendance verification status. */
+function hrd_field_verify_status_meta(string $status): array {
+    return [
+        'Menunggu'  => ['label' => 'Menunggu Verifikasi', 'badge' => 'ui-badge-accent'],
+        'Disetujui' => ['label' => 'Terverifikasi',       'badge' => 'ui-badge-signal'],
+        'Ditolak'   => ['label' => 'Ditolak',             'badge' => 'ui-badge-danger'],
+    ][$status] ?? ['label' => $status, 'badge' => 'ui-badge-muted'];
 }

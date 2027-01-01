@@ -253,6 +253,15 @@ function nav_heading(string $text): string {
                 $hrd_pending_kasbon = in_array($role, ['admin', 'bendahara'], true) && function_exists('hrd_pending_kasbon_count')
                     ? hrd_pending_kasbon_count($db, (int)($_SESSION['tenant_id'] ?? 1))
                     : 0;
+                $hrd_pending_ot = in_array($role, ['admin', 'bendahara'], true) && function_exists('hrd_pending_overtime_count')
+                    ? hrd_pending_overtime_count($db, (int)($_SESSION['tenant_id'] ?? 1))
+                    : 0;
+                $hrd_pending_field_att = in_array($role, ['admin', 'bendahara'], true) && function_exists('hrd_pending_field_attendance_count')
+                    ? hrd_pending_field_attendance_count($db, (int)($_SESSION['tenant_id'] ?? 1))
+                    : 0;
+                $hrd_att_badge = $hrd_pending_field_att > 0
+                    ? '<span class="ml-auto rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">' . $hrd_pending_field_att . '</span>'
+                    : '';
                 $hrd_reimb_badge = $hrd_pending_reimb > 0
                     ? '<span class="ml-auto rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">' . $hrd_pending_reimb . '</span>'
                     : '';
@@ -261,6 +270,9 @@ function nav_heading(string $text): string {
                     : '';
                 $hrd_kasbon_badge = $hrd_pending_kasbon > 0
                     ? '<span class="ml-auto rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">' . $hrd_pending_kasbon . '</span>'
+                    : '';
+                $hrd_ot_badge = $hrd_pending_ot > 0
+                    ? '<span class="ml-auto rounded-full bg-danger px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">' . $hrd_pending_ot . '</span>'
                     : '';
                 $hrd_tab_nav = $_GET['tab'] ?? 'attendance';
                 $staff_tab_nav = $_GET['tab'] ?? 'attendance';
@@ -301,7 +313,8 @@ function nav_heading(string $text): string {
                 <?= nav_heading('HRD & Karyawan') ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=employees', 'fas fa-id-card', 'Data Karyawan &amp; Gaji', $page == 'admin_hrd' && $hrd_tab_nav == 'employees') ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=kasbon', 'fas fa-hand-holding-usd', 'Kasbon Karyawan', $page == 'admin_hrd' && $hrd_tab_nav == 'kasbon', $hrd_kasbon_badge) ?>
-                <?= nav_item('index.php?page=admin_hrd&tab=attendance', 'fas fa-user-check', 'Absensi Karyawan', $page == 'admin_hrd' && $hrd_tab_nav == 'attendance') ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=overtime', 'fas fa-clock', 'Lembur (PP 35/2021)', $page == 'admin_hrd' && $hrd_tab_nav == 'overtime', $hrd_ot_badge) ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=attendance', 'fas fa-user-check', 'Absensi Karyawan', $page == 'admin_hrd' && $hrd_tab_nav == 'attendance', $hrd_att_badge) ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=leaves', 'fas fa-calendar-check', 'Libur &amp; Cuti', $page == 'admin_hrd' && $hrd_tab_nav == 'leaves', $hrd_leave_badge) ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=contracts', 'fas fa-file-signature', 'Kontrak PKWT / PKWTT', $page == 'admin_hrd' && $hrd_tab_nav == 'contracts') ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=jobdesks', 'fas fa-briefcase', 'Jobdesk Kontrak', $page == 'admin_hrd' && $hrd_tab_nav == 'jobdesks') ?>
@@ -345,6 +358,7 @@ function nav_heading(string $text): string {
                 <?= nav_heading('HRD & Karyawan') ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=employees', 'fas fa-id-card', 'Data Karyawan &amp; Gaji', $page == 'admin_hrd' && $hrd_tab_nav == 'employees') ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=kasbon', 'fas fa-hand-holding-usd', 'Kasbon Karyawan', $page == 'admin_hrd' && $hrd_tab_nav == 'kasbon', $hrd_kasbon_badge) ?>
+                <?= nav_item('index.php?page=admin_hrd&tab=overtime', 'fas fa-clock', 'Lembur (PP 35/2021)', $page == 'admin_hrd' && $hrd_tab_nav == 'overtime', $hrd_ot_badge) ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=reimbursements', 'fas fa-receipt', 'Reimbursement', $page == 'admin_hrd' && $hrd_tab_nav == 'reimbursements', $hrd_reimb_badge) ?>
                 <?= nav_item('index.php?page=admin_hrd&tab=leaves', 'fas fa-calendar-check', 'Libur &amp; Cuti', $page == 'admin_hrd' && $hrd_tab_nav == 'leaves', $hrd_leave_badge) ?>
 
@@ -389,6 +403,7 @@ function nav_heading(string $text): string {
                 <?= nav_item('index.php?page=staff_portal&tab=leave', 'fas fa-calendar-check', 'Libur &amp; Cuti', $page == 'staff_portal' && $staff_tab_nav == 'leave') ?>
                 <?= nav_item('index.php?page=staff_portal&tab=wage', 'fas fa-money-bill-wave', 'Upah &amp; Rincian', $page == 'staff_portal' && $staff_tab_nav == 'wage') ?>
                 <?= nav_item('index.php?page=staff_portal&tab=kasbon', 'fas fa-hand-holding-usd', 'Kasbon', $page == 'staff_portal' && $staff_tab_nav == 'kasbon') ?>
+                <?= nav_item('index.php?page=staff_portal&tab=overtime', 'fas fa-clock', 'Lembur', $page == 'staff_portal' && $staff_tab_nav == 'overtime') ?>
                 <?= nav_item('index.php?page=staff_portal&tab=reimbursement', 'fas fa-receipt', 'Reimbursement', $page == 'staff_portal' && $staff_tab_nav == 'reimbursement') ?>
                 <?= nav_item('index.php?page=staff_portal&tab=contract', 'fas fa-file-contract', 'Kontrak Kerja', $page == 'staff_portal' && $staff_tab_nav == 'contract') ?>
             <?php endif; ?>
@@ -657,7 +672,10 @@ window.addEventListener('DOMContentLoaded', () => {
     const msgParam = p.get('msg');
     const hrdToasts = {
         clock_in_ok: 'Absen masuk berhasil dicatat',
+        clock_in_field_ok: 'Absen tugas lapangan tercatat (menunggu verifikasi HRD)',
         clock_out_ok: 'Absen pulang berhasil dicatat',
+        field_att_approved: 'Absen tugas lapangan disetujui',
+        field_att_rejected: 'Absen tugas lapangan ditolak',
         reimb_submitted: 'Pengajuan reimbursement terkirim',
         reimb_cancelled: 'Pengajuan reimbursement dibatalkan',
         reimb_approved: 'Reimbursement disetujui',

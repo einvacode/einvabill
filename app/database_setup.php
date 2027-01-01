@@ -319,6 +319,7 @@ function run_database_setup($db) {
             work_days TEXT DEFAULT '1,2,3,4,5,6',
             signer_name TEXT,
             signer_title TEXT DEFAULT 'Direktur / Pimpinan',
+            allow_field_attendance INTEGER DEFAULT 1,
             updated_at TEXT
         );
 
@@ -342,6 +343,12 @@ function run_database_setup($db) {
             status TEXT DEFAULT 'Hadir',
             late_minutes INTEGER DEFAULT 0,
             work_minutes INTEGER DEFAULT 0,
+            is_field_duty INTEGER DEFAULT 0,
+            field_location TEXT,
+            field_verify_status TEXT DEFAULT '',
+            field_verified_by INTEGER,
+            field_verified_at TEXT,
+            field_verify_note TEXT,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             UNIQUE(tenant_id, user_id, work_date),
             FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -516,6 +523,36 @@ function run_database_setup($db) {
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY(cash_advance_id) REFERENCES hrd_cash_advances(id) ON DELETE CASCADE
         );
+
+        CREATE TABLE IF NOT EXISTS hrd_overtimes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id INTEGER DEFAULT 1,
+            employee_id INTEGER,
+            user_id INTEGER,
+            employee_name TEXT NOT NULL,
+            work_date TEXT NOT NULL,
+            day_type TEXT DEFAULT 'weekday',
+            work_days_system INTEGER DEFAULT 6,
+            start_time TEXT,
+            end_time TEXT,
+            hours REAL NOT NULL,
+            monthly_wage_base REAL DEFAULT 0,
+            hourly_rate REAL DEFAULT 0,
+            multiplier_points REAL DEFAULT 0,
+            overtime_pay REAL DEFAULT 0,
+            meal_required INTEGER DEFAULT 0,
+            reason TEXT NOT NULL,
+            status TEXT DEFAULT 'Menunggu',
+            approved_by INTEGER,
+            approved_at TEXT,
+            reject_reason TEXT,
+            notes TEXT,
+            created_by INTEGER,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT,
+            FOREIGN KEY(employee_id) REFERENCES hrd_employees(id) ON DELETE SET NULL,
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE SET NULL
+        );
     ");
 
     // Partner PKS Contracts (Komdigi Salam T3 Compliance)
@@ -640,7 +677,8 @@ function run_database_setup($db) {
         'banners' => ['tenant_id' => 'INTEGER DEFAULT 1'],
         'landing_packages' => ['tenant_id' => 'INTEGER DEFAULT 1'],
         'landing_logos' => ['tenant_id' => 'INTEGER DEFAULT 1'],
-        'hrd_settings' => ['default_weekly_off' => 'INTEGER DEFAULT 1', 'default_annual_leave' => 'INTEGER DEFAULT 12'],
+        'hrd_settings' => ['default_weekly_off' => 'INTEGER DEFAULT 1', 'default_annual_leave' => 'INTEGER DEFAULT 12', 'allow_field_attendance' => 'INTEGER DEFAULT 1'],
+        'hrd_attendances' => ['is_field_duty' => 'INTEGER DEFAULT 0', 'field_location' => 'TEXT', 'field_verify_status' => "TEXT DEFAULT ''", 'field_verified_by' => 'INTEGER', 'field_verified_at' => 'TEXT', 'field_verify_note' => 'TEXT'],
         'hrd_contracts' => [
             'wage_items_json' => 'TEXT',
             'weekly_off_days' => 'INTEGER DEFAULT 1',
@@ -657,6 +695,7 @@ function run_database_setup($db) {
             'late_penalty_amount' => 'REAL DEFAULT 15000',
             'late_cut_meal' => 'INTEGER DEFAULT 1',
             'nda_years' => 'INTEGER DEFAULT 3',
+            'overtime_eligible' => 'INTEGER DEFAULT 1',
         ],
         'settings' => ['license_key' => 'TEXT', 'license_expiry' => 'TEXT', 'license_type' => 'TEXT', 'installation_date' => 'TEXT', 'site_url' => "TEXT DEFAULT 'http://fibernodeinternet.com'", 'acs_url' => 'TEXT', 'acs_user' => 'TEXT', 'acs_pass' => 'TEXT', 'landing_hero_title' => 'TEXT', 'landing_hero_text' => 'TEXT', 'landing_about_us' => 'TEXT', 'db_version' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'debug_mode' => 'INTEGER DEFAULT 0', 'company_qris' => 'TEXT', 'company_contact' => 'TEXT', 'fin_opening_date' => 'TEXT', 'fin_opening_cash' => 'REAL DEFAULT 0', 'fin_paid_capital' => 'REAL DEFAULT 0', 'fin_liabilities' => 'REAL DEFAULT 0', 'fin_asset_life_years' => 'INTEGER DEFAULT 4', 'fin_tax_rate' => 'REAL DEFAULT 0.5', 'auto_invoice_enabled' => 'INTEGER DEFAULT 1', 'auto_invoice_lead_days' => 'INTEGER DEFAULT 3', 'isp_license_number' => 'TEXT', 'kbli_61101_license' => 'TEXT', 'kbli_61102_license' => 'TEXT', 'kbli_61104_license' => 'TEXT', 't3_official_receipt' => 'INTEGER DEFAULT 1', 't3_use_isp_bank' => 'INTEGER DEFAULT 0', 'exec_extra_capex' => 'REAL DEFAULT 0', 'exec_fixed_cost_override' => 'REAL DEFAULT 0', 'exec_variable_cost_pct' => 'REAL DEFAULT 0', 'exec_profit_target' => 'REAL DEFAULT 0']
     ];
@@ -729,6 +768,7 @@ function run_database_setup($db) {
     $db->exec("CREATE INDEX IF NOT EXISTS idx_login_attempts_time ON login_attempts(attempted_at)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_att_tenant_date ON hrd_attendances(tenant_id, work_date)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_att_user_date ON hrd_attendances(user_id, work_date)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_att_field_verify ON hrd_attendances(tenant_id, is_field_duty, field_verify_status)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_contracts_tenant_user ON hrd_contracts(tenant_id, user_id)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_reimb_tenant_status ON hrd_reimbursements(tenant_id, status, expense_date)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_reimb_user ON hrd_reimbursements(user_id, created_at)");
@@ -739,6 +779,8 @@ function run_database_setup($db) {
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_ca_tenant_status ON hrd_cash_advances(tenant_id, status, request_date)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_ca_emp ON hrd_cash_advances(employee_id, status)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_carep_ca ON hrd_cash_advance_repayments(cash_advance_id, payment_date)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_ot_tenant_status ON hrd_overtimes(tenant_id, status, work_date)");
+    $db->exec("CREATE INDEX IF NOT EXISTS idx_hrd_ot_emp_date ON hrd_overtimes(employee_id, work_date)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_partner_pks_tenant_partner ON partner_pks_contracts(tenant_id, partner_customer_id)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_partner_pks_tenant_status ON partner_pks_contracts(tenant_id, status, end_date)");
     $db->exec("CREATE INDEX IF NOT EXISTS idx_fin_capex_tenant_area ON fin_capex_items(tenant_id, area, purchase_date)");
@@ -760,9 +802,9 @@ function run_database_setup($db) {
     $check_settings = $db->query("SELECT COUNT(*) FROM settings")->fetchColumn();
     if ($check_settings == 0) {
         $db->exec("INSERT INTO settings (id, company_name, company_tagline, company_address, wa_template, landing_hero_title, landing_hero_text, db_version) 
-                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 46)");
+                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 48)");
     } else {
-        $db->exec("UPDATE settings SET db_version = 46 WHERE id = 1");
+        $db->exec("UPDATE settings SET db_version = 48 WHERE id = 1");
     }
 
     // Default Users
