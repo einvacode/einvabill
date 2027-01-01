@@ -50,7 +50,22 @@ $work_days_sys = (int)($contract['work_days_system'] ?? 6) === 5 ? 5 : 6;
 $absent_divisor = ($work_days_sys === 5) ? 21 : 25;
 $weekly_off_days = (int)($contract['weekly_off_days'] ?? ($work_days_sys === 5 ? 2 : 1));
 $annual_leave_days = (int)($contract['annual_leave_days'] ?? 12);
-$work_hours = trim((string)($contract['work_hours'] ?? '')) ?: ($work_days_sys === 5 ? 'Senin - Jumat, 08:00 - 17:00 WIB (istirahat 1 jam, 40 jam/minggu)' : 'Senin - Sabtu, 08:00 - 16:00 WIB (istirahat 1 jam, 40 jam/minggu)');
+$work_hours = trim((string)($contract['work_hours'] ?? '')) ?: hrd_contract_default_work_hours($work_days_sys);
+
+$jd_role_key = '';
+if (!empty($contract['jobdesk_id'])) {
+    try {
+        $st_jd = $db->prepare("SELECT role_key FROM hrd_contract_jobdesks WHERE id = ? AND tenant_id = ? LIMIT 1");
+        $st_jd->execute([(int)$contract['jobdesk_id'], $tenant_id]);
+        $jd_role_key = (string)($st_jd->fetchColumn() ?: '');
+    } catch (Exception $e) {}
+}
+$asset_ctx = hrd_contract_asset_clause_context(
+    (string)($contract['job_title'] ?? ''),
+    (string)($contract['department'] ?? ''),
+    $jd_role_key
+);
+$rangkap = (($_GET['rangkap'] ?? '1') === '2') ? 2 : 1;
 
 $base_salary = (float)($contract['base_salary'] ?? 0);
 $allowances = (float)($contract['allowances'] ?? 0);
@@ -102,6 +117,16 @@ if (empty($job_lines)) $missing_items[] = 'Uraian tugas / jobdesk';
 if ($base_salary <= 0) $missing_items[] = 'Nominal Gaji Pokok (saat ini Rp 0)';
 if (trim((string)($contract['signer_name'] ?? '')) === '') $missing_items[] = 'Nama perwakilan penandatangan perusahaan';
 if ($is_pkwt && $pkwt_basis === 'project' && $pkwt_project_name === '') $missing_items[] = 'Nama proyek/pekerjaan tertentu (PKWT Proyek)';
+if ($is_pkwt && !empty($contract['start_date']) && !empty($contract['end_date']) && date('d', strtotime($contract['start_date'])) === date('d', strtotime($contract['end_date']))) {
+    $suggested_end = date('Y-m-d', strtotime($contract['end_date'] . ' -1 day'));
+    $missing_items[] = 'Tanggal berakhir (' . hrd_format_date_id($contract['end_date']) . ') terhitung kelebihan 1 hari kalender. Untuk masa bulan penuh dari ' . hrd_format_date_id($contract['start_date']) . ', sebaiknya berakhir pada ' . hrd_format_date_id($suggested_end) . '.';
+}
+if ($work_days_sys === 6 && preg_match('/senin\s*[-–]\s*sabtu/i', $work_hours) && !preg_match('/sabtu\s*(pukul|jam|:|\d)/i', $work_hours)) {
+    $missing_items[] = 'Jam kerja 6 hari belum merinci jam kerja hari Sabtu (5 jam). Disarankan: Senin – Jumat pukul 08.00 – 16.00 WIB (istirahat 1 jam) dan Sabtu pukul 08.00 – 13.00 WIB.';
+}
+if (empty($contract['bpjs_kesehatan']) || empty($contract['bpjs_ketenagakerjaan'])) {
+    $missing_items[] = 'Program jaminan sosial wajib (BPJS Kesehatan dan/atau BPJS Ketenagakerjaan) belum dicentang lengkap. Badan usaha PT wajib mengikutsertakan pekerja pada kedua program sesuai UU BPJS.';
+}
 $base_wage_ratio_warn = ($total_fixed_wage > 0 && ($base_salary / $total_fixed_wage) < 0.75);
 ?>
 <!DOCTYPE html>
@@ -237,7 +262,11 @@ $base_wage_ratio_warn = ($total_fixed_wage > 0 && ($base_salary / $total_fixed_w
         }
         .sign-box { text-align: center; font-size: 10.2pt; }
         .sign-space { height: 68px; display: flex; align-items: center; justify-content: center; }
-        .materai { border: 1px dashed #6b7280; padding: 6px 10px; font-size: 8pt; color: #4b5563; }
+        .materai { border: 1px dashed #6b7280; padding: 6px 10px; font-size: 8pt; color: #4b5563; display: inline-block; }
+        .stamp-only { font-size: 8pt; color: #64748b; font-style: italic; }
+        .rangkap-tag { text-align: right; font-family: "Segoe UI", Arial, sans-serif; font-size: 8pt; color: #475569; font-weight: 600; letter-spacing: .02em; margin-bottom: 6px; }
+        .btn-rangkap.active { background: #2563eb; border-color: #93c5fd; color: #fff; }
+        .hidden-slot { display: none !important; }
         .disnaker-note {
             margin-top: 12px; font-size: 8.2pt; color: #475569; border-top: 1px solid #cbd5e1;
             padding-top: 6px; font-family: "Segoe UI", Arial, sans-serif;
@@ -258,6 +287,8 @@ $base_wage_ratio_warn = ($total_fixed_wage > 0 && ($base_salary / $total_fixed_w
         <span class="tb-title"><?= $is_review ? 'Review Sebelum Cetak' : 'Pratinjau Cetak' ?> &middot; <?= htmlspecialchars($contract['contract_number']) ?></span>
     </div>
     <div class="tb-group">
+        <button type="button" id="btnRangkap1" class="btn btn-rangkap <?= $rangkap === 1 ? 'active' : '' ?>" onclick="setRangkap(1)">Rangkap 1 (Arsip PT)</button>
+        <button type="button" id="btnRangkap2" class="btn btn-rangkap <?= $rangkap === 2 ? 'active' : '' ?>" onclick="setRangkap(2)">Rangkap 2 (Arsip Karyawan)</button>
         <?php if ($scope_role === 'admin'): ?>
             <a href="<?= htmlspecialchars($edit_url) ?>" class="btn">Edit Data Kontrak</a>
         <?php endif; ?>
@@ -322,6 +353,7 @@ $base_wage_ratio_warn = ($total_fixed_wage > 0 && ($base_salary / $total_fixed_w
 
 <!-- Formal A4 15-Pasal Contract Document -->
 <div class="sheet">
+    <div id="rangkapSheetLabel" class="rangkap-tag"><?= $rangkap === 2 ? 'Rangkap 2 — Arsip Karyawan (Meterai pada Pihak Pertama)' : 'Rangkap 1 — Arsip Perusahaan (Meterai pada Pihak Kedua)' ?></div>
     <div class="kop">
         <?php if ($logo_src !== ''): ?>
             <img src="<?= htmlspecialchars($logo_src) ?>" alt="Logo">
@@ -488,7 +520,23 @@ $base_wage_ratio_warn = ($total_fixed_wage > 0 && ($base_salary / $total_fixed_w
             <li>Pembayaran upah dilakukan setiap <strong><?= htmlspecialchars($pay_day_label) ?></strong> melalui transfer bank ke rekening PIHAK KEDUA atau metode resmi Perusahaan lainnya disertai rincian slip gaji. Apabila jatuh pada hari libur, pembayaran dilakukan pada hari kerja sebelumnya.</li>
             <li>PIHAK KEDUA berhak atas Tunjangan Hari Raya (THR) Keagamaan sesuai ketentuan peraturan menteri ketenagakerjaan yang berlaku.</li>
             <li>PIHAK PERTAMA mengikutsertakan PIHAK KEDUA dalam program
-                <?= !empty($contract['bpjs_kesehatan']) ? '<strong>BPJS Kesehatan</strong>' : '' ?><?= (!empty($contract['bpjs_kesehatan']) && !empty($contract['bpjs_ketenagakerjaan'])) ? ' dan ' : '' ?><?= !empty($contract['bpjs_ketenagakerjaan']) ? '<strong>BPJS Ketenagakerjaan</strong>' : '' ?><?= (empty($contract['bpjs_kesehatan']) && empty($contract['bpjs_ketenagakerjaan'])) ? 'jaminan sosial sesuai kesepakatan dan peraturan perundang-undangan' : ' sesuai peraturan perundang-undangan' ?>. Porsi iuran kewajiban pekerja dan PPh Pasal 21 dipotong sesuai ketentuan yang berlaku.
+                <?= !empty($contract['bpjs_kesehatan']) ? '<strong>BPJS Kesehatan</strong>' : '' ?><?= (!empty($contract['bpjs_kesehatan']) && !empty($contract['bpjs_ketenagakerjaan'])) ? ' dan ' : '' ?><?= !empty($contract['bpjs_ketenagakerjaan']) ? '<strong>BPJS Ketenagakerjaan</strong>' : '' ?><?= (empty($contract['bpjs_kesehatan']) && empty($contract['bpjs_ketenagakerjaan'])) ? 'jaminan sosial sesuai kesepakatan dan peraturan perundang-undangan' : ' sesuai peraturan perundang-undangan' ?>, dengan rincian pembagian iuran sebagai berikut:
+                <ol class="alpha">
+                    <?php if (!empty($contract['bpjs_kesehatan'])): ?>
+                    <li><strong>BPJS Kesehatan</strong> (Perpres No. 82/2018 jo. Perpres No. 64/2020): total iuran <strong>5%</strong> dari upah tetap bulanan (batas atas perhitungan Rp 12.000.000/bulan), dengan rincian <strong>4% ditanggung PIHAK PERTAMA</strong> dan <strong>1% dipotong dari upah PIHAK KEDUA</strong>.</li>
+                    <?php endif; ?>
+                    <?php if (!empty($contract['bpjs_ketenagakerjaan'])): ?>
+                    <li><strong>BPJS Ketenagakerjaan</strong> (PP No. 44/2015, PP No. 45/2015, PP No. 46/2015, PP No. 37/2021):
+                        <ul style="margin-top:2px;">
+                            <li><strong>JKK</strong> (0,24%&ndash;1,74% sesuai tingkat risiko) dan <strong>JKM</strong> (0,30%): ditanggung penuh 100% oleh PIHAK PERTAMA.</li>
+                            <li><strong>JHT</strong> (5,7%): <strong>3,7% ditanggung PIHAK PERTAMA</strong> dan <strong>2% dipotong dari upah PIHAK KEDUA</strong>.</li>
+                            <li><strong>JP</strong> (3%, sesuai skala usaha &amp; batas atas upah berlaku): <strong>2% ditanggung PIHAK PERTAMA</strong> dan <strong>1% dipotong dari upah PIHAK KEDUA</strong>.</li>
+                            <li><strong>JKP</strong> (Jaminan Kehilangan Pekerjaan): tanpa potongan tambahan bagi PIHAK KEDUA.</li>
+                        </ul>
+                    </li>
+                    <?php endif; ?>
+                    <li>Porsi iuran kewajiban PIHAK KEDUA serta PPh Pasal 21 dipotong langsung dari upah bulanan sesuai ketentuan perundang-undangan dan tercantum pada slip gaji (di luar batas potongan 50% Pasal 65 PP 36/2021).</li>
+                </ol>
             </li>
         </ol>
     </div>
@@ -500,9 +548,9 @@ $base_wage_ratio_warn = ($total_fixed_wage > 0 && ($base_salary / $total_fixed_w
         <ol>
             <li><strong>Mangkir / Alpa (Asas <em>No Work, No Pay</em>):</strong> Setiap 1 (satu) hari ketidakhadiran tanpa izin tertulis yang disetujui atasan atau tanpa surat keterangan dokter sah dikenakan potongan upah sebesar <strong>Gaji Pokok &divide; <?= $absent_divisor ?></strong> (sistem <?= $work_days_sys ?> hari kerja<?= $absent_per_day > 0 ? ', yaitu ' . $rp($absent_per_day) . ' per hari' : '' ?>), ditambah <strong>gugurnya seluruh Tunjangan Tidak Tetap harian</strong> pada hari tersebut. Mangkir selama <strong>5 (lima) hari kerja atau lebih berturut-turut</strong> tanpa keterangan sah setelah dipanggil 2 (dua) kali secara patut dan tertulis dapat dikualifikasikan mengundurkan diri sesuai Pasal 51 PP Nomor 35 Tahun 2021.</li>
             <li><strong>Keterlambatan Masuk Kerja:</strong> Toleransi keterlambatan maksimal <strong><?= $late_tol ?> (<?= htmlspecialchars(hrd_terbilang($late_tol)) ?>) menit</strong> dari jadwal masuk kerja. Keterlambatan melewati batas toleransi tanpa izin/alasan operasional yang disetujui dikenakan denda sebesar <strong><?= $rp($late_penalty) ?> per keterlambatan</strong><?= $late_cut_meal ? ' dan pemotongan Tunjangan Uang Makan harian pada hari tersebut' : '' ?>. Seluruh denda keterlambatan dikelola untuk kepentingan kesejahteraan pekerja sesuai Pasal 59 PP Nomor 36 Tahun 2021.</li>
-            <li><strong>Kerusakan atau Kehilangan Aset / Alat Kerja:</strong> Kerusakan, kehilangan, atau selisih kas/material/perangkat kerja (seperti <em>fusion splicer</em>, OPM, tangga, ONT/CPE, router, dan inventaris lainnya) akibat <strong>kesengajaan atau kelalaian berat</strong> yang dibuktikan melalui Berita Acara Pemeriksaan (BAP) wajib diganti rugi oleh PIHAK KEDUA sebesar biaya perbaikan wajar atau nilai penggantian aset.</li>
+            <li><strong>Kerusakan atau Kehilangan Aset / Alat Kerja:</strong> Kerusakan, kehilangan, atau selisih kas/material/perangkat kerja (seperti <?= htmlspecialchars($asset_ctx['examples']) ?>) akibat <strong>kesengajaan atau kelalaian berat</strong> yang dibuktikan melalui Berita Acara Pemeriksaan (BAP) wajib diganti rugi oleh PIHAK KEDUA sebesar biaya perbaikan wajar atau nilai penggantian aset.<?php if (!empty($asset_ctx['cash_handling'])): ?> <strong>Khusus Penyalahgunaan / Selisih Setoran Kas:</strong> setiap tindakan penggelapan, penahanan/keterlambatan penyetoran tanpa izin tertulis, rekayasa kuitansi/bukti bayar, atau penggunaan uang tagihan pelanggan maupun kas Perusahaan untuk kepentingan pribadi merupakan <strong>pelanggaran bersifat mendesak</strong> yang menjadi alasan <strong>Pemutusan Hubungan Kerja (PHK) seketika tanpa menunggu SP I&ndash;III</strong> sesuai <strong>Pasal 52 ayat (2) PP Nomor 35 Tahun 2021</strong>, tanpa menghapus kewajiban pengembalian penuh dan proses hukum perdata maupun pidana.<?php endif; ?></li>
             <li><strong>Batas Maksimal Pemotongan Upah (Pasal 65 PP Nomor 36 Tahun 2021):</strong> Jumlah seluruh pemotongan upah dalam 1 (satu) bulan (meliputi denda, ganti rugi kerusakan/kehilangan aset, kasbon, atau kewajiban lainnya di luar potongan mangkir <em>No Work No Pay</em> dan iuran wajib perundang-undangan) <strong>paling banyak 50% (lima puluh persen)</strong> dari setiap pembayaran upah yang seharusnya diterima PIHAK KEDUA. Sisa kewajiban dicicil pada bulan berikutnya atau diperhitungkan saat hubungan kerja berakhir.</li>
-            <li><strong>Sanksi Disiplin:</strong> Pelanggaran SOP atau tata tertib dikenakan sanksi berjenjang berupa Teguran Lisan, SP I, SP II, hingga SP III (masing-masing berlaku 6 bulan), atau PHK langsung untuk pelanggaran bersifat mendesak sesuai Pasal 52 ayat (2) PP Nomor 35 Tahun 2021.</li>
+            <li><strong>Sanksi Disiplin:</strong> Pelanggaran SOP atau tata tertib dikenakan sanksi berjenjang berupa Teguran Lisan, SP I, SP II, hingga SP III (masing-masing berlaku 6 bulan), atau PHK seketika tanpa menunggu SP I&ndash;III untuk pelanggaran bersifat mendesak (seperti penggelapan, pencurian, penipuan aset atau dana Perusahaan, dan pelanggaran berat lainnya) sesuai Pasal 52 ayat (2) PP Nomor 35 Tahun 2021.</li>
         </ol>
     </div>
 
@@ -595,20 +643,25 @@ $base_wage_ratio_warn = ($total_fixed_wage > 0 && ($base_salary / $total_fixed_w
     <!-- PASAL 15 -->
     <div class="pasal">
         <div class="pasal-title">Pasal 15<span>Penutup</span></div>
-        <p>Demikian Perjanjian Kerja ini dibuat dan ditandatangani oleh PARA PIHAK dalam keadaan sadar, sehat jasmani dan rohani, serta tanpa paksaan dari pihak mana pun, dalam <strong>2 (dua) rangkap asli</strong> yang masing-masing dibubuhi meterai Rp 10.000 dan mempunyai kekuatan hukum yang sama.</p>
+        <p>Demikian Perjanjian Kerja ini dibuat dan ditandatangani oleh PARA PIHAK dalam keadaan sadar, sehat jasmani dan rohani, serta tanpa paksaan dari pihak mana pun, dalam <strong>2 (dua) rangkap asli</strong> yang mempunyai kekuatan hukum yang sama. Sesuai UU Nomor 10 Tahun 2020 tentang Bea Meterai, masing-masing rangkap dibubuhi 1 (satu) meterai Rp 10.000: <strong>Rangkap 1</strong> bermeterai di sisi tanda tangan PIHAK KEDUA (untuk disimpan PIHAK PERTAMA) dan <strong>Rangkap 2</strong> bermeterai di sisi tanda tangan PIHAK PERTAMA (untuk disimpan PIHAK KEDUA).</p>
 
         <div class="sign-grid">
             <div class="sign-box">
                 <div><strong>PIHAK PERTAMA</strong></div>
                 <div style="font-size:9.5pt;color:#4b5563;"><?= htmlspecialchars($co['company_name'] ?? 'Perusahaan') ?></div>
-                <div class="sign-space"><span class="materai">Materai Rp 10.000 &amp; Stempel</span></div>
+                <div class="sign-space">
+                    <span id="p1StampMeterai" class="materai<?= $rangkap === 2 ? '' : ' hidden-slot' ?>">Materai Rp 10.000 &amp; Stempel</span>
+                    <span id="p1StampOnly" class="stamp-only<?= $rangkap === 1 ? '' : ' hidden-slot' ?>">(Stempel Perusahaan)</span>
+                </div>
                 <div><strong><u><?= !empty($contract['signer_name']) ? htmlspecialchars($contract['signer_name']) : '(........................................)' ?></u></strong></div>
                 <div style="font-size:9.5pt;color:#4b5563;"><?= htmlspecialchars($contract['signer_title'] ?: 'Direktur / Pimpinan') ?></div>
             </div>
             <div class="sign-box">
                 <div><strong>PIHAK KEDUA</strong></div>
                 <div style="font-size:9.5pt;color:#4b5563;">Karyawan</div>
-                <div class="sign-space"></div>
+                <div class="sign-space">
+                    <span id="p2StampMeterai" class="materai<?= $rangkap === 1 ? '' : ' hidden-slot' ?>">Materai Rp 10.000</span>
+                </div>
                 <div><strong><u><?= !empty($contract['employee_name']) ? htmlspecialchars($contract['employee_name']) : '(........................................)' ?></u></strong></div>
                 <div style="font-size:9.5pt;color:#4b5563;">NIK: <?= !empty($contract['employee_nik']) ? htmlspecialchars($contract['employee_nik']) : '................................' ?></div>
             </div>
@@ -621,6 +674,33 @@ $base_wage_ratio_warn = ($total_fixed_wage > 0 && ($base_salary / $total_fixed_w
     </div>
     <?php endif; ?>
 </div>
+
+<script>
+function setRangkap(n) {
+    n = (n === 2) ? 2 : 1;
+    const lbl = document.getElementById('rangkapSheetLabel');
+    const b1 = document.getElementById('btnRangkap1');
+    const b2 = document.getElementById('btnRangkap2');
+    const p1m = document.getElementById('p1StampMeterai');
+    const p1s = document.getElementById('p1StampOnly');
+    const p2m = document.getElementById('p2StampMeterai');
+    if (lbl) {
+        lbl.textContent = n === 2
+            ? 'Rangkap 2 — Arsip Karyawan (Meterai pada Pihak Pertama)'
+            : 'Rangkap 1 — Arsip Perusahaan (Meterai pada Pihak Kedua)';
+    }
+    if (b1) b1.classList.toggle('active', n === 1);
+    if (b2) b2.classList.toggle('active', n === 2);
+    if (p1m) p1m.classList.toggle('hidden-slot', n !== 2);
+    if (p1s) p1s.classList.toggle('hidden-slot', n !== 1);
+    if (p2m) p2m.classList.toggle('hidden-slot', n !== 1);
+    try {
+        const u = new URL(window.location.href);
+        u.searchParams.set('rangkap', String(n));
+        window.history.replaceState({}, '', u.toString());
+    } catch (e) {}
+}
+</script>
 
 </body>
 </html>

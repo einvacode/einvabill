@@ -226,6 +226,54 @@ function hrd_parse_wage_items($json_or_array): array {
     return $out;
 }
 
+/** Default legal work-hours label per PP 35/2021 (40 hours/week). */
+function hrd_contract_default_work_hours(int $work_days_system): string {
+    if ($work_days_system === 5) {
+        return 'Senin – Jumat pukul 08.00 – 17.00 WIB (istirahat 1 jam, total 40 jam/minggu)';
+    }
+    return 'Senin – Jumat pukul 08.00 – 16.00 WIB (istirahat 1 jam) dan Sabtu pukul 08.00 – 13.00 WIB (total 40 jam/minggu)';
+}
+
+/** Role-aware asset examples and cash-handling flag for Pasal 6 Ayat 3. */
+function hrd_contract_asset_clause_context(string $job_title, string $department = '', string $role_key = ''): array {
+    $rk = strtolower(trim($role_key));
+    $hay = strtolower(trim($job_title . ' ' . $department));
+
+    if ($rk === 'collector' || preg_match('/kolektor|collector|penagih|tagih/', $hay)) {
+        return [
+            'profile' => 'collector',
+            'cash_handling' => true,
+            'examples' => 'uang tunai hasil penagihan, mesin EDC/printer struk portabel, buku kuitansi resmi, tablet/handphone operasional perusahaan, dan inventaris lainnya',
+        ];
+    }
+    if ($rk === 'finance' || preg_match('/finance|keuangan|kasir|akuntan|bendahara/', $hay)) {
+        return [
+            'profile' => 'finance',
+            'cash_handling' => true,
+            'examples' => 'uang kas/petty cash perusahaan, komputer/laptop kerja, dokumen/arsip keuangan, token/akses perbankan, dan inventaris kantor lainnya',
+        ];
+    }
+    if ($rk === 'noc' || preg_match('/\bnoc\b|network operation|server|mikrotik|\bolt\b/', $hay)) {
+        return [
+            'profile' => 'noc',
+            'cash_handling' => false,
+            'examples' => 'perangkat server/router/OLT, komputer monitoring, akun dan kredensial akses jaringan, serta inventaris teknis lainnya',
+        ];
+    }
+    if ($rk === 'cs' || preg_match('/customer service|\bcs\b|layanan pelanggan|sales|marketing/', $hay)) {
+        return [
+            'profile' => 'cs',
+            'cash_handling' => false,
+            'examples' => 'komputer/laptop operasional, handphone/perangkat WhatsApp resmi perusahaan, dokumen pelanggan, dan inventaris kantor lainnya',
+        ];
+    }
+    return [
+        'profile' => 'teknisi',
+        'cash_handling' => false,
+        'examples' => 'fusion splicer, OPM/OTDR, tangga, ONT/CPE, router, kabel/material lapangan, kendaraan operasional, dan inventaris lainnya',
+    ];
+}
+
 /** Calculate PKWT end-of-contract compensation per Pasal 15-16 PP 35/2021. */
 function hrd_contract_calc_compensation(float $base_salary, float $allowances, int $duration_months): float {
     if ($duration_months <= 0) return 0.0;
@@ -311,11 +359,11 @@ function hrd_contract_validate(array $data): array {
         if ($end_dt > $max_end_dt) {
             return ['ok' => false, 'error' => 'Durasi PKWT beserta perpanjangan tidak boleh melebihi 5 tahun (60 bulan) sesuai Pasal 8 PP No. 35/2021.', 'clean' => []];
         }
-        $diff = $start_dt->diff($end_dt);
-        $duration_months = ($diff->y * 12) + $diff->m + ($diff->d > 0 ? 1 : 0);
-        if ($duration_months > 60) {
-            $duration_months = 60;
-        }
+        $end_inclusive = $end_dt->modify('+1 day');
+        $diff = $start_dt->diff($end_inclusive);
+        $base_months = ($diff->y * 12) + $diff->m;
+        $duration_months = ($base_months > 0 && $diff->d <= 1) ? $base_months : ($base_months + ($diff->d > 0 ? 1 : 0));
+        $duration_months = max(1, min(60, $duration_months));
         $end_date = $raw_end;
         // Pasal 12 PP 35/2021: PKWT cannot impose a probationary period.
         $probation_months = 0;
@@ -394,7 +442,7 @@ function hrd_contract_validate(array $data): array {
             'late_cut_meal' => $late_cut_meal,
             'nda_years' => $nda_years,
             'overtime_eligible' => isset($data['overtime_eligible']) ? (!empty($data['overtime_eligible']) ? 1 : 0) : 1,
-            'work_hours' => trim((string)($data['work_hours'] ?? '')) ?: ($work_days_system === 5 ? 'Senin - Jumat, 08:00 - 17:00 WIB (istirahat 1 jam, 40 jam/minggu)' : 'Senin - Sabtu, 08:00 - 16:00 WIB (istirahat 1 jam, 40 jam/minggu)'),
+            'work_hours' => trim((string)($data['work_hours'] ?? '')) ?: hrd_contract_default_work_hours($work_days_system),
             'job_scope' => trim((string)($data['job_scope'] ?? '')),
             'bpjs_kesehatan' => !empty($data['bpjs_kesehatan']) ? 1 : 0,
             'bpjs_ketenagakerjaan' => !empty($data['bpjs_ketenagakerjaan']) ? 1 : 0,

@@ -2787,6 +2787,13 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                         <label class="block" id="ctEndDateWrap">
                             <span class="mb-1 block text-xs font-medium text-muted-foreground">Tanggal Berakhir (PKWT, maks 5 thn) *</span>
                             <input type="date" name="end_date" id="ctEndDate" class="form-control" oninput="updatePkwtCalc()">
+                            <div class="mt-1 flex flex-wrap items-center gap-1 text-[10.5px]">
+                                <span class="text-muted-foreground mr-0.5">Set cepat:</span>
+                                <button type="button" onclick="setPkwtDurationMonths(3)" class="rounded border border-solid border-border bg-card px-1.5 py-0.5 font-medium text-foreground hover:bg-muted cursor-pointer">3 bln</button>
+                                <button type="button" onclick="setPkwtDurationMonths(6)" class="rounded border border-solid border-border bg-card px-1.5 py-0.5 font-medium text-foreground hover:bg-muted cursor-pointer">6 bln</button>
+                                <button type="button" onclick="setPkwtDurationMonths(12)" class="rounded border border-solid border-border bg-card px-1.5 py-0.5 font-medium text-foreground hover:bg-muted cursor-pointer">12 bln</button>
+                                <button type="button" onclick="setPkwtDurationMonths(24)" class="rounded border border-solid border-border bg-card px-1.5 py-0.5 font-medium text-foreground hover:bg-muted cursor-pointer">24 bln</button>
+                            </div>
                         </label>
                         <label class="block" id="ctProbationWrap" style="display:none;">
                             <span class="mb-1 block text-xs font-medium text-muted-foreground">Masa Percobaan PKWTT (0–3 bulan)</span>
@@ -2899,15 +2906,18 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                     <div class="grid gap-3 sm:grid-cols-2">
                         <label class="block">
                             <span class="mb-1 block text-xs font-medium text-muted-foreground">Jam Kerja</span>
-                            <input type="text" name="work_hours" id="ctWorkHours" class="form-control" value="Senin - Sabtu, 08:00 - 17:00 WIB (40 jam/minggu sesuai PP 35/2021)">
+                            <input type="text" name="work_hours" id="ctWorkHours" class="form-control" value="Senin – Jumat pukul 08.00 – 16.00 WIB (istirahat 1 jam) dan Sabtu pukul 08.00 – 13.00 WIB (total 40 jam/minggu)">
                         </label>
-                        <div class="flex flex-wrap items-center gap-4 pt-5 text-sm">
-                            <label class="inline-flex items-center gap-2 cursor-pointer">
-                                <input type="checkbox" name="bpjs_kesehatan" id="ctBpjsKes" value="1" checked> BPJS Kesehatan
-                            </label>
-                            <label class="inline-flex items-center gap-2 cursor-pointer">
-                                <input type="checkbox" name="bpjs_ketenagakerjaan" id="ctBpjsTk" value="1" checked> BPJS Ketenagakerjaan
-                            </label>
+                        <div class="pt-4">
+                            <div class="flex flex-wrap items-center gap-4 text-sm">
+                                <label class="inline-flex items-center gap-2 cursor-pointer">
+                                    <input type="checkbox" name="bpjs_kesehatan" id="ctBpjsKes" value="1" checked> BPJS Kesehatan
+                                </label>
+                                <label class="inline-flex items-center gap-2 cursor-pointer">
+                                    <input type="checkbox" name="bpjs_ketenagakerjaan" id="ctBpjsTk" value="1" checked> BPJS Ketenagakerjaan
+                                </label>
+                            </div>
+                            <p class="m-0 mt-1 text-[10.5px] text-muted-foreground">Wajib untuk badan usaha PT. Kesehatan: 4% PT / 1% karyawan; TK: JKK+JKM PT, JHT 3,7%/2%, JP 2%/1%.</p>
                         </div>
                     </div>
 
@@ -2964,15 +2974,31 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             document.getElementById('ctWorkDaysSys').value = sys;
             onWorkDaysSystemChange();
         }
+        function setPkwtDurationMonths(months) {
+            const s = document.getElementById('ctStartDate').value;
+            if (!s) return;
+            const [y, m, d] = s.split('-').map(Number);
+            if (!y || !m || !d) return;
+            // Start + months - 1 calendar day (e.g., 2027-01-01 + 12 bln -> 2027-12-31)
+            const targetMonthIdx = (m - 1) + months;
+            const ty = y + Math.floor(targetMonthIdx / 12);
+            const tm = targetMonthIdx % 12;
+            const lastDay = new Date(ty, tm + 1, 0).getDate();
+            const td = Math.min(d, lastDay);
+            const end = new Date(ty, tm, td - 1);
+            const fmt = n => String(n).padStart(2, '0');
+            document.getElementById('ctEndDate').value = end.getFullYear() + '-' + fmt(end.getMonth() + 1) + '-' + fmt(end.getDate());
+            updatePkwtCalc();
+        }
         function onWorkDaysSystemChange() {
             const sys = document.getElementById('ctWorkDaysSys').value;
             const wh = document.getElementById('ctWorkHours');
             const woff = document.getElementById('ctWeeklyOff');
             if (sys === '5') {
-                if (wh) wh.value = 'Senin - Jumat, 08:00 - 17:00 WIB (istirahat 1 jam, 40 jam/minggu)';
+                if (wh) wh.value = 'Senin – Jumat pukul 08.00 – 17.00 WIB (istirahat 1 jam, total 40 jam/minggu)';
                 if (woff) woff.value = '2';
             } else {
-                if (wh) wh.value = 'Senin - Sabtu, 08:00 - 16:00 WIB (istirahat 1 jam, 40 jam/minggu)';
+                if (wh) wh.value = 'Senin – Jumat pukul 08.00 – 16.00 WIB (istirahat 1 jam) dan Sabtu pukul 08.00 – 13.00 WIB (total 40 jam/minggu)';
                 if (woff) woff.value = '1';
             }
             updatePkwtCalc();
@@ -3031,9 +3057,18 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
             const s = document.getElementById('ctStartDate').value;
             const e = document.getElementById('ctEndDate').value;
             if (!s || !e || e <= s) { out.textContent = 'Rp 0'; return; }
-            const sd = new Date(s), ed = new Date(e);
-            let months = (ed.getFullYear() - sd.getFullYear()) * 12 + (ed.getMonth() - sd.getMonth());
-            if (ed.getDate() > sd.getDate()) months += 1;
+            const [sy, sm, sdDay] = s.split('-').map(Number);
+            const [ey, em, edDay] = e.split('-').map(Number);
+            // Inclusive end date (+1 day) so 2027-01-01..2027-12-31 = exact 12 months
+            const edInc = new Date(ey, em - 1, edDay + 1);
+            let months = (edInc.getFullYear() - sy) * 12 + (edInc.getMonth() - (sm - 1));
+            let remDays = edInc.getDate() - sdDay;
+            if (remDays < 0) {
+                months -= 1;
+                const prevLast = new Date(edInc.getFullYear(), edInc.getMonth(), 0).getDate();
+                remDays += prevLast;
+            }
+            if (!(months > 0 && remDays <= 1) && remDays > 0) months += 1;
             months = Math.max(1, Math.min(60, months));
             const est = Math.round((months / 12) * (base + allow));
             out.textContent = 'Rp ' + new Intl.NumberFormat('id-ID').format(est) + ' (' + months + ' bln)';
@@ -3147,7 +3182,7 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 set('ctDept', 'Operasional Lapangan');
                 set('ctLocation', <?= json_encode($site_co) ?>);
                 set('ctStartDate', '<?= date('Y-m-d') ?>');
-                set('ctEndDate', '<?= date('Y-m-d', strtotime('+1 year')) ?>');
+                set('ctEndDate', '<?= date('Y-m-d', strtotime('+1 year -1 day')) ?>');
                 set('ctProbation', 3);
                 set('ctBaseSalary', 0);
                 set('ctAllowances', 0);
@@ -3163,7 +3198,7 @@ $tab_idle = 'rounded-sm px-3 py-1.5 text-sm font-medium text-muted-foreground ho
                 document.getElementById('ctLateCutMeal').checked = true;
                 set('ctWeeklyOff', <?= (int)($hrd_cfg['default_weekly_off'] ?? 1) ?>);
                 set('ctAnnualLeave', <?= (int)($hrd_cfg['default_annual_leave'] ?? 12) ?>);
-                set('ctWorkHours', 'Senin - Sabtu, 08:00 - 16:00 WIB (istirahat 1 jam, 40 jam/minggu)');
+                set('ctWorkHours', 'Senin – Jumat pukul 08.00 – 16.00 WIB (istirahat 1 jam) dan Sabtu pukul 08.00 – 13.00 WIB (total 40 jam/minggu)');
                 document.getElementById('ctBpjsKes').checked = true;
                 document.getElementById('ctBpjsTk').checked = true;
                 set('ctJobScope', '');
