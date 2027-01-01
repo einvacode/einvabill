@@ -101,7 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action !== '') {
         $t_from = $target_ym . '-01';
         $t_to   = date('Y-m-t', strtotime($t_from));
         $sc = cash_company_scope($db, $tenant_id);
-        $rev_pay = executive_kpi_scalar($db, "SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN customers c ON c.id=i.customer_id WHERE p.tenant_id=? AND p.payment_date BETWEEN ? AND ? {$sc['c']}", [$tenant_id, $t_from . ' 00:00:00', $t_to . ' 23:59:59']);
+        $rev_pay = executive_kpi_scalar($db, "SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN customers c ON c.id=i.customer_id WHERE p.tenant_id=? AND p.payment_date BETWEEN ? AND ? {$sc['c']}" . exclude_external_invoices_sql('i', 'c'), [$tenant_id, $t_from . ' 00:00:00', $t_to . ' 23:59:59']);
         $rev_psb = executive_kpi_scalar($db, "SELECT COALESCE(SUM(COALESCE(c.installation_fee,0)),0) FROM customers c WHERE c.tenant_id=? AND c.type='customer' AND c.registration_date BETWEEN ? AND ? {$sc['c']}", [$tenant_id, $t_from, $t_to]);
         $rev = $rev_pay + $rev_psb;
         if ($rev <= 0) $redir_tab('opex', 'err', "Belum ada pendapatan kas pada periode $target_ym untuk menghitung BHP/USO.");
@@ -218,7 +218,7 @@ if ($tab === 'cpe') {
     $cpe_list = $st->fetchAll(PDO::FETCH_ASSOC);
 }
 
-$api_url = 'index.php?page=api_executive_kpi&year=' . urlencode($sel_year) . '&month=' . urlencode($sel_month) . ($area !== '' ? '&area=' . urlencode($area) : '');
+$print_url = 'index.php?page=executive_kpi_print&year=' . urlencode($sel_year) . '&month=' . urlencode($sel_month) . ($area !== '' ? '&area=' . urlencode($area) : '');
 $bulan_opts = [
     'all' => 'Setahun Penuh', '01' => 'Januari', '02' => 'Februari', '03' => 'Maret', '04' => 'April',
     '05' => 'Mei', '06' => 'Juni', '07' => 'Juli', '08' => 'Agustus',
@@ -255,12 +255,9 @@ $bep_bar_w   = min(100, max(0, (float)$bep['progress_pct']));
         </p>
     </div>
     <div class="no-print flex flex-wrap items-center gap-2">
-        <a href="<?= htmlspecialchars($api_url) ?>" target="_blank" rel="noopener" class="ui-btn ui-btn-sm ui-btn-outline" title="Buka JSON API Real-time">
-            <i class="fas fa-database"></i> JSON API
+        <a href="<?= htmlspecialchars($print_url) ?>" target="_blank" rel="noopener" class="ui-btn ui-btn-sm ui-btn-primary">
+            <i class="fas fa-print"></i> Cetak Laporan (A4 / PDF)
         </a>
-        <button type="button" class="ui-btn ui-btn-sm ui-btn-primary" onclick="window.print()">
-            <i class="fas fa-print"></i> Cetak / PDF
-        </button>
     </div>
 </div>
 

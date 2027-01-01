@@ -158,7 +158,7 @@ $permissions = [
     // Bendahara: seluruh sisi keuangan, tanpa pengaturan sistem, pengguna, dan backup.
     'bendahara' => ['admin_dashboard', 'admin_cash', 'admin_expenses', 'admin_receivables', 'admin_reports', 'admin_report_assets',
         'admin_invoices', 'admin_create_invoice', 'admin_edit_quick_invoice', 'admin_customers', 'admin_new_customers',
-        'admin_partner_dashboard', 'admin_pks', 'pks_print', 'admin_executive_kpi', 'api_executive_kpi', 'admin_lko_report', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_audit', 'admin_hrd',
+        'admin_partner_dashboard', 'admin_pks', 'pks_print', 'admin_executive_kpi', 'api_executive_kpi', 'executive_kpi_print', 'admin_lko_report', 'admin_packages', 'admin_areas', 'admin_assets', 'admin_audit', 'admin_hrd',
         'hrd_contract_print',
         'invoice_print', 'admin_wa_gateway', 'change_password', 'change_password_post'],
     'collector' => ['collector', 'admin_customers', 'admin_invoices', 'invoice_print', 'router_data', 'admin_areas', 'admin_wa_gateway', 'collector_settings', 'staff_portal', 'hrd_contract_print', 'change_password', 'change_password_post'],
@@ -292,6 +292,9 @@ switch ($page) {
         break;
     case 'api_executive_kpi':
         require __DIR__ . '/app/api_executive_kpi.php';
+        exit;
+    case 'executive_kpi_print':
+        require __DIR__ . '/views/executive_kpi_print.php';
         exit;
     case 'pks_print':
         require __DIR__ . '/views/pks_print.php';
