@@ -331,6 +331,7 @@ function executive_kpi_compute(PDO $db, int $tenant_id, array $period, string $a
     $c_area_prm = $has_area ? [$area] : [];
     $t_area_sql = $has_area ? " AND area = ?" : "";
     $t_area_prm = $has_area ? [$area] : [];
+    $ext_excl = exclude_external_invoices_sql('i', 'c');
 
     // --- 1. Cash In (Invoice Payments + New Installation / PSB Fees) ---
     $invoice_cash_in = executive_kpi_scalar(
@@ -338,7 +339,7 @@ function executive_kpi_compute(PDO $db, int $tenant_id, array $period, string $a
         "SELECT COALESCE(SUM(p.amount), 0) FROM payments p
          JOIN invoices i ON i.id = p.invoice_id
          JOIN customers c ON c.id = i.customer_id
-         WHERE p.tenant_id = ? AND p.payment_date BETWEEN ? AND ? {$sc['c']} {$c_area_sql}",
+         WHERE p.tenant_id = ? AND p.payment_date BETWEEN ? AND ? {$sc['c']} {$ext_excl} {$c_area_sql}",
         array_merge([$tenant_id, $from_dt, $to_dt], $c_area_prm)
     );
     $prev_invoice_cash_in = executive_kpi_scalar(
@@ -346,7 +347,7 @@ function executive_kpi_compute(PDO $db, int $tenant_id, array $period, string $a
         "SELECT COALESCE(SUM(p.amount), 0) FROM payments p
          JOIN invoices i ON i.id = p.invoice_id
          JOIN customers c ON c.id = i.customer_id
-         WHERE p.tenant_id = ? AND p.payment_date BETWEEN ? AND ? {$sc['c']} {$c_area_sql}",
+         WHERE p.tenant_id = ? AND p.payment_date BETWEEN ? AND ? {$sc['c']} {$ext_excl} {$c_area_sql}",
         array_merge([$tenant_id, $prev_from_dt, $prev_to_dt], $c_area_prm)
     );
 
@@ -366,15 +367,14 @@ function executive_kpi_compute(PDO $db, int $tenant_id, array $period, string $a
     $revenue = $invoice_cash_in + $psb_fees_in;
     $prev_revenue = $prev_invoice_cash_in + $prev_psb_fees_in;
 
-    // Revenue breakdown lines
+    // Revenue breakdown lines (invoice eksternal selalu dikecualikan)
     $st_rev = $db->prepare(
         "SELECT CASE
             WHEN c.type = 'partner' THEN 'Tagihan kolektif mitra (POP)'
-            WHEN c.type IN ('note','temp') OR i.created_via = 'external' THEN 'Invoice eksternal'
             ELSE 'Langganan pelanggan'
          END AS jenis, COALESCE(SUM(p.amount), 0) AS total
          FROM payments p JOIN invoices i ON p.invoice_id = i.id JOIN customers c ON i.customer_id = c.id
-         WHERE p.tenant_id = ? AND p.payment_date BETWEEN ? AND ? {$sc['c']} {$c_area_sql}
+         WHERE p.tenant_id = ? AND p.payment_date BETWEEN ? AND ? {$sc['c']} {$ext_excl} {$c_area_sql}
          GROUP BY jenis ORDER BY total DESC"
     );
     $st_rev->execute(array_merge([$tenant_id, $from_dt, $to_dt], $c_area_prm));
@@ -641,7 +641,7 @@ function executive_kpi_compute(PDO $db, int $tenant_id, array $period, string $a
     $cum_inv_in = executive_kpi_scalar(
         $db,
         "SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN invoices i ON i.id = p.invoice_id JOIN customers c ON c.id = i.customer_id
-         WHERE p.tenant_id = ? AND p.payment_date >= ? AND p.payment_date <= ? {$sc['c']} {$c_area_sql}",
+         WHERE p.tenant_id = ? AND p.payment_date >= ? AND p.payment_date <= ? {$sc['c']} {$ext_excl} {$c_area_sql}",
         array_merge([$tenant_id, $open_dt, $to_dt], $c_area_prm)
     );
     $cum_psb_in = executive_kpi_scalar(
@@ -694,7 +694,7 @@ function executive_kpi_compute(PDO $db, int $tenant_id, array $period, string $a
             COUNT(i.id) AS billed_n,
             COALESCE(SUM(CASE WHEN i.status = 'Lunas' THEN 1 ELSE 0 END), 0) AS paid_n
          FROM invoices i JOIN customers c ON c.id = i.customer_id
-         WHERE i.tenant_id = ? AND i.due_date BETWEEN ? AND ? {$sc['c']} {$c_area_sql}"
+         WHERE i.tenant_id = ? AND i.due_date BETWEEN ? AND ? {$sc['c']} {$ext_excl} {$c_area_sql}"
     );
     $st_bill->execute(array_merge([$tenant_id, $from, $to], $c_area_prm));
     $bill_row = $st_bill->fetch(PDO::FETCH_ASSOC) ?: ['billed' => 0, 'paid' => 0, 'billed_n' => 0, 'paid_n' => 0];
@@ -717,7 +717,7 @@ function executive_kpi_compute(PDO $db, int $tenant_id, array $period, string $a
             MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)) AS remaining
          FROM invoices i
          JOIN customers c ON c.id = i.customer_id
-         WHERE i.tenant_id = ? AND i.status <> 'Lunas' {$sc['c']} {$c_area_sql}
+         WHERE i.tenant_id = ? AND i.status <> 'Lunas' {$sc['c']} {$ext_excl} {$c_area_sql}
          ORDER BY i.due_date ASC"
     );
     $st_debt->execute(array_merge([$tenant_id], $c_area_prm));
@@ -807,7 +807,7 @@ function executive_kpi_compute(PDO $db, int $tenant_id, array $period, string $a
     $m_pay = $fetch_ym_map(
         "SELECT substr(p.payment_date,1,7) AS ym, COALESCE(SUM(p.amount),0) AS v
          FROM payments p JOIN invoices i ON i.id = p.invoice_id JOIN customers c ON c.id = i.customer_id
-         WHERE p.tenant_id = ? AND p.payment_date BETWEEN ? AND ? {$sc['c']} {$c_area_sql} GROUP BY ym",
+         WHERE p.tenant_id = ? AND p.payment_date BETWEEN ? AND ? {$sc['c']} {$ext_excl} {$c_area_sql} GROUP BY ym",
         array_merge([$tenant_id, $s_from_dt, $s_to_dt], $c_area_prm)
     );
     $m_psb = $fetch_ym_map(
@@ -830,7 +830,7 @@ function executive_kpi_compute(PDO $db, int $tenant_id, array $period, string $a
                 COALESCE(SUM(i.amount - COALESCE(i.discount,0)),0) AS billed,
                 COALESCE(SUM(CASE WHEN i.status='Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id=i.id),0) END),0) AS paid
          FROM invoices i JOIN customers c ON c.id = i.customer_id
-         WHERE i.tenant_id = ? AND i.due_date BETWEEN ? AND ? {$sc['c']} {$c_area_sql} GROUP BY ym",
+         WHERE i.tenant_id = ? AND i.due_date BETWEEN ? AND ? {$sc['c']} {$ext_excl} {$c_area_sql} GROUP BY ym",
         array_merge([$tenant_id, $s_from, $s_to], $c_area_prm)
     );
 

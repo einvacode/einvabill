@@ -490,17 +490,19 @@ $active_banners = $db->query("SELECT * FROM banners WHERE is_active = 1 AND targ
 
 // NEW: My Own Business Stats (Scoping) - Only count PAST DUE as Tunggakan
 $today = date('Y-m-d');
-$my_cust_count = $db->query("SELECT COUNT(*) FROM customers WHERE created_by = $user_id")->fetchColumn();
-$my_inv_unpaid = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas' AND i.due_date < '$today'")->fetchColumn();
-$count_unpaid = $db->query("SELECT COUNT(DISTINCT i.customer_id) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas' AND i.due_date < '$today'")->fetchColumn();
-$my_income_month = $db->query("SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN invoices i ON p.invoice_id = i.id JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND p.payment_date LIKE '" . date('Y-m') . "%'")->fetchColumn();
+$p_inv_excl = exclude_external_invoices_sql('i', 'c');
+$p_cust_excl = exclude_external_customers_sql('');
+$my_cust_count = $db->query("SELECT COUNT(*) FROM customers WHERE created_by = $user_id $p_cust_excl")->fetchColumn();
+$my_inv_unpaid = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas' AND i.due_date < '$today' $p_inv_excl")->fetchColumn();
+$count_unpaid = $db->query("SELECT COUNT(DISTINCT i.customer_id) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas' AND i.due_date < '$today' $p_inv_excl")->fetchColumn();
+$my_income_month = $db->query("SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN invoices i ON p.invoice_id = i.id JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND p.payment_date LIKE '" . date('Y-m') . "%' $p_inv_excl")->fetchColumn();
 
 // Extra Metrics for Partner
 $tomorrow = date('Y-m-d', strtotime('+1 day'));
 $three_days_later = date('Y-m-d', strtotime('+3 days'));
-$due_today = $db->query("SELECT COUNT(*) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.due_date = '$today' AND i.status = 'Belum Lunas'")->fetchColumn();
-$due_soon = $db->query("SELECT COUNT(*) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas' AND i.due_date >= '$tomorrow' AND i.due_date <= '$three_days_later'")->fetchColumn();
-$new_this_month = $db->query("SELECT COUNT(*) FROM customers WHERE created_by = $user_id AND strftime('%Y-%m', registration_date) = '" . date('Y-m') . "'")->fetchColumn();
+$due_today = $db->query("SELECT COUNT(*) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.due_date = '$today' AND i.status = 'Belum Lunas' $p_inv_excl")->fetchColumn();
+$due_soon = $db->query("SELECT COUNT(*) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas' AND i.due_date >= '$tomorrow' AND i.due_date <= '$three_days_later' $p_inv_excl")->fetchColumn();
+$new_this_month = $db->query("SELECT COUNT(*) FROM customers WHERE created_by = $user_id AND strftime('%Y-%m', registration_date) = '" . date('Y-m') . "' $p_cust_excl")->fetchColumn();
 
 // NEW: Dashboard Summary (Recent Revenue & High-level tasks)
 $recent_revenue = $db->query("
@@ -508,28 +510,28 @@ $recent_revenue = $db->query("
     FROM payments p 
     JOIN invoices i ON p.invoice_id = i.id 
     JOIN customers c ON i.customer_id = c.id 
-    WHERE c.created_by = $user_id 
+    WHERE c.created_by = $user_id $p_inv_excl
     ORDER BY p.payment_date DESC 
     LIMIT 3
 ")->fetchAll();
 
 // --- LOGIC CALCULATIONS FOR SUMMARY BAR ---
 $current_month_str = date('Y-m');
-$total_unpaid_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas'")->fetchColumn();
-$total_paid_val = $db->query("SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN invoices i ON p.invoice_id = i.id JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND p.payment_date LIKE '$current_month_str%'")->fetchColumn();
+$total_unpaid_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND i.status = 'Belum Lunas' $p_inv_excl")->fetchColumn();
+$total_paid_val = $db->query("SELECT COALESCE(SUM(p.amount), 0) FROM payments p JOIN invoices i ON p.invoice_id = i.id JOIN customers c ON i.customer_id = c.id WHERE c.created_by = $user_id AND p.payment_date LIKE '$current_month_str%' $p_inv_excl")->fetchColumn();
 
 // NEW: Fetch all customers managed by this partner
 $my_customers = $db->query("
     SELECT c.*, 
-    (SELECT COUNT(*) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas') as unpaid_count,
-    (SELECT COALESCE(SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0))), 0) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas') as total_unpaid
+    (SELECT COUNT(*) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas'" . exclude_external_invoices_sql('', '') . ") as unpaid_count,
+    (SELECT COALESCE(SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0))), 0) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas'" . exclude_external_invoices_sql('', '') . ") as total_unpaid
     FROM customers c 
-    WHERE c.created_by = $user_id 
+    WHERE c.created_by = $user_id " . exclude_external_customers_sql('c') . "
     ORDER BY c.name ASC
 ")->fetchAll();
 
 // Calculate Net Profit (Collection - Bills to ISP)
-$my_bills_to_isp_paid = $db->query("SELECT COALESCE(SUM(amount - discount), 0) FROM invoices WHERE customer_id = $partner_cid AND status = 'Lunas' AND strftime('%Y-%m', due_date) = '$current_month_str'")->fetchColumn();
+$my_bills_to_isp_paid = $db->query("SELECT COALESCE(SUM(amount - discount), 0) FROM invoices WHERE customer_id = $partner_cid AND status = 'Lunas' AND strftime('%Y-%m', due_date) = '$current_month_str'" . exclude_external_invoices_sql('', ''))->fetchColumn();
 $my_net_profit = $total_paid_val - $my_bills_to_isp_paid;
 $total_potential = $total_unpaid_val + $total_paid_val;
 // --- END LOGIC ---
@@ -559,7 +561,7 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
         $total_paid = floatval($_GET['total'] ?? 0);
         $total_display = 'Rp ' . number_format($total_paid, 0, ',', '.');
         
-        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id")->fetchColumn() ?: 0;
+        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id" . exclude_external_invoices_sql('i', ''))->fetchColumn() ?: 0;
         $tunggakan_display = 'Rp ' . number_format($tunggakan_val, 0, ',', '.');
         $status_wa = ($tunggakan_val > 0) ? "CICILAN / LUNAS SEBAGIAN (Sisa tunggakan: $tunggakan_display)" : "LUNAS SEPENUHNYA";
 

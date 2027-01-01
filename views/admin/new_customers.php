@@ -16,6 +16,7 @@ $partner_list = !empty($partner_ids) ? implode(',', $partner_ids) : '0';
 $scope_where = ($u_role === 'admin' || $u_role === 'collector')
     ? " AND (created_by NOT IN ($partner_list) OR created_by = 0 OR created_by IS NULL) "
     : " AND (created_by = " . $_SESSION['user_id'] . ") ";
+$scope_where .= exclude_external_customers_sql('');
 
 // Filter: Current month only
 $current_month = date('Y-m');

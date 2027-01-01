@@ -21,11 +21,11 @@ $sql = "SELECT c.id, c.name, c.customer_code, c.contact, c.type, c.area, c.packa
         SUM(CASE WHEN julianday(:today) - julianday(i.due_date) BETWEEN 31 AND 60 THEN o.outstanding ELSE 0 END) AS b60,
         SUM(CASE WHEN julianday(:today) - julianday(i.due_date) BETWEEN 61 AND 90 THEN o.outstanding ELSE 0 END) AS b90,
         SUM(CASE WHEN julianday(:today) - julianday(i.due_date) > 90 THEN o.outstanding ELSE 0 END) AS b90p,
-        (SELECT MAX(p.payment_date) FROM payments p JOIN invoices ii ON ii.id = p.invoice_id WHERE ii.customer_id = c.id) AS last_paid
+        (SELECT MAX(p.payment_date) FROM payments p JOIN invoices ii ON ii.id = p.invoice_id WHERE ii.customer_id = c.id" . exclude_external_invoices_sql('ii', '') . ") AS last_paid
     FROM invoices i
     JOIN customers c ON c.id = i.customer_id
     JOIN (SELECT i2.id, (i2.amount - COALESCE(i2.discount,0)) - COALESCE((SELECT SUM(p2.amount) FROM payments p2 WHERE p2.invoice_id = i2.id),0) AS outstanding FROM invoices i2) o ON o.id = i.id
-    WHERE i.tenant_id = :t AND i.status <> 'Lunas' AND o.outstanding > 0 {$sc['c']}";
+    WHERE i.tenant_id = :t AND i.status <> 'Lunas' AND o.outstanding > 0 {$sc['c']}" . exclude_external_invoices_sql('i', 'c');
 $params = [':t' => $tenant_id, ':today' => $today];
 if ($f_type) { $sql .= " AND c.type = :type"; $params[':type'] = $f_type; }
 if ($f_search !== '') { $sql .= " AND (c.name LIKE :q OR c.customer_code LIKE :q OR c.contact LIKE :q OR c.area LIKE :q)"; $params[':q'] = '%' . $f_search . '%'; }

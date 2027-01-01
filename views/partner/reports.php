@@ -20,9 +20,10 @@ $action = $_GET['action'] ?? 'view';
 $sql_date_from = $date_from . ' 00:00:00';
 $sql_date_to = $date_to . ' 23:59:59';
 
-// Scoping: Only customers created by this partner
-$scope_where = " AND c.created_by = $u_id AND c.tenant_id = $tenant_id ";
-$scope_inv = " AND i.tenant_id = $tenant_id ";
+// Scoping: Only customers created by this partner (exclude note/temp & external/quick invoices)
+$scope_where = " AND c.created_by = $u_id AND c.tenant_id = $tenant_id " . exclude_external_customers_sql('c');
+$inv_excl = exclude_external_invoices_sql('i', '');
+$scope_inv = " AND i.tenant_id = $tenant_id " . $inv_excl;
 
 // --- METRICS ---
 
@@ -31,7 +32,7 @@ $q_collected = $db->prepare("
     SELECT SUM(p.amount) FROM payments p
     JOIN invoices i ON p.invoice_id = i.id
     JOIN customers c ON i.customer_id = c.id
-    WHERE p.payment_date BETWEEN ? AND ? $scope_where
+    WHERE p.payment_date BETWEEN ? AND ? $scope_where $inv_excl
 ");
 $q_collected->execute([$sql_date_from, $sql_date_to]);
 $total_collected = $q_collected->fetchColumn() ?: 0;
@@ -40,7 +41,7 @@ $total_collected = $q_collected->fetchColumn() ?: 0;
 $q_piutang = $db->prepare("
     SELECT SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))) FROM invoices i
     JOIN customers c ON i.customer_id = c.id
-    WHERE i.status = 'Belum Lunas' AND i.due_date <= ? $scope_where
+    WHERE i.status = 'Belum Lunas' AND i.due_date <= ? $scope_where $inv_excl
 ");
 $q_piutang->execute([$date_to]);
 $total_piutang = $q_piutang->fetchColumn() ?: 0;
@@ -74,7 +75,7 @@ $sql_report = "
     FROM payments p
     JOIN invoices i ON p.invoice_id = i.id
     JOIN customers c ON i.customer_id = c.id
-    WHERE p.payment_date BETWEEN ? AND ? $scope_where
+    WHERE p.payment_date BETWEEN ? AND ? $scope_where $inv_excl
 
     UNION ALL
 
@@ -88,7 +89,7 @@ $sql_report = "
         i.status
     FROM invoices i
     JOIN customers c ON i.customer_id = c.id
-    WHERE i.due_date BETWEEN ? AND ? AND i.status = 'Belum Lunas' $scope_where
+    WHERE i.due_date BETWEEN ? AND ? AND i.status = 'Belum Lunas' $scope_where $inv_excl
 
     ORDER BY activity_date DESC
 ";
@@ -137,7 +138,7 @@ try {
                 SELECT COALESCE(SUM(MAX(0, i.amount - COALESCE(i.discount, 0))), 0)
                 FROM invoices i
                 JOIN customers c ON i.customer_id = c.id
-                WHERE i.due_date BETWEEN ? AND ? AND c.type = 'customer' $scope_where
+                WHERE i.due_date BETWEEN ? AND ? AND c.type = 'customer' $scope_where $inv_excl
             ");
             $q_billed_rep->execute([$date_from, $date_to]);
             $billed_rep = (float)$q_billed_rep->fetchColumn();

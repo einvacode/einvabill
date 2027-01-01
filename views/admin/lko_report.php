@@ -50,7 +50,6 @@ if (($_GET['action'] ?? '') === 'export_csv') {
     fputcsv($out, ['Total Pelanggan Konsolidasi', $sub['total']]);
     fputcsv($out, ['Pendapatan Retail ISP', round($t['retail_rev'])]);
     fputcsv($out, ['Pendapatan Pelanggan Mitra', round($t['partner_cust_rev'])]);
-    fputcsv($out, ['Pendapatan Invoice Eksternal', round($t['external_rev'])]);
     fputcsv($out, ['Pendapatan POP Tanpa Akun', round($t['unlinked_pop_rev'])]);
     fputcsv($out, ['Eliminasi Tagihan Kolektif Mitra (Anti Double-Count)', round($t['eliminated_pop_rev'])]);
     fputcsv($out, ['TOTAL PENDAPATAN KOTOR KONSOLIDASI', round($t['gross_consolidated'])]);
@@ -60,13 +59,12 @@ if (($_GET['action'] ?? '') === 'export_csv') {
     fputcsv($out, []);
 
     fputcsv($out, ['REKAP BULANAN']);
-    fputcsv($out, ['Bulan', 'Retail ISP', 'Pelanggan Mitra', 'Eksternal', 'POP Tanpa Akun', 'Eliminasi Kolektif', 'Pendapatan Kotor Konsolidasi', 'BHP', 'USO', 'Total PNBP']);
+    fputcsv($out, ['Bulan', 'Retail ISP', 'Pelanggan Mitra', 'POP Tanpa Akun', 'Eliminasi Kolektif', 'Pendapatan Kotor Konsolidasi', 'BHP', 'USO', 'Total PNBP']);
     foreach ($lko['monthly'] as $m) {
         fputcsv($out, [
             $m['label'],
             round($m['retail_rev']),
             round($m['partner_cust_rev']),
-            round($m['external_rev']),
             round($m['unlinked_pop_rev']),
             round($m['eliminated_pop_rev']),
             round($m['gross_consolidated']),
@@ -230,9 +228,8 @@ $export_qs = http_build_query([
     <strong class="text-foreground">Metode Anti Double-Counting:</strong>
     Pendapatan kotor konsolidasi = <strong>Retail ISP</strong> (<?= $rp_lko($t['retail_rev']) ?>)
     + <strong>Pelanggan Mitra</strong> (<?= $rp_lko($t['partner_cust_rev']) ?>)
-    + <strong>Invoice Eksternal</strong> (<?= $rp_lko($t['external_rev']) ?>)
     + <strong>POP Tanpa Akun</strong> (<?= $rp_lko($t['unlinked_pop_rev']) ?>).
-    Pembayaran tagihan kolektif dari mitra yang sudah punya akun login sebesar <strong><?= $rp_lko($t['eliminated_pop_rev']) ?></strong> dieliminasi agar omset tidak terhitung ganda.
+    Pembayaran tagihan kolektif dari mitra yang sudah punya akun login sebesar <strong><?= $rp_lko($t['eliminated_pop_rev']) ?></strong> dieliminasi agar omset tidak terhitung ganda. Invoice eksternal tidak dimasukkan ke pencatatan LKO maupun BHP/USO.
 </div>
 
 <!-- Table 1: Monthly Breakdown -->
@@ -248,7 +245,6 @@ $export_qs = http_build_query([
                     <th class="px-4 py-2.5">Bulan</th>
                     <th class="px-3 py-2.5 text-right">Retail ISP</th>
                     <th class="px-3 py-2.5 text-right">Pelanggan Mitra</th>
-                    <th class="px-3 py-2.5 text-right">Eksternal</th>
                     <th class="px-3 py-2.5 text-right">POP Tanpa Akun</th>
                     <th class="px-3 py-2.5 text-right">Eliminasi</th>
                     <th class="px-3 py-2.5 text-right">Kotor Konsolidasi</th>
@@ -263,7 +259,6 @@ $export_qs = http_build_query([
                     <td class="px-4 py-2.5 font-medium whitespace-nowrap"><?= htmlspecialchars($m['label']) ?></td>
                     <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap"><?= $rp_lko($m['retail_rev']) ?></td>
                     <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap"><?= $rp_lko($m['partner_cust_rev']) ?></td>
-                    <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap"><?= $rp_lko($m['external_rev']) ?></td>
                     <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap"><?= $rp_lko($m['unlinked_pop_rev']) ?></td>
                     <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap text-muted-foreground"><?= $rp_lko($m['eliminated_pop_rev']) ?></td>
                     <td class="px-3 py-2.5 text-right font-bold tabular-nums whitespace-nowrap text-primary"><?= $rp_lko($m['gross_consolidated']) ?></td>
@@ -278,7 +273,6 @@ $export_qs = http_build_query([
                     <td class="px-4 py-3">Total</td>
                     <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap"><?= $rp_lko($t['retail_rev']) ?></td>
                     <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap"><?= $rp_lko($t['partner_cust_rev']) ?></td>
-                    <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap"><?= $rp_lko($t['external_rev']) ?></td>
                     <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap"><?= $rp_lko($t['unlinked_pop_rev']) ?></td>
                     <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap text-muted-foreground"><?= $rp_lko($t['eliminated_pop_rev']) ?></td>
                     <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap text-primary"><?= $rp_lko($t['gross_consolidated']) ?></td>

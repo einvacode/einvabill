@@ -59,7 +59,7 @@ $query = "
     FROM invoices i
     LEFT JOIN payments p ON p.invoice_id = i.id
     LEFT JOIN users u ON p.received_by = u.id
-    WHERE i.customer_id = ? AND i.tenant_id = ?
+    WHERE i.customer_id = ? AND i.tenant_id = ?" . exclude_external_invoices_sql('i', '') . "
     GROUP BY i.id
     ORDER BY i.due_date DESC
     LIMIT 12

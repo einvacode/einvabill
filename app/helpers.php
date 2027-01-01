@@ -375,3 +375,30 @@ if (!function_exists('normalize_payment_datetime')) {
         return $date_str . ' ' . date('H:i:s');
     }
 }
+
+if (!function_exists('exclude_external_customers_sql')) {
+    /**
+     * Canonical SQL predicate excluding standalone/external customer records
+     * (type 'note' or 'temp') from accounting, dashboards, and reports.
+     */
+    function exclude_external_customers_sql(string $cust_alias = 'c'): string {
+        $col = $cust_alias !== '' ? "{$cust_alias}.type" : 'type';
+        return " AND ({$col} IS NULL OR {$col} NOT IN ('note', 'temp')) ";
+    }
+}
+
+if (!function_exists('exclude_external_invoices_sql')) {
+    /**
+     * Canonical SQL predicate excluding external/quick invoices
+     * (created_via IN ('external', 'quick') OR customers.type IN ('note', 'temp'))
+     * from ALL accounting, cash, ledger, KPI, LKO, and reporting queries.
+     */
+    function exclude_external_invoices_sql(string $inv_alias = 'i', string $cust_alias = 'c'): string {
+        $icol = $inv_alias !== '' ? "{$inv_alias}.created_via" : 'created_via';
+        $sql = " AND ({$icol} IS NULL OR {$icol} NOT IN ('external', 'quick')) ";
+        if ($cust_alias !== '') {
+            $sql .= exclude_external_customers_sql($cust_alias);
+        }
+        return $sql;
+    }
+}

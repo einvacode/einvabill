@@ -91,7 +91,7 @@ function partner_omset_metrics(PDO $db, int $tenant_id, int $partner_user_id, st
                 END), 0) AS unpaid_amt
             FROM invoices i
             JOIN customers c ON c.id = i.customer_id
-            WHERE c.created_by = ? AND c.tenant_id = ? AND i.tenant_id = ? AND c.type = 'customer'
+            WHERE c.created_by = ? AND c.tenant_id = ? AND i.tenant_id = ? AND c.type = 'customer'" . exclude_external_invoices_sql('i', 'c') . "
         ";
         $params = [$partner_user_id, $tenant_id, $tenant_id];
         if (!$is_all) {

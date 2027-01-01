@@ -7,7 +7,7 @@ $id = intval($_GET['id'] ?? 0);
 // Customer lookup for the manual-invoice picker (JSON, answered before any output).
 if ($action === 'customer_search') {
     $tenant_id = $_SESSION['tenant_id'] ?? 1;
-    $type = in_array($_GET['type'] ?? '', ['customer', 'partner', 'note', 'temp']) ? $_GET['type'] : 'customer';
+    $type = in_array($_GET['type'] ?? '', ['customer', 'partner']) ? $_GET['type'] : 'customer';
     $q = trim((string)($_GET['q'] ?? ''));
     $scope = ($u_role === 'admin')
         ? " AND (created_by NOT IN (SELECT id FROM users WHERE role = 'partner' AND tenant_id = $tenant_id) OR created_by = 0 OR created_by IS NULL)"
@@ -793,8 +793,8 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
         $collector_where = " AND c.collector_id = " . intval($filter_collector);
     }
     
-    // Exclude admin_manual invoices (separate billing system)
-    $admin_manual_where = " AND (i.created_via IS NULL OR i.created_via NOT IN ('admin_manual', 'quick', 'external')) ";
+    // Exclude admin_manual and external/quick invoices + note/temp customers (separate document system)
+    $admin_manual_where = " AND (i.created_via IS NULL OR i.created_via NOT IN ('admin_manual', 'quick', 'external'))" . exclude_external_customers_sql('c');
     
     // Scoping Logic (Multi-tenancy/Silo)
     $u_id = $_SESSION['user_id'];
@@ -1027,7 +1027,7 @@ if ($action === 'list' && ($_SESSION['user_role'] ?? '') === 'partner') {
             $all_unpaid_data = [];
             if(!empty($cust_ids)) {
                 $ids_str = implode(',', $cust_ids);
-                $unpaid_list = $db->query("SELECT id, customer_id, MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0)) as amount FROM invoices WHERE status = 'Belum Lunas' AND customer_id IN ($ids_str)")->fetchAll();
+                $unpaid_list = $db->query("SELECT id, customer_id, MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0)) as amount FROM invoices WHERE status = 'Belum Lunas' AND customer_id IN ($ids_str)" . exclude_external_invoices_sql('', ''))->fetchAll();
                 foreach($unpaid_list as $up) $all_unpaid_data[$up['customer_id']][] = $up;
             }
             

@@ -29,16 +29,18 @@ function finance_statements(PDO $db, int $tenant_id, string $date_from, string $
     $open_dt = $opening_date ? $opening_date . ' 00:00:00' : '1970-01-01 00:00:00';
     $open_d  = $opening_date ?: '1970-01-01';
 
+    $ext_excl = exclude_external_invoices_sql('i', 'c');
+
     // --- Pendapatan usaha (kas diterima dalam periode) ---
     $q = $db->prepare("SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN invoices i ON p.invoice_id = i.id JOIN customers c ON i.customer_id = c.id
-        WHERE p.payment_date BETWEEN ? AND ? $scope_ext $scope_where");
+        WHERE p.payment_date BETWEEN ? AND ? $scope_ext $scope_where $ext_excl");
     $q->execute([$from_dt, $to_dt]);
     $revenue = (float)$q->fetchColumn();
 
-    // Pendapatan per jenis pelanggan (informasi)
-    $q = $db->prepare("SELECT CASE WHEN c.type = 'partner' THEN 'Tagihan kolektif mitra (POP)' WHEN c.type IN ('note','temp') OR i.created_via = 'external' THEN 'Invoice eksternal' ELSE 'Langganan pelanggan' END AS jenis, COALESCE(SUM(p.amount),0) AS total
+    // Pendapatan per jenis pelanggan (informasi; invoice eksternal selalu dikecualikan)
+    $q = $db->prepare("SELECT CASE WHEN c.type = 'partner' THEN 'Tagihan kolektif mitra (POP)' ELSE 'Langganan pelanggan' END AS jenis, COALESCE(SUM(p.amount),0) AS total
         FROM payments p JOIN invoices i ON p.invoice_id = i.id JOIN customers c ON i.customer_id = c.id
-        WHERE p.payment_date BETWEEN ? AND ? $scope_ext $scope_where GROUP BY jenis ORDER BY total DESC");
+        WHERE p.payment_date BETWEEN ? AND ? $scope_ext $scope_where $ext_excl GROUP BY jenis ORDER BY total DESC");
     $q->execute([$from_dt, $to_dt]);
     $revenue_lines = $q->fetchAll(PDO::FETCH_ASSOC);
 
@@ -77,7 +79,7 @@ function finance_statements(PDO $db, int $tenant_id, string $date_from, string $
 
     // --- Posisi keuangan per tanggal akhir periode ---
     $q = $db->prepare("SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN invoices i ON p.invoice_id = i.id JOIN customers c ON i.customer_id = c.id
-        WHERE p.payment_date BETWEEN ? AND ? $scope_ext $scope_where");
+        WHERE p.payment_date BETWEEN ? AND ? $scope_ext $scope_where $ext_excl");
     $q->execute([$open_dt, $to_dt]);
     $cash_in_all = (float)$q->fetchColumn();
     $q = $db->prepare("SELECT COALESCE(SUM(e.amount),0) FROM expenses e WHERE e.tenant_id = ? AND e.date BETWEEN ? AND ? $esc");
@@ -92,7 +94,7 @@ function finance_statements(PDO $db, int $tenant_id, string $date_from, string $
     // Piutang usaha: tagihan belum lunas yang sudah jatuh tempo per tanggal neraca, dikurangi pembayaran sebagian
     $q = $db->prepare("SELECT COALESCE(SUM((i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id AND p.payment_date <= ?),0)),0)
         FROM invoices i JOIN customers c ON i.customer_id = c.id
-        WHERE i.status <> 'Lunas' AND i.due_date <= ? $scope_ext $scope_where");
+        WHERE i.status <> 'Lunas' AND i.due_date <= ? $scope_ext $scope_where $ext_excl");
     $q->execute([$to_dt, $date_to]);
     $receivables = max(0, (float)$q->fetchColumn());
 

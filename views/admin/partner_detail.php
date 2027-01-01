@@ -33,9 +33,9 @@ $sql = "SELECT c.id, c.name, c.customer_code, c.package_name, c.monthly_fee, c.c
         SUM(CASE WHEN i.status <> 'Lunas' THEN 1 ELSE 0 END) AS unpaid_n,
         MAX((SELECT MAX(p.payment_date) FROM payments p WHERE p.invoice_id = i.id)) AS last_paid,
         MIN(CASE WHEN i.status <> 'Lunas' THEN i.due_date END) AS oldest_due,
-        (SELECT COALESCE(SUM(MAX(0, (x.amount - COALESCE(x.discount,0)) - COALESCE((SELECT SUM(p2.amount) FROM payments p2 WHERE p2.invoice_id = x.id), 0))), 0) FROM invoices x WHERE x.customer_id = c.id AND x.status <> 'Lunas') AS arrears_all
+        (SELECT COALESCE(SUM(MAX(0, (x.amount - COALESCE(x.discount,0)) - COALESCE((SELECT SUM(p2.amount) FROM payments p2 WHERE p2.invoice_id = x.id), 0))), 0) FROM invoices x WHERE x.customer_id = c.id AND x.status <> 'Lunas'" . exclude_external_invoices_sql('x', '') . ") AS arrears_all
     FROM customers c
-    LEFT JOIN invoices i ON i.customer_id = c.id AND i.tenant_id = :tenant $period_sql
+    LEFT JOIN invoices i ON i.customer_id = c.id AND i.tenant_id = :tenant $period_sql" . exclude_external_invoices_sql('i', '') . "
     WHERE c.created_by = :uid AND c.tenant_id = :tenant AND c.type = 'customer'";
 $params = [':uid' => $pid, ':tenant' => $tenant_id];
 if ($period !== 'all') $params[':period'] = $period;
@@ -65,7 +65,7 @@ if (!empty($partner['customer_id'])) {
     $sql = "SELECT i.id, i.amount, COALESCE(i.discount,0) AS discount, i.due_date, i.status, i.created_at,
             COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0) AS paid_amt,
             (SELECT MAX(p.payment_date) FROM payments p WHERE p.invoice_id = i.id) AS paid_at
-        FROM invoices i WHERE i.customer_id = :cid AND i.tenant_id = :tenant $period_sql ORDER BY i.due_date DESC LIMIT 24";
+        FROM invoices i WHERE i.customer_id = :cid AND i.tenant_id = :tenant $period_sql" . exclude_external_invoices_sql('i', '') . " ORDER BY i.due_date DESC LIMIT 24";
     $params = [':cid' => $partner['customer_id'], ':tenant' => $tenant_id];
     if ($period !== 'all') $params[':period'] = $period;
     $st = $db->prepare($sql); $st->execute($params);

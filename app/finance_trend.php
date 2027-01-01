@@ -39,7 +39,7 @@ function finance_trend(PDO $db, int $tenant_id, int $months = 6): array {
 
     $rev = $map("SELECT substr(p.payment_date,1,7) AS ym, COALESCE(SUM(p.amount),0) AS v
         FROM payments p JOIN invoices i ON i.id = p.invoice_id JOIN customers c ON c.id = i.customer_id
-        WHERE p.tenant_id = :t AND p.payment_date >= :from AND p.payment_date < :to {$sc['c']} GROUP BY ym");
+        WHERE p.tenant_id = :t AND p.payment_date >= :from AND p.payment_date < :to {$sc['c']} " . exclude_external_invoices_sql('i', 'c') . " GROUP BY ym");
     $exp = $map("SELECT substr(e.date,1,7) AS ym, COALESCE(SUM(e.amount),0) AS v
         FROM expenses e WHERE e.tenant_id = :t AND e.date >= :from AND e.date < :to {$sc['e']} GROUP BY ym");
     $new = $map("SELECT substr(c.registration_date,1,7) AS ym, COUNT(*) AS v
@@ -50,7 +50,7 @@ function finance_trend(PDO $db, int $tenant_id, int $months = 6): array {
             COALESCE(SUM(CASE WHEN i.status = 'Lunas' THEN i.amount - COALESCE(i.discount,0) ELSE COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id),0) END),0) AS paid,
             COALESCE(SUM(CASE WHEN i.status = 'Lunas' THEN 1 ELSE 0 END),0) AS paid_n
         FROM invoices i JOIN customers c ON c.id = i.customer_id
-        WHERE i.tenant_id = :t AND i.due_date >= :from AND i.due_date < :to {$sc['c']} GROUP BY ym");
+        WHERE i.tenant_id = :t AND i.due_date >= :from AND i.due_date < :to {$sc['c']} " . exclude_external_invoices_sql('i', 'c') . " GROUP BY ym");
 
     $out = [];
     foreach ($yms as $ym) {
@@ -91,7 +91,7 @@ function finance_month_summary_text(PDO $db, int $tenant_id, string $ym, array $
         $sc = cash_company_scope($db, $tenant_id);
         $q = $db->prepare("SELECT COALESCE(SUM(o),0), COALESCE(SUM(CASE WHEN julianday('now') - julianday(due) > 60 THEN o ELSE 0 END),0) FROM (
             SELECT i.due_date AS due, (i.amount - COALESCE(i.discount,0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id),0) AS o
-            FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.tenant_id = ? AND i.status <> 'Lunas' {$sc['c']})");
+            FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.tenant_id = ? AND i.status <> 'Lunas' {$sc['c']} " . exclude_external_invoices_sql('i', 'c') . ")");
         $q->execute([$tenant_id]); [$receivable, $over60] = $q->fetch(PDO::FETCH_NUM);
     } catch (Exception $e) {}
     $cash = function_exists('cash_total_balance') ? cash_total_balance($db, $tenant_id) : 0;

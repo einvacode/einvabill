@@ -96,6 +96,8 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
     }
 
     // Fetch revenue rows in the selected year according to basis ('billed' = lunas + belum lunas; 'paid' = cash collected)
+    // Invoice eksternal & pelanggan note/temp selalu dikecualikan dari LKO Komdigi & BHP/USO.
+    $ext_excl = exclude_external_invoices_sql('i', 'c');
     $year_prefix = sprintf('%04d-%%', $year);
     if ($basis === 'billed') {
         $st_rev = $db->prepare("
@@ -104,7 +106,7 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
                    c.id AS cust_id, c.type AS cust_type, c.created_by AS cust_owner
             FROM invoices i
             JOIN customers c ON c.id = i.customer_id
-            WHERE i.tenant_id = ? AND i.due_date LIKE ?
+            WHERE i.tenant_id = ? AND i.due_date LIKE ? {$ext_excl}
         ");
     } else {
         $st_rev = $db->prepare("
@@ -113,7 +115,7 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
             FROM payments p
             JOIN invoices i ON i.id = p.invoice_id
             JOIN customers c ON c.id = i.customer_id
-            WHERE i.tenant_id = ? AND p.payment_date LIKE ?
+            WHERE i.tenant_id = ? AND p.payment_date LIKE ? {$ext_excl}
         ");
     }
     $st_rev->execute([$tenant_id, $year_prefix]);
@@ -132,6 +134,9 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
         $cust_owner = (int)($row['cust_owner'] ?? 0);
         $created_via = (string)($row['created_via'] ?? '');
 
+        if ($cust_type === 'note' || $cust_type === 'temp' || in_array($created_via, ['external', 'quick'], true)) {
+            continue;
+        }
         if ($cust_type === 'partner') {
             $pop_rev_by_cid[$cust_id] = ($pop_rev_by_cid[$cust_id] ?? 0.0) + $amt;
             if (isset($linked_pop_map[$cust_id])) {
@@ -141,8 +146,6 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
                 // Offline/unlinked POP: keep revenue in consolidated gross so nothing is lost.
                 $monthly[$ym]['unlinked_pop_rev'] += $amt;
             }
-        } elseif ($cust_type === 'note' || $cust_type === 'temp' || $created_via === 'external') {
-            $monthly[$ym]['external_rev'] += $amt;
         } elseif ($cust_owner > 0 && isset($partner_user_ids[$cust_owner])) {
             $monthly[$ym]['partner_cust_rev'] += $amt;
             $partner_rev_by_owner[$cust_owner] = ($partner_rev_by_owner[$cust_owner] ?? 0.0) + $amt;
@@ -164,7 +167,7 @@ function lko_build_report(PDO $db, int $tenant_id, int $year, string $month = 'a
     ];
 
     foreach ($monthly as &$m) {
-        $m['gross_consolidated'] = round($m['retail_rev'] + $m['partner_cust_rev'] + $m['external_rev'] + $m['unlinked_pop_rev'], 2);
+        $m['gross_consolidated'] = round($m['retail_rev'] + $m['partner_cust_rev'] + $m['unlinked_pop_rev'], 2);
         $m['bhp_due'] = round($m['gross_consolidated'] * ($bhp_rate / 100.0));
         $m['uso_due'] = round($m['gross_consolidated'] * ($uso_rate / 100.0));
         $m['pnbp_total'] = $m['bhp_due'] + $m['uso_due'];

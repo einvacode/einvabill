@@ -72,8 +72,8 @@ if ($u_role === 'admin' || $u_role === 'collector') {
     $scope_where .= " AND c.created_by = $u_id ";
 }
 
-// For admin include external/temporary invoices; for partners/collectors only their own customers
-$scope_with_external = " AND i.tenant_id = $tenant_id ";
+// Exclude external/quick invoices and note/temp customers from all financial reports & statements
+$scope_with_external = " AND i.tenant_id = $tenant_id " . exclude_external_invoices_sql('i', 'c');
 
 $exp_scope = " AND tenant_id = $tenant_id ";
 if ($u_role === 'partner') {
@@ -138,12 +138,12 @@ if ($u_role === 'admin') {
         SELECT SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))) as total
         FROM invoices i
         JOIN customers c ON i.customer_id = c.id
-        WHERE ( (i.due_date BETWEEN ? AND ?) OR ((i.created_via IS NOT NULL AND i.created_via <> '') AND (i.created_at BETWEEN ? AND ?)) ) 
+        WHERE i.due_date BETWEEN ? AND ?
         AND i.status = 'Belum Lunas'
         $scope_with_external
         $scope_where
     ");
-    $q_belum_bayar->execute([$date_from, $date_to, $sql_date_from, $sql_date_to]);
+    $q_belum_bayar->execute([$date_from, $date_to]);
     $belum_bayar = $q_belum_bayar->fetchColumn() ?: 0;
 
     // 4. Tertunggak Lama (Total Piutang Berjalan, dikurangi cicilan yang sudah masuk)
@@ -167,6 +167,7 @@ if ($u_role === 'admin') {
             JOIN payments p ON i.id = p.invoice_id
             JOIN customers c ON i.customer_id = c.id
             WHERE p.payment_date BETWEEN ? AND ?
+            $scope_with_external
             $scope_where
     ";
     $params_discount = [$sql_date_from, $sql_date_to];
@@ -219,11 +220,11 @@ $total_expenses = $q_expenses->fetchColumn() ?: 0;
             WHERE p.payment_date BETWEEN ? AND ? $scope_with_external $scope_where " . (($filter_user !== 'all' && $u_role === 'admin') ? " AND p.received_by = ?" : "") . "
             UNION ALL
             SELECT 1 FROM invoices i JOIN customers c ON i.customer_id = c.id 
-            WHERE ( (i.due_date BETWEEN ? AND ?) OR ((i.created_via IS NOT NULL AND i.created_via <> '') AND (i.created_at BETWEEN ? AND ?)) )
+            WHERE i.due_date BETWEEN ? AND ?
             AND i.status = 'Belum Lunas' $scope_with_external $scope_where
         ) AS total
     ";
-    $params_count = array_merge([$sql_date_from, $sql_date_to], (($filter_user !== 'all' && $u_role === 'admin') ? [$filter_user] : []), [$date_from, $date_to, $sql_date_from, $sql_date_to]);
+    $params_count = array_merge([$sql_date_from, $sql_date_to], (($filter_user !== 'all' && $u_role === 'admin') ? [$filter_user] : []), [$date_from, $date_to]);
     $total_rows = $db->prepare($sql_count);
     $total_rows->execute($params_count);
     $total_count = $total_rows->fetchColumn() ?: 0;
@@ -251,7 +252,7 @@ $total_expenses = $q_expenses->fetchColumn() ?: 0;
             'Belum Lunas' as status
         FROM invoices i
         JOIN customers c ON i.customer_id = c.id
-        WHERE ( (i.due_date BETWEEN ? AND ?) OR ((i.created_via IS NOT NULL AND i.created_via <> '') AND (i.created_at BETWEEN ? AND ?)) ) 
+        WHERE i.due_date BETWEEN ? AND ?
         AND i.status = 'Belum Lunas'
         $scope_with_external
         $scope_where
@@ -265,9 +266,7 @@ $total_expenses = $q_expenses->fetchColumn() ?: 0;
         $sql_date_to
     ], (($filter_user !== 'all' && $u_role === 'admin') ? [$filter_user] : []), [
         $date_from,
-        $date_to,
-        $sql_date_from,
-        $sql_date_to
+        $date_to
     ]);
 $q_table = $db->prepare($sql_table);
 $q_table->execute($params_final);

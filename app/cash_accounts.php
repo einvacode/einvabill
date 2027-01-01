@@ -69,7 +69,7 @@ function cash_company_scope(PDO $db, int $tenant_id): array {
         $ids = $db->query("SELECT id FROM users WHERE role = 'partner' AND tenant_id = $tenant_id")->fetchAll(PDO::FETCH_COLUMN);
         $list = $ids ? implode(',', array_map('intval', $ids)) : '0';
         $cache[$tenant_id] = [
-            'c' => " AND (c.created_by NOT IN ($list) OR c.created_by = 0 OR c.created_by IS NULL)",
+            'c' => " AND (c.created_by NOT IN ($list) OR c.created_by = 0 OR c.created_by IS NULL)" . exclude_external_customers_sql('c'),
             'e' => " AND (e.created_by NOT IN ($list) OR e.created_by = 0 OR e.created_by IS NULL)",
         ];
     }
@@ -146,7 +146,7 @@ function cash_accounts_with_balances(PDO $db, int $tenant_id, ?string $as_of = n
     };
     $in_payments = $group("SELECT $pacc AS acc, SUM(p.amount) FROM payments p
         JOIN invoices i ON i.id = p.invoice_id JOIN customers c ON c.id = i.customer_id
-        WHERE p.tenant_id = :t AND p.payment_date <= :to_dt {$sc['c']} GROUP BY acc", [':t' => $tenant_id, ':to_dt' => $to_dt]);
+        WHERE p.tenant_id = :t AND p.payment_date <= :to_dt {$sc['c']} " . exclude_external_invoices_sql('i', 'c') . " GROUP BY acc", [':t' => $tenant_id, ':to_dt' => $to_dt]);
     $out_expenses = $group("SELECT COALESCE(e.account_id, :def) AS acc, SUM(e.amount) FROM expenses e
         WHERE e.tenant_id = :t AND e.date <= :to_d {$sc['e']} GROUP BY acc", [':t' => $tenant_id, ':to_d' => $as_of, ':def' => $def]);
     $in_transfers = $group("SELECT x.to_account_id AS acc, SUM(x.amount) FROM cash_transfers x
@@ -251,7 +251,7 @@ function cash_ledger(PDO $db, int $tenant_id, string $date_from, string $date_to
     $def = cash_default_account_id($db, $tenant_id);
     $pacc = cash_payment_account_sql($tenant_id, $def);
     $sc = cash_company_scope($db, $tenant_id);
-    $acc_p = ($account_id ? " AND $pacc = :acc" : '') . $sc['c'];
+    $acc_p = ($account_id ? " AND $pacc = :acc" : '') . $sc['c'] . exclude_external_invoices_sql('i', 'c');
     $acc_e = ($account_id ? " AND COALESCE(e.account_id, $def) = :acc" : '') . $sc['e'];
     $acc_x = $account_id ? " AND (x.from_account_id = :acc OR x.to_account_id = :acc)" : '';
     $sql = "SELECT * FROM (

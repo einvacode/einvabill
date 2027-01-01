@@ -87,7 +87,7 @@ $tab_idle = 'cursor-pointer rounded-sm border-0 bg-transparent px-3 py-1.5 text-
     <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
             <h2 class="m-0 text-xl font-bold sm:text-2xl">Invoice eksternal</h2>
-            <p class="m-0 mt-1 text-sm text-muted-foreground">Tagihan untuk perusahaan, instansi, atau perorangan di luar pelanggan berlangganan.</p>
+            <p class="m-0 mt-1 text-sm text-muted-foreground">Tagihan mandiri untuk perusahaan, instansi, atau perorangan di luar pelanggan berlangganan. Data invoice eksternal tidak masuk ke pencatatan kas, laporan keuangan, piutang, LKO, maupun KPI.</p>
         </div>
     </div>
 

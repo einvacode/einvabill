@@ -22,7 +22,10 @@ $c_scope = " AND i.tenant_id = $tenant_id " . $c_scope;
 
 // --- CONSOLIDATED STATS ENGINE ---
 function get_dashboard_stats($db, $scope_where, $c_scope) {
-    // 1. Customer & Revenue Stats
+    $cust_excl = exclude_external_customers_sql('');
+    $inv_excl = exclude_external_invoices_sql('i', 'c');
+
+    // 1. Customer & Revenue Stats (invoice eksternal & pelanggan note/temp dikecualikan)
     $cust_stats = $db->query("
         SELECT
             SUM(CASE WHEN type='customer' THEN 1 ELSE 0 END) as retail_count,
@@ -31,7 +34,7 @@ function get_dashboard_stats($db, $scope_where, $c_scope) {
             SUM(CASE WHEN type='partner' THEN monthly_fee ELSE 0 END) as mitra_est,
             SUM(CASE WHEN strftime('%Y-%m', registration_date) = strftime('%Y-%m', 'now') THEN 1 ELSE 0 END) as baru_count
         FROM customers
-        WHERE 1=1 $scope_where
+        WHERE 1=1 $scope_where $cust_excl
     ")->fetch();
 
     // 2. Unpaid (Piutang) Stats (net of partial payments / cicilan)
@@ -43,7 +46,7 @@ function get_dashboard_stats($db, $scope_where, $c_scope) {
             COUNT(DISTINCT CASE WHEN c.type='partner' THEN i.customer_id ELSE NULL END) as piutang_m_c
         FROM invoices i
         JOIN customers c ON i.customer_id = c.id
-        WHERE i.status='Belum Lunas' $c_scope
+        WHERE i.status='Belum Lunas' $c_scope $inv_excl
     ")->fetch();
 
     // 3. Collection (Koleksi) & Cash Flow Stats
@@ -56,14 +59,10 @@ function get_dashboard_stats($db, $scope_where, $c_scope) {
         FROM payments p
         JOIN invoices i ON p.invoice_id = i.id
         JOIN customers c ON i.customer_id = c.id
-        WHERE 1=1 $c_scope
+        WHERE 1=1 $c_scope $inv_excl
     ")->fetch();
 
-    // 4. External Invoices (created via external integrations or quick temp customers)
-    $tenant_id = $_SESSION['tenant_id'] ?? 1;
-    $external_stats = $db->query("SELECT COUNT(*) as ext_count, COALESCE(SUM(i.amount - i.discount),0) as ext_total FROM invoices i JOIN customers c ON i.customer_id = c.id WHERE i.tenant_id = $tenant_id AND (i.created_via = 'external' OR c.type IN ('note','temp')) $c_scope")->fetch();
-
-    return array_merge($cust_stats, $unpaid_stats, $cash_stats, $external_stats ?? []);
+    return array_merge($cust_stats ?: [], $unpaid_stats ?: [], $cash_stats ?: []);
 }
 
 function rp($n): string { return 'Rp ' . number_format((float) ($n ?: 0), 0, ',', '.'); }
@@ -87,8 +86,6 @@ if (isset($_GET['ajax']) && $_GET['ajax'] === 'stats') {
         'cash_all'     => rp($cash_m_total),
         'cash_pct'     => $cash_pct,
         'est_total'    => rp($est_m_total),
-        'ext_count'    => intval($s['ext_count'] ?? 0),
-        'ext_total'    => rp($s['ext_total'] ?? 0),
         // Kept for older callers
         'piutang_r'    => rp($s['piutang_r']), 'piutang_r_c' => number_format($s['piutang_r_c'] ?: 0),
         'piutang_m'    => rp($s['piutang_m']), 'piutang_m_c' => number_format($s['piutang_m_c'] ?: 0),
@@ -131,7 +128,7 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
         $months_paid = intval($_GET['months'] ?? 1);
         $total_paid = floatval($_GET['total'] ?? 0);
         $total_display = 'Rp ' . number_format($total_paid, 0, ',', '.');
-        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id")->fetchColumn() ?: 0;
+        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id" . exclude_external_invoices_sql('i', ''))->fetchColumn() ?: 0;
         $tunggakan_display = 'Rp ' . number_format($tunggakan_val, 0, ',', '.');
         $portal_link = $base_url . "/index.php?page=customer_portal&code=" . ($success_data['customer_code'] ?: $success_data['id']);
         $receipt_msg = str_replace(
@@ -147,7 +144,7 @@ $late_summary = $db->query("
     SELECT c.id as cust_id, c.name, c.contact, COUNT(i.id) as months_owed,
            SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))) as total_debt
     FROM invoices i JOIN customers c ON i.customer_id = c.id
-    WHERE i.status = 'Belum Lunas' $c_scope
+    WHERE i.status = 'Belum Lunas' $c_scope " . exclude_external_invoices_sql('i', 'c') . "
     GROUP BY c.id ORDER BY months_owed DESC, total_debt DESC LIMIT 5
 ")->fetchAll();
 
@@ -155,7 +152,7 @@ $latest = $db->query("
     SELECT p.*, c.name as customer_name, u.name as receiver_name
     FROM payments p JOIN invoices i ON p.invoice_id = i.id JOIN customers c ON i.customer_id = c.id
     LEFT JOIN users u ON p.received_by = u.id
-    WHERE 1=1 $c_scope ORDER BY p.payment_date DESC LIMIT 10
+    WHERE 1=1 $c_scope " . exclude_external_invoices_sql('i', 'c') . " ORDER BY p.payment_date DESC LIMIT 10
 ")->fetchAll();
 
 $cash_tile = null;
@@ -318,7 +315,7 @@ try {
     </a>
 
     <!-- Total Pelanggan Retail Tile -->
-    <a href="index.php?page=admin_customers&filter_type=customer" class="bento-card bento-card-link col-span-1 md:col-span-2 xl:col-span-2 p-4 justify-between gap-2.5">
+    <a href="index.php?page=admin_customers&filter_type=customer" class="bento-card bento-card-link col-span-1 md:col-span-3 xl:col-span-4 p-4 justify-between gap-2.5">
         <div class="flex items-center justify-between gap-2">
             <span class="min-w-0 text-xs font-semibold text-muted-foreground">Pelanggan</span>
             <span class="bento-icon bg-primary-soft text-primary"><i class="fas fa-users"></i></span>
@@ -328,23 +325,13 @@ try {
     </a>
 
     <!-- Total Mitra Tile -->
-    <a href="index.php?page=admin_customers&filter_type=partner" class="bento-card bento-card-link col-span-1 md:col-span-2 xl:col-span-2 p-4 justify-between gap-2.5">
+    <a href="index.php?page=admin_customers&filter_type=partner" class="bento-card bento-card-link col-span-1 md:col-span-3 xl:col-span-3 p-4 justify-between gap-2.5">
         <div class="flex items-center justify-between gap-2">
             <span class="min-w-0 text-xs font-semibold text-muted-foreground">Mitra</span>
             <span class="bento-icon bg-accent-soft text-accent-ink"><i class="fas fa-handshake"></i></span>
         </div>
         <div id="stat-mitra-count" class="bento-value-md text-foreground"><?= number_format($total_partners, 0) ?></div>
         <div id="stat-mitra-est" class="text-[11px] leading-snug text-muted-foreground">Estimasi <?= rp($est_revenue_part) ?> / bulan</div>
-    </a>
-
-    <!-- Invoice Eksternal Tile -->
-    <a href="index.php?page=admin_invoices" class="bento-card bento-card-link col-span-1 md:col-span-2 xl:col-span-3 p-4 justify-between gap-2.5">
-        <div class="flex items-center justify-between gap-2">
-            <span class="min-w-0 text-xs font-semibold text-muted-foreground">Invoice eksternal</span>
-            <span class="bento-icon bg-muted text-muted-foreground"><i class="fas fa-file-export"></i></span>
-        </div>
-        <div id="stat-inv-external" class="bento-value-md text-foreground"><?= rp($s['ext_total'] ?? 0) ?></div>
-        <div id="stat-ext-count" class="text-[11px] leading-snug text-muted-foreground"><?= number_format($s['ext_count'] ?? 0) ?> invoice</div>
     </a>
 
 </div>
@@ -625,8 +612,6 @@ async function updateDashboardStats() {
         updateEl('stat-piutang-c', data.piutang_c + ' pelanggan menunggak');
         updateEl('stat-koleksi-all', data.koleksi_all);
         updateEl('stat-cash-all', data.cash_all);
-        updateEl('stat-inv-external', data.ext_total);
-        updateEl('stat-ext-count', data.ext_count + ' invoice');
         if (typeof data.cash_pct !== 'undefined') {
             const bar = document.getElementById('stat-cash-bar');
             if (bar) bar.style.width = data.cash_pct + '%';

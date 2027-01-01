@@ -23,6 +23,7 @@ $query_wa = "
     WHERE i.status = 'Belum Lunas' 
       AND i.due_date <= date('now', '+3 days') 
       AND (i.created_via IS NULL OR i.created_via NOT IN ('admin_manual', 'quick', 'external'))
+      " . exclude_external_customers_sql('c') . "
       $scope_where
       $area_filter
     GROUP BY c.id
@@ -52,7 +53,7 @@ $cust_ids = array_filter(array_unique(array_column($targets, 'cust_id')));
 $all_unpaid_totals = [];
 if(!empty($cust_ids)) {
     $ids_str = implode(',', $cust_ids);
-    $unpaid_list = $db->query("SELECT customer_id, SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0))) as total FROM invoices WHERE status = 'Belum Lunas' AND customer_id IN ($ids_str) GROUP BY customer_id")->fetchAll();
+    $unpaid_list = $db->query("SELECT customer_id, SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0))) as total FROM invoices WHERE status = 'Belum Lunas' AND customer_id IN ($ids_str)" . exclude_external_invoices_sql('', '') . " GROUP BY customer_id")->fetchAll();
     foreach($unpaid_list as $up) $all_unpaid_totals[$up['customer_id']] = $up['total'];
 }
 

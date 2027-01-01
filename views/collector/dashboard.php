@@ -14,7 +14,8 @@ $filter_area = $_GET['filter_area'] ?? $collector_area_val;
 $areas = $db->query("SELECT * FROM areas WHERE tenant_id = $tenant_id ORDER BY name ASC")->fetchAll();
 
 // Base filter: ALWAYS restricted to assigned collector ID as requested by user
-$base_scope = " AND c.collector_id = " . intval($collector_id) . " AND c.tenant_id = $tenant_id ";
+$base_scope = " AND c.collector_id = " . intval($collector_id) . " AND c.tenant_id = $tenant_id " . exclude_external_customers_sql('c');
+$inv_excl = exclude_external_invoices_sql('i', '');
 
 if (!empty($filter_area)) {
     $area_filter = $base_scope . " AND c.area = " . $db->quote($filter_area);
@@ -66,7 +67,7 @@ $unpaid_customers_count = $db->query("
     SELECT COUNT(DISTINCT customer_id) FROM invoices i 
     JOIN customers c ON i.customer_id = c.id 
     WHERE i.status = 'Belum Lunas' 
-    $area_filter $billing_where $where_search_tugas
+    $area_filter $billing_where $where_search_tugas $inv_excl
 ")->fetchColumn();
 
 // Keep original unpaid_count (total invoices) for the badge
@@ -74,14 +75,14 @@ $unpaid_count = $db->query("
     SELECT COUNT(*) FROM invoices i 
     JOIN customers c ON i.customer_id = c.id 
     WHERE i.status = 'Belum Lunas' 
-    $area_filter $billing_where $where_search_tugas
+    $area_filter $billing_where $where_search_tugas $inv_excl
 ")->fetchColumn();
 
 $unpaid_total = $db->query("
     SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i 
     JOIN customers c ON i.customer_id = c.id 
     WHERE i.status = 'Belum Lunas' 
-    $area_filter $billing_where $where_search_tugas
+    $area_filter $billing_where $where_search_tugas $inv_excl
 ")->fetchColumn();
 
 // Total pembayaran masuk dalam periode yang dipilih (termasuk cicilan)
@@ -90,7 +91,7 @@ $paid_count_range = $db->query("
     JOIN customers c ON i.customer_id = c.id 
     JOIN payments p ON p.invoice_id = i.id
     WHERE p.payment_date BETWEEN '$sql_date_from' AND '$sql_date_to'
-    $area_filter $billing_where
+    $area_filter $billing_where $inv_excl
 ")->fetchColumn() ?: 0;
 
 $paid_total_range = $db->query("
@@ -98,7 +99,7 @@ $paid_total_range = $db->query("
     JOIN invoices i ON p.invoice_id = i.id
     JOIN customers c ON i.customer_id = c.id 
     WHERE p.payment_date BETWEEN '$sql_date_from' AND '$sql_date_to'
-    $area_filter $billing_where
+    $area_filter $billing_where $inv_excl
 ")->fetchColumn() ?: 0;
 
 // Pelanggan Baru dalam periode ini
@@ -150,7 +151,7 @@ $query = "
         MIN(i.id) as oldest_invoice_id
     FROM invoices i 
     JOIN customers c ON i.customer_id = c.id 
-    WHERE i.status = 'Belum Lunas' $area_filter $billing_where $where_search_tugas
+    WHERE i.status = 'Belum Lunas' $area_filter $billing_where $where_search_tugas $inv_excl
     GROUP BY c.id
     ORDER BY oldest_due_date ASC
     LIMIT $items_per_page OFFSET $off_tugas
@@ -160,13 +161,13 @@ $unpaid_invoices = $db->query($query)->fetchAll();
 // Recent Paid List (Respect Date Range now, including partial installment payments)
 $recent_paid = $db->query("
     SELECT i.*, c.name, c.contact, c.customer_code, c.package_name, p.id as payment_id, p.payment_date, p.amount as paid_amount, u.name as admin_name,
-    (SELECT COALESCE(SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p2.amount) FROM payments p2 WHERE p2.invoice_id = invoices.id), 0))), 0) FROM invoices WHERE customer_id = i.customer_id AND status = 'Belum Lunas') as total_tunggakan
+    (SELECT COALESCE(SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p2.amount) FROM payments p2 WHERE p2.invoice_id = invoices.id), 0))), 0) FROM invoices WHERE customer_id = i.customer_id AND status = 'Belum Lunas'" . exclude_external_invoices_sql('', '') . ") as total_tunggakan
     FROM invoices i 
     JOIN customers c ON i.customer_id = c.id 
     JOIN payments p ON p.invoice_id = i.id
     LEFT JOIN users u ON p.received_by = u.id
     WHERE p.payment_date BETWEEN '$sql_date_from' AND '$sql_date_to'
-    $area_filter $billing_where
+    $area_filter $billing_where $inv_excl
     ORDER BY p.id DESC
     LIMIT 100
 ")->fetchAll();
@@ -201,7 +202,7 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'bulk_paid' && isset($_GET['cust_id'
         $total_paid = floatval($_GET['total'] ?? 0);
         $total_display = 'Rp ' . number_format($total_paid, 0, ',', '.');
         
-        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id")->fetchColumn() ?: 0;
+        $tunggakan_val = $db->query("SELECT COALESCE(SUM(MAX(0, (i.amount - COALESCE(i.discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0))), 0) FROM invoices i WHERE i.customer_id = $sid AND i.status = 'Belum Lunas' AND i.tenant_id = $tenant_id $inv_excl")->fetchColumn() ?: 0;
         $tunggakan_display = 'Rp ' . number_format($tunggakan_val, 0, ',', '.');
         $status_wa = ($tunggakan_val > 0) ? "CICILAN / LUNAS SEBAGIAN (Sisa tunggakan: $tunggakan_display)" : "LUNAS SEPENUHNYA";
         
@@ -391,9 +392,9 @@ if (isset($_GET['action']) && $_GET['action'] === 'update_profile' && $_SERVER['
 $filter_status = $_GET['filter_status'] ?? 'all';
 $status_filter_sql = "";
 if ($filter_status === 'unpaid') {
-    $status_filter_sql = " AND EXISTS (SELECT 1 FROM invoices i WHERE i.customer_id = c.id AND i.status = 'Belum Lunas')";
+    $status_filter_sql = " AND EXISTS (SELECT 1 FROM invoices i WHERE i.customer_id = c.id AND i.status = 'Belum Lunas' $inv_excl)";
 } elseif ($filter_status === 'paid') {
-    $status_filter_sql = " AND EXISTS (SELECT 1 FROM payments p JOIN invoices i ON p.invoice_id = i.id WHERE i.customer_id = c.id AND p.payment_date BETWEEN '$sql_date_from' AND '$sql_date_to')";
+    $status_filter_sql = " AND EXISTS (SELECT 1 FROM payments p JOIN invoices i ON p.invoice_id = i.id WHERE i.customer_id = c.id AND p.payment_date BETWEEN '$sql_date_from' AND '$sql_date_to' $inv_excl)";
 } elseif ($filter_status === 'new') {
     $status_filter_sql = " AND c.registration_date BETWEEN '$date_from' AND '$date_to'";
 }
@@ -404,8 +405,8 @@ $off_cust = ($p_cust - 1) * $items_per_page;
 $total_cust_pages = ceil($total_customers / $items_per_page);
 
 $cust_query = "SELECT c.*, 
-                (SELECT COUNT(*) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas') as unpaid_count,
-                (SELECT COALESCE(SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0))), 0) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas') as unpaid_total
+                (SELECT COUNT(*) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas'" . exclude_external_invoices_sql('', '') . ") as unpaid_count,
+                (SELECT COALESCE(SUM(MAX(0, (amount - COALESCE(discount, 0)) - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = invoices.id), 0))), 0) FROM invoices WHERE customer_id = c.id AND status = 'Belum Lunas'" . exclude_external_invoices_sql('', '') . ") as unpaid_total
                 FROM customers c WHERE 1=1 $area_filter $billing_where $where_search_cust $status_filter_sql ORDER BY c.billing_date ASC LIMIT $items_per_page OFFSET $off_cust";
 $area_customers = $db->query($cust_query)->fetchAll();
 
