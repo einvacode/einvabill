@@ -42,6 +42,7 @@ if (isset($_POST['gen_annual'])) {
     </div>
 
     <form method="POST" style="background: rgba(0,0,0,0.2); padding: 20px; border-radius: 12px; border: 1px solid var(--glass-border);">
+        <?= csrf_field() ?>
         <h4 style="margin-bottom: 15px;">Buat Lisensi 1 Tahun</h4>
         <div class="form-group">
             <label>Tanggal Kadaluarsa</label>

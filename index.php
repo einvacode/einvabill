@@ -133,7 +133,7 @@ if (!empty($_SESSION['must_change_password']) && !in_array($page, ['change_passw
 }
 
 // License Enforcement Check
-$license_exempt_pages = ['login', 'logout', 'admin_license', 'admin_license_post', 'landing', 'customer_portal', 'change_password', 'change_password_post'];
+$license_exempt_pages = ['login', 'logout', 'admin_license', 'admin_license_post', 'admin_license_generate', 'landing', 'customer_portal', 'change_password', 'change_password_post'];
 if (LICENSE_ST === 'EXPIRED' && !in_array($page, $license_exempt_pages)) {
     session_write_close();
     header("Location: index.php?page=admin_license");
@@ -387,6 +387,7 @@ switch ($page) {
         break;
     case 'admin_license':
     case 'admin_license_post':
+    case 'admin_license_generate':
         require __DIR__ . '/views/admin/license.php';
         break;
     case 'admin_license_keygen':
@@ -497,7 +498,7 @@ switch ($page) {
             $bulan_bayar = '';
             if (($invoice['status'] ?? '') === 'Lunas') {
                 try {
-                    $pstmt = $db->prepare("SELECT payment_date, payment_method, notes FROM payments WHERE invoice_id = ? ORDER BY payment_date DESC LIMIT 1");
+                    $pstmt = $db->prepare("SELECT amount, payment_date FROM payments WHERE invoice_id = ? ORDER BY payment_date DESC, id DESC LIMIT 1");
                     $pstmt->execute([$inv_id]);
                     $payment_info = $pstmt->fetch();
                 } catch (Exception $e) {}

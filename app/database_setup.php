@@ -123,6 +123,8 @@ function run_database_setup($db) {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             invoice_id INTEGER NOT NULL,
             description TEXT NOT NULL,
+            qty INTEGER DEFAULT 1,
+            unit_price REAL DEFAULT 0,
             amount REAL NOT NULL,
             FOREIGN KEY(invoice_id) REFERENCES invoices(id)
         );
@@ -673,6 +675,7 @@ function run_database_setup($db) {
         'expenses' => ['created_by' => 'INTEGER DEFAULT 0', 'tenant_id' => 'INTEGER DEFAULT 1', 'receipt_path' => 'TEXT', 'account_id' => 'INTEGER', 'recurring_id' => 'INTEGER'],
         'infrastructure_assets' => ['price' => 'REAL DEFAULT 0', 'status' => "TEXT DEFAULT 'Deployed'", 'installation_date' => 'TEXT', 'created_by' => 'INTEGER DEFAULT 0', 'path_json' => 'TEXT', 'tenant_id' => 'INTEGER DEFAULT 1'],
         'payments' => ['tenant_id' => 'INTEGER DEFAULT 1', 'account_id' => 'INTEGER'],
+        'invoice_items' => ['qty' => 'INTEGER DEFAULT 1', 'unit_price' => 'REAL DEFAULT 0'],
         'areas' => ['tenant_id' => 'INTEGER DEFAULT 1'],
         'banners' => ['tenant_id' => 'INTEGER DEFAULT 1'],
         'landing_packages' => ['tenant_id' => 'INTEGER DEFAULT 1'],
@@ -802,9 +805,9 @@ function run_database_setup($db) {
     $check_settings = $db->query("SELECT COUNT(*) FROM settings")->fetchColumn();
     if ($check_settings == 0) {
         $db->exec("INSERT INTO settings (id, company_name, company_tagline, company_address, wa_template, landing_hero_title, landing_hero_text, db_version) 
-                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 48)");
+                  VALUES (1, 'EinvaBill ISP', 'Internet Cepat & Layanan Prima', 'Alamat Perusahaan Anda', 'Halo {nama}, tagihan Anda sebesar {tagihan} sudah terbit.', 'Koneksi Super Cepat & Stabil', 'Solusi internet dan IT untuk kebutuhan personal dan korporasi.', 49)");
     } else {
-        $db->exec("UPDATE settings SET db_version = 48 WHERE id = 1");
+        $db->exec("UPDATE settings SET db_version = 49 WHERE id = 1");
     }
 
     // Default Users
@@ -844,12 +847,16 @@ function run_database_setup($db) {
             do {
                 $code = 'CUST-' . str_pad(mt_rand(100000, 999999), 6, '0', STR_PAD_LEFT);
                 $stmt_check->execute([$code]);
-            } while ($stmt_check->fetchColumn() > 0);
+                $exists = (int)$stmt_check->fetchColumn();
+                $stmt_check->closeCursor();
+            } while ($exists > 0);
             $stmt_code->execute([$code, $nc['id']]);
+            $stmt_code->closeCursor();
         }
+        unset($stmt_code, $stmt_check);
     }
 
     // Performance housekeeping
-    $db->exec("ANALYZE;");
-    $db->exec("VACUUM;");
+    try { $db->exec("ANALYZE;"); } catch (Exception $e) {}
+    try { $db->exec("VACUUM;"); } catch (Exception $e) {}
 }

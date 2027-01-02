@@ -101,7 +101,7 @@ function nav_heading(string $text): string {
     <?php if (!empty($__favicon_src)): ?>
         <link rel="icon" href="<?= htmlspecialchars($__favicon_src) ?>" sizes="any">
     <?php else: ?>
-        <link rel="icon" href="public/favicon.png">
+        <link rel="icon" href="public/icons/icon-192.png" type="image/png">
     <?php endif; ?>
 <?= pwa_head_tags() ?>
     <link rel="preconnect" href="https://fonts.googleapis.com">
